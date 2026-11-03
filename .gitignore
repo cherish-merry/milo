@@ -1,0 +1,51 @@
+# ===== 通用 =====
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.swp
+*~
+.env
+.env.*
+!.env.example
+
+# ===== IDE =====
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+
+# ===== Node.js =====
+node_modules/
+dist/
+build/
+coverage/
+.npm
+package-lock.json.bak
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ===== Java / JVM =====
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# ===== Go =====
+bin/
+*.exe
+*.test
+*.out
+
+# ===== 构建产物 =====
+out/
+*.o
+*.a
