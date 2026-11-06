@@ -16,8 +16,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 // 连接器是 Milo 内置的三方平台认证，首版只有飞书，基于飞书官方命令行 lark-cli（见 lark_cli.go）。
@@ -323,8 +324,8 @@ func (s *Service) startFeishuRegistration() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	cmd := exec.CommandContext(ctx, "lark-cli", "config", "init", "--new", "--brand", "feishu")
 	// npm 安装的 lark-cli 是 node 包装脚本，真正轮询的是它派生的子进程；取消时结束整个进程组。
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	platform.PrepareCommand(cmd)
+	cmd.Cancel = func() error { return platform.KillCommand(cmd) }
 	cmd.WaitDelay = time.Second
 	output, writer := io.Pipe()
 	cmd.Stderr = writer

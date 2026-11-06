@@ -12,8 +12,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 // larkScopePattern 是飞书开放平台权限名的形状，例如 space:folder:create、im:message:send_as_bot。
@@ -25,8 +26,8 @@ func runLarkAuthCommand(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "lark-cli", args...)
 	// lark-cli 会调用 security 从钥匙串读主密钥，npm 版还多一层 node 包装进程。超时时结束整个进程组，
 	// 否则留下的 security 会一直挂着钥匙串解锁弹窗。
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	platform.PrepareCommand(cmd)
+	cmd.Cancel = func() error { return platform.KillCommand(cmd) }
 	cmd.WaitDelay = time.Second
 	return cmd.CombinedOutput()
 }

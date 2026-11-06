@@ -2,6 +2,9 @@
 /flowhub-server
 /milo-gateway
 /flowhub-bin
+/*.exe
+/.cache/
+/.pnpm-store/
 /.milo-data/
 /web/node_modules/
 /web/dist/

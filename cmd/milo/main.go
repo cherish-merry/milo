@@ -12,9 +12,9 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/server"
 	"github.com/milo-dev/milo/internal/webui"
 )
@@ -71,7 +71,18 @@ func usage(w io.Writer) {
 }
 
 func ignoreTermination(signal os.Signal, activeTasks int) bool {
-	return signal == syscall.SIGTERM && activeTasks > 0
+	return signal != nil && signal == platform.TerminateSignal() && activeTasks > 0
+}
+
+// shutdownRequests 让进程内的其他部分（例如桌面外壳关闭 stdin）请求与 Ctrl+C
+// 相同的正常退出路径：先停掉活动回合，再关闭 HTTP，最后释放数据目录锁。
+var shutdownRequests = make(chan struct{}, 1)
+
+func requestShutdown() {
+	select {
+	case shutdownRequests <- struct{}{}:
+	default:
+	}
 }
 
 // serverOptions carries one local server start-up; the packaged client and the
@@ -215,8 +226,17 @@ func runServer(opts serverOptions, out io.Writer) error {
 		openInterface(port)
 	}
 	signals := make(chan os.Signal, 2)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(signals, platform.TermSignals()...)
 	defer signal.Stop(signals)
+	// 先停掉进行中的回合（结束其进程组并记录停止），再关 HTTP；否则 Agent 子进程会脱离后端继续运行。
+	stop := func() error {
+		if left := service.StopActiveTurns(10 * time.Second); left > 0 {
+			fmt.Fprintf(out, "%d task(s) did not finish stopping before shutdown.\n", left)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return server.Shutdown(ctx)
+	}
 	for {
 		select {
 		case err := <-serverDone:
@@ -224,20 +244,17 @@ func runServer(opts serverOptions, out io.Writer) error {
 				return nil
 			}
 			return err
+		case <-shutdownRequests:
+			if err := stop(); err != nil {
+				return err
+			}
 		case received := <-signals:
 			activeTasks := service.ActiveTaskCount()
 			if ignoreTermination(received, activeTasks) {
 				fmt.Fprintf(out, "Ignored SIGTERM while %d task(s) are active; stop them first or use Ctrl+C.\n", activeTasks)
 				continue
 			}
-			// 先停掉进行中的回合（结束其进程组并记录停止），再关 HTTP；否则 Agent 子进程会脱离后端继续运行。
-			if left := service.StopActiveTurns(10 * time.Second); left > 0 {
-				fmt.Fprintf(out, "%d task(s) did not finish stopping before shutdown.\n", left)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			err := server.Shutdown(ctx)
-			cancel()
-			if err != nil {
+			if err := stop(); err != nil {
 				return err
 			}
 		}

@@ -9,8 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 type Store struct {
@@ -62,12 +63,7 @@ func SyncWrite(path string, data []byte, mode os.FileMode) error {
 	if err = os.Rename(tmp, path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	if err = dir.Sync(); err != nil {
+	if err = platform.SyncDir(filepath.Dir(path)); err != nil {
 		return err
 	}
 	ok = true
@@ -99,15 +95,15 @@ func (f *Store) saveFlow(spec FlowSpec, expectedRevision *int) error {
 	if err = os.MkdirAll(revDir, 0o755); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(revDir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := platform.OpenLockFile(filepath.Join(revDir, ".lock"), 0o600)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err = platform.Lock(lock, true, true); err != nil {
 		return err
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer platform.Unlock(lock)
 	if expectedRevision != nil {
 		entries, err := os.ReadDir(revDir)
 		if err != nil {

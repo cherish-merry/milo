@@ -14,15 +14,14 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/milo-dev/milo/internal/automation"
 	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/runner"
 	"github.com/milo-dev/milo/internal/task"
 )
@@ -845,18 +844,12 @@ func (s *Service) archiveTask(id string) {
 func runAutomationShell(ctx context.Context, script, dir string, timeout time.Duration) (string, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	shell := os.Getenv("SHELL")
-	if !filepath.IsAbs(shell) {
-		shell = "/bin/sh"
-	}
-	if _, err := os.Stat(shell); err != nil {
-		shell = "/bin/sh"
-	}
-	cmd := exec.CommandContext(ctx, shell, "-lc", script)
+	shell, args := platform.ShellCommand(script, true)
+	cmd := exec.CommandContext(ctx, shell, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "MILO_AUTOMATION=1")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	platform.PrepareCommand(cmd)
+	cmd.Cancel = func() error { return platform.KillCommand(cmd) }
 	cmd.WaitDelay = 5 * time.Second
 	output := &tailBuffer{limit: automationOutputLimit}
 	cmd.Stdout, cmd.Stderr = output, output
