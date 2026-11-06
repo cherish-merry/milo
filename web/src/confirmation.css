@@ -1,0 +1,16 @@
+.confirmation-dialog { width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box; padding: 28px; border: 1px solid var(--line, var(--milo-line)); border-radius: 18px; background: var(--paper, var(--milo-raised)); color: var(--ink, var(--milo-text)); box-shadow: 0 24px 80px #0003; }
+.confirmation-dialog::backdrop { background: #10182066; backdrop-filter: blur(3px); }
+.confirmation-symbol { display: inline-flex; padding: 12px; border-radius: 12px; background: var(--soft, var(--milo-fill)); color: var(--muted, var(--milo-text-3)); margin-bottom: 16px; }
+.confirmation-dialog h2 { font-size: 20px; margin: 0 0 12px; }
+.confirmation-dialog p { font-size: 14px; line-height: 1.7; color: var(--muted, var(--milo-text-3)); margin: 0 0 24px; overflow-wrap: anywhere; }
+.confirmation-field { display: grid; gap: 8px; margin-bottom: 24px; }
+.confirmation-field label { font-size: 13px; font-weight: 600; }
+.confirmation-field input { width: 100%; min-width: 0; min-height: 42px; padding: 12px 12px; border: 1px solid var(--line, var(--milo-line)); border-radius: 9px; background: var(--paper, var(--milo-raised)); color: var(--ink, var(--milo-text)); font: inherit; }
+.confirmation-field input[aria-invalid="true"] { border-color: var(--danger, var(--milo-danger-line)); }
+.confirmation-dialog .confirmation-error { color: var(--danger, var(--milo-danger)); margin-bottom: 16px; }
+.confirmation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.confirmation-actions button { border: 1px solid var(--line, var(--milo-line)); background: var(--paper, var(--milo-raised)); border-radius: 9px; padding: 8px 20px; min-height: 40px; color: inherit; font: inherit; cursor: pointer; }
+.confirmation-actions .confirmation-accept { background: var(--ink, var(--milo-inverse)); color: var(--paper, #fff); border-color: transparent; }
+.confirmation-actions .confirmation-danger { background: var(--danger, var(--milo-danger)); color: var(--paper, #fff); border-color: transparent; }
+.confirmation-actions button:disabled,.confirmation-field input:disabled { opacity: .6; cursor: not-allowed; }
+.confirmation-actions button:focus-visible,.confirmation-field input:focus-visible { outline: 2px solid var(--accent, var(--milo-accent)); outline-offset: 3px; }

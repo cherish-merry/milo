@@ -1,0 +1,13 @@
+# 不把依赖、构建产物、版本库和本地数据发给 Docker（旧版构建器只认这个文件；
+# BuildKit 会优先使用各 Dockerfile 旁边的 <Dockerfile>.dockerignore）。
+.git
+**/node_modules
+web/dist
+web/test-results
+desktop
+build
+/milo
+/flowhub-server
+/milo-gateway
+.milo-data
+**/.milo

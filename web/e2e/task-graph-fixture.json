@@ -1,0 +1,231 @@
+{
+  "flow_id": "chat-98a7171e-888d-45ea-ab0b-d977e9c0e58f",
+  "version": "6",
+  "name": "研发全流程：需求评审到提测",
+  "guidance": "{}",
+  "nodes": [
+    {
+      "id": "requirement-review",
+      "title": "需求评审",
+      "objective": "明确本次需求的范围和验收标准。",
+      "deliverable": "需求要点与验收标准清单。",
+      "criteria": "范围、边界和验收标准都已与需求方确认。",
+      "depends_on": []
+    },
+    {
+      "id": "whitebox-case-design",
+      "title": "白盒用例设计",
+      "objective": "根据需求和技术方案设计白盒测试用例，覆盖主流程、边界和异常分支。",
+      "deliverable": "白盒测试用例文档。",
+      "criteria": "每条验收标准至少对应一条用例；用例写明前置条件、步骤和预期结果。",
+      "depends_on": [
+        "requirement-review"
+      ]
+    },
+    {
+      "id": "tech-design",
+      "title": "技术方案设计",
+      "objective": "产出可以直接指导编码的技术方案，说明改动点、数据结构、接口和风险。",
+      "deliverable": "技术方案文档，架构和流程用图表达。",
+      "criteria": "改动点与验收标准一一对应；涉及的配置项写明当前值和目标值。",
+      "depends_on": [
+        "requirement-review"
+      ]
+    },
+    {
+      "id": "ai-coding",
+      "title": "AI-Coding",
+      "objective": "按技术方案完成编码，保持现有代码风格，不扩大改动范围。",
+      "deliverable": "代码改动与简要的改动说明。",
+      "criteria": "代码可以编译；改动只覆盖方案中列出的范围。",
+      "depends_on": [
+        "tech-design"
+      ]
+    },
+    {
+      "id": "unit-test",
+      "title": "单元测试",
+      "objective": "为本次改动补充或更新单元测试，覆盖核心逻辑和边界条件。",
+      "deliverable": "单元测试代码与运行结果。",
+      "criteria": "新增和相关的单元测试全部通过。",
+      "depends_on": [
+        "ai-coding"
+      ]
+    },
+    {
+      "id": "ai-review",
+      "title": "AI-Review",
+      "objective": "对本次改动做代码评审，关注正确性、安全、性能和可维护性。",
+      "deliverable": "评审意见清单及处理结果。",
+      "criteria": "阻断级问题全部修复；其余问题有明确结论。",
+      "depends_on": [
+        "ai-coding"
+      ]
+    },
+    {
+      "id": "merge-request",
+      "title": "代码合并与冲突处理",
+      "objective": "把改动提交为合并请求，写清改动说明和自测结果，并跟进评审。",
+      "deliverable": "合并请求链接。",
+      "criteria": "合并请求描述完整，流水线通过，评审意见已处理。",
+      "depends_on": [
+        "unit-test",
+        "ai-review"
+      ]
+    },
+    {
+      "id": "test-env-config",
+      "title": "测试环境配置",
+      "objective": "让测试环境具备验证本次需求的配置前提。",
+      "deliverable": "配置变更清单与生效确认。",
+      "criteria": "所需配置在测试环境已生效，并记录了变更前后的值。",
+      "depends_on": [
+        "merge-request"
+      ]
+    },
+    {
+      "id": "test-deploy",
+      "title": "部署测试环境",
+      "objective": "把本次改动部署到测试环境。",
+      "deliverable": "部署记录与版本号。",
+      "criteria": "服务健康检查通过，测试环境运行的是本次改动的版本。",
+      "depends_on": [
+        "merge-request"
+      ]
+    },
+    {
+      "id": "self-test",
+      "title": "自测",
+      "objective": "在测试环境按验收标准逐条自测。",
+      "deliverable": "自测记录，附关键截图或日志。",
+      "criteria": "每条验收标准都有通过的自测记录。",
+      "depends_on": [
+        "test-env-config",
+        "test-deploy"
+      ]
+    },
+    {
+      "id": "whitebox-test",
+      "title": "白盒测试",
+      "objective": "在测试环境执行白盒用例，记录每条用例的结果。",
+      "deliverable": "白盒测试报告。",
+      "criteria": "用例全部执行；失败用例都有缺陷记录或修复结论。",
+      "depends_on": [
+        "whitebox-case-design",
+        "self-test"
+      ]
+    },
+    {
+      "id": "submit-for-testing",
+      "title": "提测",
+      "objective": "整理交付信息并提交给测试同学。",
+      "deliverable": "提测单，包含需求、改动说明、测试环境、自测和白盒结果。",
+      "criteria": "提测信息完整，测试同学可以直接开始验证。",
+      "depends_on": [
+        "whitebox-test"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "unit-test",
+      "to": "ai-coding",
+      "on": "failure"
+    },
+    {
+      "from": "ai-review",
+      "to": "ai-coding",
+      "on": "failure"
+    },
+    {
+      "from": "ai-review",
+      "to": "tech-design",
+      "on": "failure"
+    },
+    {
+      "from": "ai-review",
+      "to": "requirement-review",
+      "on": "failure"
+    },
+    {
+      "from": "self-test",
+      "to": "ai-coding",
+      "on": "failure"
+    },
+    {
+      "from": "self-test",
+      "to": "tech-design",
+      "on": "failure"
+    },
+    {
+      "from": "self-test",
+      "to": "requirement-review",
+      "on": "failure"
+    },
+    {
+      "from": "whitebox-test",
+      "to": "ai-coding",
+      "on": "failure"
+    },
+    {
+      "from": "whitebox-test",
+      "to": "tech-design",
+      "on": "failure"
+    },
+    {
+      "from": "whitebox-test",
+      "to": "requirement-review",
+      "on": "failure"
+    }
+  ],
+  "node_positions": {
+    "ai-coding": {
+      "x": 530,
+      "y": 114
+    },
+    "ai-review": {
+      "x": 778,
+      "y": 194
+    },
+    "merge-request": {
+      "x": 1026,
+      "y": 114
+    },
+    "requirement-review": {
+      "x": 34,
+      "y": 114
+    },
+    "self-test": {
+      "x": 1522,
+      "y": 114
+    },
+    "submit-for-testing": {
+      "x": 2018,
+      "y": 114
+    },
+    "tech-design": {
+      "x": 282,
+      "y": 194
+    },
+    "test-deploy": {
+      "x": 1274,
+      "y": 194
+    },
+    "test-env-config": {
+      "x": 1274,
+      "y": 34
+    },
+    "unit-test": {
+      "x": 778,
+      "y": 34
+    },
+    "whitebox-case-design": {
+      "x": 282,
+      "y": 34
+    },
+    "whitebox-test": {
+      "x": 1770,
+      "y": 114
+    }
+  }
+}

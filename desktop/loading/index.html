@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Milo</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
+        background: #f7f7f5; color: #1f1e1b;
+        font: 14px/1.6 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) { body { background: #1f1e1b; color: #f7f7f5; } }
+      main { text-align: center; max-width: 30rem; padding: 2rem; }
+      h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 .5rem; }
+      p { margin: 0; opacity: .7; white-space: pre-wrap; }
+      .failed h1 { color: #b4342a; }
+    </style>
+  </head>
+  <body>
+    <main id="status">
+      <h1>正在启动 Milo…</h1>
+      <p>首次启动需要几秒。</p>
+    </main>
+    <script>
+      // 后端未能报告端口时，Rust 侧调用这里把失败原因显示出来。
+      window.__miloFailed = function (detail, title) {
+        const status = document.getElementById('status')
+        status.className = 'failed'
+        status.innerHTML = '<h1></h1><p></p>'
+        status.querySelector('h1').textContent = title || 'Milo 启动失败'
+        status.querySelector('p').textContent = detail || '本地服务没有启动。'
+      }
+      // 界面打开后本地服务退出时，Rust 侧把原因放在地址片段里跳回本页。
+      if (location.hash.length > 1) {
+        let detail = ''
+        try { detail = decodeURIComponent(location.hash.slice(1)) } catch (error) {}
+        window.__miloFailed(detail, 'Milo 本地服务已停止')
+      }
+    </script>
+  </body>
+</html>

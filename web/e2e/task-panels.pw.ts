@@ -1,0 +1,58 @@
+import { expect, test } from '@playwright/test'
+
+for (const width of [1440, 900, 390]) test(`task panels and dialogs ${width}`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 })
+  await page.addInitScript(() => { localStorage.clear(); localStorage.setItem('milo.locale', 'en'); localStorage.setItem('milo.task.selected', 'mock') })
+  const task = { id: 'mock', name: 'Review a sample workspace and deliver an accessible interface with a very long descriptive title', goal: 'Safe mocked UI review', status: 'paused', session: 'mock', created_at: '', updated_at: '', events: [{ seq: 1, kind: 'user', text: 'Review this sample workspace. No external actions.', time: '' }], plan: [{ id: 'review', status: 'reported', summary: 'Sample review complete', evidence: [] }] }
+  const writes: string[] = []
+  await page.route('**/api/**', route => {
+    if (route.request().method() !== 'GET') { writes.push(route.request().url()); return route.fulfill({ status: 503, json: { error: 'Mock service unavailable. Please retry.' } }) }
+    return route.fulfill({ json: new URL(route.request().url()).pathname === '/api/tasks' ? [task] : { task, active: false } })
+  })
+  await page.goto('/')
+  const composer = page.getByRole('textbox')
+  await composer.fill('Keep this draft across panel changes')
+  const results = page.locator('#task-results-panel')
+  await expect(results).toBeVisible()
+  await page.getByRole('button', { name: 'Hide results', exact: true }).click()
+  await expect(results).toBeHidden()
+  await expect(composer).toHaveValue('Keep this draft across panel changes')
+  await page.getByRole('button', { name: 'Show results', exact: true }).click()
+  await expect(results).toBeVisible()
+  if (width > 800) {
+    const left = page.getByRole('separator', { name: 'Resize task list' })
+    await left.focus(); await page.keyboard.press('End'); await expect(left).toHaveAttribute('aria-valuenow', '360')
+    await page.keyboard.press('Home'); await expect(left).toHaveAttribute('aria-valuenow', '200')
+    const box = (await left.boundingBox())!
+    await page.mouse.move(box.x + 4, box.y + 80); await page.mouse.down(); await page.mouse.move(280, box.y + 80); await page.mouse.up()
+    await expect(left).toHaveAttribute('aria-valuenow', '280')
+    await page.getByRole('button', { name: 'Toggle navigation', exact: true }).click()
+    await expect(left).toHaveCount(0)
+    await expect(results).toBeVisible()
+    await page.getByRole('button', { name: /Toggle/ }).click()
+    await expect(left).toBeVisible()
+  }
+  await page.screenshot({ path: info.outputPath(`panels-${width}.png`), fullPage: true })
+  if (width <= 800) await page.getByRole('button', { name: /Toggle/ }).click()
+  await page.getByRole('button', { name: /^More actions:/ }).click()
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('textbox')).toBeFocused()
+  await dialog.getByRole('textbox').fill('')
+  await dialog.getByRole('button', { name: 'Rename', exact: true }).click()
+  expect(writes).toHaveLength(0)
+  await dialog.getByRole('textbox').fill('Mock renamed task')
+  await page.screenshot({ path: info.outputPath(`rename-${width}.png`), fullPage: true })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^More actions:/ })).toBeFocused()
+  await page.getByRole('button', { name: /^More actions:/ }).click()
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await page.screenshot({ path: info.outputPath(`delete-${width}.png`), fullPage: true })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(writes).toHaveLength(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expect(composer).toHaveValue('Keep this draft across panel changes')
+})

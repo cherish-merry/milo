@@ -1,0 +1,70 @@
+/*
+ * 一轮执行的过程区（视觉用 Milo 变量）：
+ * 头部是实时状态行，下面一条细竖线串起旁白、思考和每一步工具；新步骤轻浮入，
+ * 运行中的圆点靛蓝呼吸、状态文字靛蓝流光，流式正文末尾一根靛蓝细光标。
+ */
+.task-activity { margin: 4px 0 16px; }
+.task-activity.is-plain { margin-bottom: 8px; }
+
+.activity-head, .activity-line, .activity-thought > button {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
+  border: 0; border-radius: var(--milo-r-xs); background: transparent; padding: 4px 8px 4px 4px;
+  color: var(--milo-text); font: inherit; font-size: var(--milo-fs-sm); line-height: 1.5; text-align: left; cursor: pointer;
+  transition: background-color var(--milo-motion-fast);
+}
+.activity-head:hover, .activity-line:hover, .activity-thought > button:hover { background: var(--milo-fill-hover); }
+.activity-head:focus-visible, .activity-line:focus-visible, .activity-thought > button:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: -2px; }
+
+/* 状态圆点：完成绿、运行中靛蓝呼吸、失败红、中断空心 */
+.activity-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--milo-success); }
+.activity-head.is-running .activity-dot, .activity-tool.is-running .activity-dot { background: var(--milo-accent); box-shadow: 0 0 0 3px var(--milo-accent-soft); animation: milo-breathe 1.4s ease-in-out infinite; }
+.activity-head.is-error .activity-dot, .activity-tool.is-error .activity-dot { background: var(--milo-danger); }
+.activity-head.is-unfinished .activity-dot, .activity-tool.is-unfinished .activity-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--milo-text-4); }
+
+.activity-primary { flex: none; max-width: 70%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--milo-text-2); font-weight: 500; }
+.activity-head.is-running .activity-primary { background: linear-gradient(90deg, var(--milo-text-2) 30%, var(--milo-accent) 50%, var(--milo-text-2) 70%) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: milo-shimmer 2.4s linear infinite; }
+.activity-line > b { flex: none; color: var(--milo-text-strong); font-weight: 600; }
+.activity-arg { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--milo-text-3); font-family: var(--milo-font-mono); font-size: var(--milo-fs-xs); }
+.activity-count, .activity-meta { flex: none; color: var(--milo-text-3); font-size: var(--milo-fs-xs); font-variant-numeric: tabular-nums; }
+.activity-meta { margin-left: auto; }
+.activity-tag { flex: none; padding: 0 8px; border-radius: var(--milo-r-pill); background: var(--milo-fill); color: var(--milo-text-3); font-size: 11px; line-height: 18px; }
+.activity-tag.is-danger { background: var(--milo-danger-soft); color: var(--milo-danger); }
+.activity-chevron { flex: none; margin-left: auto; color: var(--milo-text-4); opacity: 0; transition: transform var(--milo-motion-fast) var(--milo-ease-move), opacity var(--milo-motion-fast); }
+.activity-meta + .activity-chevron { margin-left: 0; }
+.activity-head > .activity-chevron { opacity: .8; }
+button:hover > .activity-chevron, button:focus-visible > .activity-chevron, button[aria-expanded=true] > .activity-chevron { opacity: 1; }
+button[aria-expanded=true] > .activity-chevron { transform: rotate(90deg); }
+
+/* 轨迹：圆点中线上的一条细竖线 */
+.activity-body { margin: 2px 0 2px 8px; padding: 2px 0 2px 12px; border-left: 1.5px solid var(--milo-line); animation: milo-fade-in var(--milo-motion-base) var(--milo-ease-out); }
+.activity-tool, .activity-thought, .activity-text { animation: milo-rise-in var(--milo-motion-enter) var(--milo-ease-out); }
+.activity-tool + .activity-tool { margin-top: 1px; }
+
+.task-activity .activity-text > :first-child { margin-top: 0; }
+.task-activity .activity-text > :last-child { margin-bottom: 0; }
+.activity-body .activity-text { margin: 8px 0 8px 4px; font-size: var(--milo-fs-md); line-height: 1.7; }
+.activity-text.is-tail > :last-child::after { content: ''; display: inline-block; width: 2px; height: 1.05em; margin-left: 4px; border-radius: 1px; background: var(--milo-accent); vertical-align: -.16em; animation: activity-caret 1s steps(2, start) infinite; }
+@keyframes activity-caret { 50% { opacity: 0; } }
+
+.activity-thought > button { width: auto; gap: 4px; color: var(--milo-text-3); }
+.activity-thought > button:hover { color: var(--milo-text); }
+.activity-thought-mark { display: inline-block; font-size: 12px; line-height: 1; }
+.activity-thought-mark.is-live { color: var(--milo-accent); animation: milo-spin var(--milo-motion-spin) linear infinite; }
+.activity-thought-body { max-height: 320px; overflow: auto; margin: 2px 0 4px 8px; padding: 2px 0 2px 12px; border-left: 2px solid var(--milo-line); color: var(--milo-text-3); font-size: var(--milo-fs-sm); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.activity-evidence { margin: 2px 0 8px 8px; padding: 4px 0 2px 12px; border-left: 1.5px solid var(--milo-line); }
+.activity-evidence small { display: block; margin: 4px 0; color: var(--milo-text-3); font-size: 11px; }
+.activity-evidence pre, .activity-diagnostics { max-height: 320px; overflow: auto; margin: 0 0 4px; padding: 8px 12px; border-radius: var(--milo-r-sm); background: var(--milo-inset); color: var(--milo-text-2); font-family: var(--milo-font-mono); font-size: var(--milo-fs-xs); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-activity .muted { margin: 4px 0; color: var(--milo-text-3); font-size: var(--milo-fs-xs); }
+
+/* 子 Agent：一行概括（描述 + 步数 + 状态），展开后沿竖线列出它自己的步骤和交回的结论 */
+.activity-subagent-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--milo-text-2); }
+.activity-subagent-body .activity-tool + .activity-tool { margin-top: 0; }
+.activity-subagent-conclusion { max-height: 320px; overflow: auto; margin: 0 0 4px; padding: 8px 12px; border-radius: var(--milo-r-sm); background: var(--milo-inset); color: var(--milo-text-2); font-size: var(--milo-fs-sm); line-height: 1.65; overflow-wrap: anywhere; }
+.activity-subagent-conclusion > :first-child { margin-top: 0; }
+.activity-subagent-conclusion > :last-child { margin-bottom: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .task-activity, .task-activity * { animation: none !important; }
+  .activity-head.is-running .activity-primary { background: none; color: var(--milo-text-2); }
+}

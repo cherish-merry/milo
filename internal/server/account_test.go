@@ -1,0 +1,314 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/skillsync"
+)
+
+// fakeAccountServer 代替团队服务的登录接口：登记登录、用授权码和校验串换令牌、核对令牌、收回令牌。
+type fakeAccountServer struct {
+	mu        sync.Mutex
+	challenge string
+	redirect  string
+	intent    string
+	issued    int
+	// me 是核对令牌时的回答，name 是账号当前的姓名。
+	me      int
+	name    string
+	revoked chan string
+}
+
+func (d *fakeAccountServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch r.URL.Path {
+	case "/api/auth/google/login":
+		var input struct {
+			CodeChallenge string `json:"code_challenge"`
+			RedirectURI   string `json:"redirect_uri"`
+			Intent        string `json:"intent"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		d.challenge, d.redirect, d.intent = input.CodeChallenge, input.RedirectURI, input.Intent
+		_ = json.NewEncoder(w).Encode(map[string]string{"login_url": "https://milo.example/auth/google/start?login=x"})
+	case "/api/auth/google/token":
+		var input struct {
+			Code     string `json:"code"`
+			Verifier string `json:"code_verifier"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		sum := sha256.Sum256([]byte(input.Verifier))
+		if input.Code != "c1" || base64.RawURLEncoding.EncodeToString(sum[:]) != d.challenge {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"授权码无效或已过期，请重新登录"}`))
+			return
+		}
+		d.issued++
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": "milo-t" + string(rune('0'+d.issued)), "user": "alice@example.com", "email": "alice@example.com", "name": "Alice", "picture": "https://lh3.googleusercontent.com/a/alice", "expires_at": time.Now().Add(time.Hour)})
+	case "/api/auth/me":
+		w.WriteHeader(d.me)
+		_ = json.NewEncoder(w).Encode(map[string]string{"user": "alice@example.com", "email": "alice@example.com", "name": d.name, "picture": "https://lh3.googleusercontent.com/a/alice"})
+	case "/api/auth/logout":
+		d.revoked <- r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (d *fakeAccountServer) answer(status int) {
+	d.mu.Lock()
+	d.me = status
+	d.mu.Unlock()
+}
+
+type accountHarness struct {
+	t       *testing.T
+	s       *Service
+	handler http.Handler
+	now     time.Time
+}
+
+func newAccountHarness(t *testing.T, server string) *accountHarness {
+	previous := builtinServerURL
+	builtinServerURL = server
+	t.Cleanup(func() { builtinServerURL = previous })
+	h := &accountHarness{t: t, now: time.Now()}
+	h.s = &Service{DataDir: t.TempDir(), Now: func() time.Time { return h.now }, NewID: newUUID, skillSync: &skillsync.Engine{}}
+	mux := http.NewServeMux()
+	h.s.registerInference(mux)
+	h.s.registerAccount(mux)
+	mux.HandleFunc("GET /api/tasks", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, []string{}) })
+	h.handler = localOnly(h.s.requireAccount(mux))
+	return h
+}
+
+func (h *accountHarness) call(method, target, body string, crossSite bool) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, target, strings.NewReader(body))
+	request.RemoteAddr, request.Host = "127.0.0.1:50000", "127.0.0.1:1423"
+	if crossSite {
+		request.Header.Set("Sec-Fetch-Site", "cross-site")
+		request.Header.Set("Sec-Fetch-Mode", "navigate")
+	} else {
+		request.Header.Set("Sec-Fetch-Site", "same-origin")
+		request.Header.Set("Origin", "http://127.0.0.1:1423")
+	}
+	recorder := httptest.NewRecorder()
+	h.handler.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func (h *accountHarness) account() accountView {
+	var view accountView
+	_ = json.Unmarshal(h.call(http.MethodGet, "/api/account", "", false).Body.Bytes(), &view)
+	return view
+}
+
+// signIn 走一遍登录：登录页发起，浏览器从团队服务跳回本机回调。
+func (h *accountHarness) signIn() string {
+	h.t.Helper()
+	response := h.call(http.MethodPost, "/api/account/login", "", false)
+	var started struct {
+		ID       string `json:"id"`
+		LoginURL string `json:"login_url"`
+	}
+	_ = json.Unmarshal(response.Body.Bytes(), &started)
+	if response.Code != http.StatusOK || started.LoginURL == "" {
+		h.t.Fatalf("start answered %d %s", response.Code, response.Body)
+	}
+	if code := h.call(http.MethodGet, accountLoginCallback+"?state=wrong&code=c1", "", true).Code; code != http.StatusBadRequest {
+		h.t.Fatalf("wrong state answered %d", code)
+	}
+	state := url.QueryEscape(h.s.account.login.login.State)
+	response = h.call(http.MethodGet, accountLoginCallback+"?state="+state+"&code=c1", "", true)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "alice@example.com") {
+		h.t.Fatalf("callback answered %d %s", response.Code, response.Body)
+	}
+	if body := h.call(http.MethodGet, "/api/account/login/"+started.ID, "", false).Body.String(); !strings.Contains(body, `"status":"done"`) {
+		h.t.Fatalf("login should be done: %s", body)
+	}
+	return started.ID
+}
+
+func TestAccountLoginGatesTheApp(t *testing.T) {
+	remote := &fakeAccountServer{me: http.StatusOK, revoked: make(chan string, 4)}
+	server := httptest.NewServer(remote)
+	defer server.Close()
+	h := newAccountHarness(t, server.URL+"/")
+
+	if view := h.account(); !view.Required || view.SignedIn || view.Server != server.URL {
+		t.Fatalf("unexpected account before login: %+v", view)
+	}
+	response := h.call(http.MethodGet, "/api/tasks", "", false)
+	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), `"login_required":true`) {
+		t.Fatalf("api before login answered %d %s", response.Code, response.Body)
+	}
+	// 只有登录回调放行跨站导航。
+	if code := h.call(http.MethodGet, "/api/account", "", true).Code; code != http.StatusForbidden {
+		t.Fatalf("cross-site request to another route answered %d", code)
+	}
+
+	h.signIn()
+	if remote.redirect != "http://127.0.0.1:1423"+accountLoginCallback {
+		t.Fatalf("callback address %q", remote.redirect)
+	}
+	if view := h.account(); !view.SignedIn || view.Account != "alice@example.com" {
+		t.Fatalf("unexpected account after login: %+v", view)
+	}
+	if code := h.call(http.MethodGet, "/api/tasks", "", false).Code; code != http.StatusOK {
+		t.Fatalf("api after login answered %d", code)
+	}
+	// 推理服务固定用登录的账号，设置里不能修改，也不回显令牌。
+	if code := h.call(http.MethodPut, "/api/inference", `{"url":"https://other.example","token":"x"}`, false).Code; code != http.StatusConflict {
+		t.Fatalf("changing the inference service answered %d", code)
+	}
+	if body := h.call(http.MethodGet, "/api/inference", "", false).Body.String(); !strings.Contains(body, `"managed":true`) || !strings.Contains(body, `"account":"alice@example.com"`) || strings.Contains(body, "milo-t1") {
+		t.Fatalf("unexpected inference settings %s", body)
+	}
+
+	// 离线（服务端没有明确拒绝）时保持登录。
+	remote.answer(http.StatusServiceUnavailable)
+	h.now = h.now.Add(accountCheckInterval)
+	if view := h.account(); !view.SignedIn {
+		t.Fatal("an unreachable server must not sign the user out")
+	}
+	// 服务端拒绝令牌（账号被移除或令牌被收回）：回到登录页并说明原因。
+	remote.answer(http.StatusUnauthorized)
+	h.now = h.now.Add(accountCheckInterval)
+	if view := h.account(); view.SignedIn || !strings.Contains(view.Notice, "登录已过期") {
+		t.Fatalf("a rejected token should sign out: %+v", view)
+	}
+	if code := h.call(http.MethodGet, "/api/tasks", "", false).Code; code != http.StatusUnauthorized {
+		t.Fatalf("api after the token was rejected answered %d", code)
+	}
+
+	// 重新登录后提示清除；退出登录时请服务端收回令牌。
+	remote.answer(http.StatusOK)
+	h.signIn()
+	if view := h.account(); !view.SignedIn || view.Notice != "" {
+		t.Fatalf("unexpected account after signing in again: %+v", view)
+	}
+	response = h.call(http.MethodPost, "/api/account/logout", "", false)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"signed_in":false`) {
+		t.Fatalf("logout answered %d %s", response.Code, response.Body)
+	}
+	select {
+	case header := <-remote.revoked:
+		if header != "Bearer milo-t2" {
+			t.Fatalf("revoked %q", header)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("token was not revoked on logout")
+	}
+	if code := h.call(http.MethodGet, "/api/tasks", "", false).Code; code != http.StatusUnauthorized {
+		t.Fatalf("api after logout answered %d", code)
+	}
+}
+
+func TestNoBuiltinServerNeedsNoLogin(t *testing.T) {
+	h := newAccountHarness(t, "")
+	if view := h.account(); view.Required {
+		t.Fatalf("no login without a builtin server: %+v", view)
+	}
+	if code := h.call(http.MethodGet, "/api/tasks", "", false).Code; code != http.StatusOK {
+		t.Fatalf("api answered %d", code)
+	}
+	if code := h.call(http.MethodPost, "/api/account/login", "", false).Code; code != http.StatusNotFound {
+		t.Fatalf("login without a builtin server answered %d", code)
+	}
+	if code := h.call(http.MethodPut, "/api/inference", `{"url":"https://milo.example","token":"milo-admin"}`, false).Code; code != http.StatusOK {
+		t.Fatalf("inference settings should stay editable, answered %d", code)
+	}
+}
+
+func TestInferenceSettingsKeepAccountOnlyWithItsToken(t *testing.T) {
+	store := runner.ModelSettingsStore{Root: t.TempDir()}
+	if _, err := store.SaveInferenceLogin("https://milo.example", "milo-t1", runner.ServiceAccount{Email: "alice@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := store.SaveInferenceService(runner.InferenceServiceUpdate{URL: "https://milo.example/"})
+	if err != nil || kept.Account != "alice@example.com" || kept.Token != "milo-t1" {
+		t.Fatalf("saving the same service should keep the login: %+v %v", kept, err)
+	}
+	replaced, err := store.SaveInferenceService(runner.InferenceServiceUpdate{URL: "https://milo.example", Token: "milo-admin"})
+	if err != nil || replaced.Account != "" || replaced.Token != "milo-admin" {
+		t.Fatalf("a typed token is not a Google login: %+v %v", replaced, err)
+	}
+}
+
+// 浏览器里在界面所在的标签页登录：完成后这个标签页回到 Milo；失败时回到登录页说明原因。
+func TestAccountLoginInTheSameTab(t *testing.T) {
+	remote := &fakeAccountServer{me: http.StatusOK, name: "Alice", revoked: make(chan string, 4)}
+	server := httptest.NewServer(remote)
+	defer server.Close()
+	h := newAccountHarness(t, server.URL)
+	start := func(body string) {
+		t.Helper()
+		if response := h.call(http.MethodPost, "/api/account/login", body, false); response.Code != http.StatusOK {
+			t.Fatalf("start answered %d %s", response.Code, response.Body)
+		}
+	}
+
+	start(`{"register":true,"redirect":true}`)
+	if remote.intent != "register" {
+		t.Fatalf("intent %q", remote.intent)
+	}
+	state := url.QueryEscape(h.s.account.login.login.State)
+	response := h.call(http.MethodGet, accountLoginCallback+"?state="+state+"&error="+url.QueryEscape("Google 账号 a@x 还没有注册 Milo，请先点「注册」"), "", true)
+	if response.Code != http.StatusFound || response.Header().Get("Location") != "/" {
+		t.Fatalf("failed callback answered %d %v", response.Code, response.Header())
+	}
+	if view := h.account(); view.SignedIn || !strings.Contains(view.Notice, "还没有注册") {
+		t.Fatalf("the reason should show on the login page: %+v", view)
+	}
+
+	start(`{"redirect":true}`)
+	if remote.intent != "login" {
+		t.Fatalf("intent %q", remote.intent)
+	}
+	state = url.QueryEscape(h.s.account.login.login.State)
+	response = h.call(http.MethodGet, accountLoginCallback+"?state="+state+"&code=c1", "", true)
+	if response.Code != http.StatusFound || response.Header().Get("Location") != "/" {
+		t.Fatalf("callback answered %d %v", response.Code, response.Header())
+	}
+	if view := h.account(); !view.SignedIn || view.Notice != "" || view.Name != "Alice" || view.Picture != "https://lh3.googleusercontent.com/a/alice" || view.Desktop {
+		t.Fatalf("unexpected account after login: %+v", view)
+	}
+
+	// 账号在 Google 改了姓名：下次核对令牌时跟着更新。
+	remote.mu.Lock()
+	remote.name = "Alice Zhang"
+	remote.mu.Unlock()
+	h.now = h.now.Add(accountCheckInterval)
+	if view := h.account(); view.Name != "Alice Zhang" {
+		t.Fatalf("profile not refreshed: %+v", view)
+	}
+}
+
+// 桌面端在系统浏览器里登录：完成后给结果页，并请外壳把窗口切到前台。
+func TestAccountLoginInTheDesktopShell(t *testing.T) {
+	remote := &fakeAccountServer{me: http.StatusOK, revoked: make(chan string, 4)}
+	server := httptest.NewServer(remote)
+	defer server.Close()
+	h := newAccountHarness(t, server.URL)
+	activated := 0
+	h.s.Desktop, h.s.Activate = true, func() { activated++ }
+	if view := h.account(); !view.Desktop {
+		t.Fatalf("the interface should know it runs in the desktop shell: %+v", view)
+	}
+	h.signIn()
+	if activated != 1 {
+		t.Fatalf("window activated %d times", activated)
+	}
+}

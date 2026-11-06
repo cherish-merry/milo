@@ -1,51 +1,20 @@
-# ===== 通用 =====
-.DS_Store
-Thumbs.db
+/milo
+/flowhub-server
+/milo-gateway
+/flowhub-bin
+/.milo-data/
+/web/node_modules/
+/web/dist/
+/web/.env.local
+/web/.env.*.local
 *.log
-*.tmp
-*.swp
-*~
-.env
-.env.*
-!.env.example
-
-# ===== IDE =====
-.idea/
-.vscode/
-*.sublime-project
-*.sublime-workspace
-
-# ===== Node.js =====
-node_modules/
-dist/
-build/
-coverage/
-.npm
-package-lock.json.bak
-
-# ===== Python =====
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# ===== Java / JVM =====
-target/
-*.class
-*.jar
-!.mvn/wrapper/maven-wrapper.jar
-
-# ===== Go =====
-bin/
-*.exe
-*.test
-*.out
-
-# ===== 构建产物 =====
-out/
-*.o
-*.a
+/web/test-results/
+/web/playwright-report/
+/web/*.tsbuildinfo
+/internal/webui/dist/
+/internal/webui/.milo/
+/build/
+/desktop/node_modules/
+/.milo/
+/.idea/
+.DS_Store

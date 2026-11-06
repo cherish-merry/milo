@@ -1,0 +1,185 @@
+package remoteturn
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/milo-dev/milo/internal/executor"
+	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/skillsync"
+)
+
+// Client 是客户端的远程运行时：把一轮执行交给推理服务，在本机执行它发回的文件和命令操作。
+type Client struct {
+	Settings *runner.ModelSettingsStore
+	// Sync 在每轮开始前把技能的变化同步上去；为空时不同步。
+	Sync *skillsync.Engine
+}
+
+// SyncEndpoint 让技能同步使用推理服务设置里的地址和令牌。
+func SyncEndpoint(settings *runner.ModelSettingsStore) func() (string, string, error) {
+	return func() (string, string, error) {
+		if settings == nil {
+			return "", "", skillsync.ErrNotConfigured
+		}
+		service, err := settings.LoadInferenceService()
+		if err != nil {
+			return "", "", err
+		}
+		if service.URL == "" || service.Token == "" {
+			return "", "", skillsync.ErrNotConfigured
+		}
+		return service.URL, service.Token, nil
+	}
+}
+
+var errConnectionLost = errors.New("与推理服务的连接中断，本轮没有完成；已有成果保留，可以继续执行")
+
+func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runner.AgentResponse, invokeErr error) {
+	// 没有收到推理服务的结果时，请求里的会话 ID 不算已建立的会话。
+	defer func() {
+		if invokeErr != nil && result.SessionID == "" {
+			result.SessionUnconfirmed = true
+		}
+	}()
+	model, ok := runner.ServiceModelID(r.Model)
+	if !ok {
+		return runner.AgentResponse{}, errors.New("远程推理需要选择推理服务的模型")
+	}
+	if r.Workspace == "" || !runner.UUIDPattern.MatchString(r.SessionID) {
+		return runner.AgentResponse{}, errors.New("workspace and valid UUID session are required")
+	}
+	if c.Settings == nil {
+		return runner.AgentResponse{}, runner.ErrInferenceServiceUnset
+	}
+	service, err := c.Settings.LoadInferenceService()
+	if err != nil {
+		return runner.AgentResponse{}, err
+	}
+	if service.URL == "" || service.Token == "" {
+		return runner.AgentResponse{}, runner.ErrInferenceServiceUnset
+	}
+	// 本机执行器只开放这一轮的任务工作目录，以及 Agent 要用到的技能目录。
+	roots := []string{r.Workspace}
+	var local skillsync.Local
+	if c.Sync != nil {
+		prepareCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		local, err = c.Sync.Prepare(prepareCtx, r.Workspace)
+		cancel()
+		if err != nil {
+			// 同步失败不挡住这一轮：推理服务器用已有的副本，面板里能看到原因。
+			log.Printf("skill sync before remote turn: %v", err)
+		}
+		roots = local.Roots
+	}
+	policy, err := executor.RootsPolicy(roots)
+	if err != nil {
+		return runner.AgentResponse{}, err
+	}
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+service.Token)
+	// 同一会话交给同一台推理服务器，Agent 的会话记录在那里。
+	header.Set("X-Milo-Session", r.SessionID)
+	header.Set("X-Milo-Model", model)
+	conn, reader, err := Dial(ctx, service.URL, turnPath, header)
+	if err != nil {
+		var upstream *UpstreamError
+		if errors.As(err, &upstream) {
+			return runner.AgentResponse{}, fmt.Errorf("推理服务拒绝了这一轮：%s", upstream.Message)
+		}
+		return runner.AgentResponse{}, fmt.Errorf("连不上推理服务：%w", err)
+	}
+	link := newLink(reader, conn, conn)
+	defer link.close()
+	stop := context.AfterFunc(ctx, func() { _ = link.send(chanTurn, msgCancel, struct{}{}); link.close() })
+	defer stop()
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+	go func() { _ = executor.Serve(serveCtx, link.execIn, link.execWriter(), executor.Local{}, policy) }()
+
+	done := make(chan Done, 1)
+	var asks sync.WaitGroup
+	defer asks.Wait()
+	// 本轮结束时作废还在等用户的审批（先于 asks.Wait 执行），不让迟到的答复落到下一轮。
+	turnCtx, endTurn := context.WithCancel(ctx)
+	defer endTurn()
+	ended := make(chan error, 1)
+	go func() {
+		ended <- link.run(func(kind string, data json.RawMessage) {
+			switch kind {
+			case msgProgress:
+				var progress runner.AgentProgress
+				if json.Unmarshal(data, &progress) == nil && r.Observe != nil {
+					r.Observe(progress)
+				}
+			case msgAsk:
+				var ask Ask
+				if json.Unmarshal(data, &ask) != nil {
+					return
+				}
+				// 审批可能要等用户很久，不能挡住读循环；答复与原请求的 ID 对应。
+				asks.Add(1)
+				go func() {
+					defer asks.Done()
+					reply := Decision{ID: ask.ID, Decision: runner.PermissionDeny}
+					if r.PermissionHandler != nil {
+						decision, err := r.PermissionHandler(turnCtx, ask.Request)
+						reply.Decision = decision
+						if err != nil {
+							reply.Decision, reply.Error = runner.PermissionDeny, err.Error()
+						}
+					}
+					_ = link.send(chanTurn, msgDecision, reply)
+				}()
+			case msgDone:
+				var result Done
+				if json.Unmarshal(data, &result) == nil {
+					select {
+					case done <- result:
+					default:
+					}
+				}
+			}
+		})
+	}()
+	start := Start{SessionID: r.SessionID, Resume: r.Resume, Model: model, Prompt: r.Prompt, Images: r.Images, PermissionMode: r.PermissionMode, Locale: r.Locale, Task: r.Task, OutputSchema: r.OutputSchema, Reporting: r.Reporting, RequirementReadiness: r.RequirementReadiness, MaxBudgetUSD: r.MaxBudgetUSD, Workspace: r.Workspace}
+	start.ReadRoots = local.SkillRoots
+	if err = link.send(chanTurn, msgStart, start); err != nil {
+		return runner.AgentResponse{}, errConnectionLost
+	}
+	select {
+	case result := <-done:
+		return finish(result)
+	case <-ctx.Done():
+		return runner.AgentResponse{}, ctx.Err()
+	case <-ended:
+		// 连接已断：结果可能和断开同时到达，先看一眼。
+		select {
+		case result := <-done:
+			return finish(result)
+		default:
+		}
+		if ctx.Err() != nil {
+			return runner.AgentResponse{}, ctx.Err()
+		}
+		return runner.AgentResponse{}, errConnectionLost
+	}
+}
+
+func finish(result Done) (runner.AgentResponse, error) {
+	response := result.Response
+	response.SessionMissing, response.SessionUnconfirmed = result.SessionMissing, result.SessionUnconfirmed
+	if result.MaxTurns != nil {
+		return response, &runner.MaxTurnsError{Reason: result.MaxTurns.Reason, Diagnostic: result.MaxTurns.Diagnostic}
+	}
+	if result.Error != "" {
+		return response, errors.New(result.Error)
+	}
+	return response, nil
+}
