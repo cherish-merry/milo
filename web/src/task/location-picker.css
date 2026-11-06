@@ -1,0 +1,5 @@
+.location-picker .runtime-trigger>svg,.location-picker .runtime-locked>svg{flex:none}
+.location-label{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.location-option{display:inline-flex;align-items:center;gap:8px}
+.location-offline{padding:0 4px;border:1px solid var(--line);border-radius:4px;font-size:11px;line-height:16px;color:var(--milo-danger)}
+.runtime-trigger:disabled{opacity:.5;cursor:not-allowed}

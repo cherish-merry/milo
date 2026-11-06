@@ -1,0 +1,92 @@
+/* 插件 → 技能 → 本地的列表视图：连接推理服务时顶部是同步说明卡片（汇总与立即同步），下面逐行列出技能，
+   每行名称、说明，以及同步状态和开关；项目级技能按工作区分组列在后面。
+   间距、圆角、字号、动效都取 theme.css 的变量；状态同时用图标、文字和颜色表达。 */
+.skill-sync{display:grid;gap:var(--milo-space-4)}
+
+.skill-sync-overview{display:flex;align-items:center;justify-content:space-between;gap:var(--milo-space-6);padding:var(--milo-space-4) var(--milo-space-6);border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised)}
+.skill-sync-overview-text{min-width:0}
+.skill-sync-overview h2{margin:0;font-size:var(--milo-fs-lg);font-weight:600;line-height:1.2;color:var(--milo-text-strong)}
+.skill-sync-overview p{max-width:72ch;margin:var(--milo-space-1) 0 0;font-size:var(--milo-fs-sm);line-height:1.7;color:var(--milo-text-3)}
+.skill-sync-overview-actions{display:flex;flex:none;align-items:center;gap:var(--milo-space-4)}
+.skill-sync-summary{font-size:var(--milo-fs-sm);line-height:1.6;color:var(--milo-text-2);white-space:nowrap}
+.skill-sync-failed{color:var(--milo-danger)}
+
+/* 次要按钮：加载时换成转圈图标，最小宽度固定，文字变化不让按钮跳动。 */
+.skill-sync-now{display:inline-flex;align-items:center;justify-content:center;gap:var(--milo-space-2);min-width:120px;height:40px;padding:0 var(--milo-space-4);border:1px solid var(--milo-line-strong);border-radius:var(--milo-r-sm);background:var(--milo-raised);color:var(--milo-text-strong);font:inherit;font-size:var(--milo-fs-sm);font-weight:500;cursor:pointer;transition:background-color var(--milo-motion-fast) ease-out,border-color var(--milo-motion-fast) ease-out,transform var(--milo-motion-instant) var(--milo-ease-in)}
+.skill-sync-now:hover:not(:disabled){border-color:var(--milo-line-focus);background:var(--milo-fill-hover)}
+.skill-sync-now:active:not(:disabled){transform:scale(.97)}
+.skill-sync-now:disabled{color:var(--milo-text-3);cursor:not-allowed}
+.skill-sync-now[aria-busy=true]{cursor:progress}
+
+.skill-sync-note{margin:0;padding:var(--milo-space-3) var(--milo-space-4);border-radius:var(--milo-r-sm);background:var(--milo-fill);font-size:var(--milo-fs-sm);line-height:1.6;color:var(--milo-text-2)}
+.skill-sync-error{display:flex;align-items:flex-start;gap:var(--milo-space-2);margin:0;padding:var(--milo-space-3) var(--milo-space-4);border:1px solid var(--milo-danger-line);border-radius:var(--milo-r-sm);background:var(--milo-danger-soft);color:var(--milo-danger);font-size:var(--milo-fs-sm);line-height:1.6}
+.skill-sync-error svg{flex:none;margin-top:var(--milo-space-1)}
+
+.skill-sync-group{margin-top:var(--milo-space-2)}
+.skill-sync-group h3{display:flex;align-items:baseline;gap:var(--milo-space-2);margin:0 0 var(--milo-space-2);padding:0 var(--milo-space-1);font-size:var(--milo-fs-sm);font-weight:400;line-height:1.6;color:var(--milo-text-3)}
+.skill-sync-group h3 b{font-weight:600;color:var(--milo-text-strong)}
+.skill-sync-group h3 small{margin-left:auto;font-size:var(--milo-fs-xs);color:var(--milo-text-3)}
+
+/* 列表：一张卡片里逐行排列；没连接推理服务时只有名称和说明一列。 */
+.skill-sync-rows{margin:0;padding:0;list-style:none;border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised);overflow:hidden}
+.skill-sync-rows li{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;gap:var(--milo-space-4);min-height:64px;padding:var(--milo-space-3) var(--milo-space-5);transition:background-color var(--milo-motion-fast) ease-out}
+.skill-sync.with-sync .skill-sync-rows li{grid-template-columns:minmax(0,1fr) auto auto}
+.skill-sync-rows li+li{border-top:1px solid var(--milo-line)}
+.skill-sync-rows li:hover{background:var(--milo-fill-hover)}
+.skill-sync-main{display:grid;gap:var(--milo-space-1);min-width:0;margin:0;padding:0;border:0;border-radius:var(--milo-r-xs);background:transparent;color:inherit;font:inherit;text-align:left}
+button.skill-sync-main{cursor:pointer}
+.skill-sync-main b,.skill-sync-main span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.skill-sync-main b{font-size:var(--milo-fs-md);font-weight:600;line-height:1.2;color:var(--milo-text-strong)}
+.skill-sync-main span{font-size:var(--milo-fs-sm);line-height:1.6;color:var(--milo-text-3)}
+button.skill-sync-main:hover b{color:var(--milo-accent-text,var(--milo-accent))}
+/* 关闭同步的技能：名称降为次要色，不用透明度，文字对比度仍达标。 */
+.skill-sync-rows li.excluded .skill-sync-main b{font-weight:500;color:var(--milo-text-3)}
+
+/* 状态徽标：图标 + 文字 + 颜色。 */
+.skill-sync-badge{display:inline-flex;align-items:center;gap:var(--milo-space-1);max-width:280px;height:24px;padding:0 var(--milo-space-2);border:1px solid var(--milo-line);border-radius:var(--milo-r-pill);background:var(--milo-fill);color:var(--milo-text-2);font-size:var(--milo-fs-xs);font-weight:500;white-space:nowrap}
+.skill-sync-badge svg{flex:none}
+.skill-sync-badge small{font-size:inherit;font-weight:400}
+.skill-sync-badge small::before{content:"·";margin-right:var(--milo-space-1)}
+.skill-sync-badge>span{overflow:hidden;text-overflow:ellipsis}
+.skill-sync-badge.synced{border-color:var(--milo-success-line);background:var(--milo-success-soft);color:var(--milo-success)}
+.skill-sync-badge.warning{border-color:var(--milo-warning-line);background:var(--milo-warning-soft);color:var(--milo-warning)}
+.skill-sync-badge.failed{border-color:var(--milo-danger-line);background:var(--milo-danger-soft);color:var(--milo-danger)}
+
+/* 开关：轨道 36×20，透明外扩把点击区域补到 44×44；关闭时轨道用 ink-500，对比度 ≥ 3:1。不能同步的行留出同宽的空位对齐。 */
+.skill-sync-switch,.skill-sync-switch-slot{flex:none;width:36px;height:20px}
+.skill-sync-switch{position:relative;padding:0;border:0;border-radius:var(--milo-r-pill);background:var(--milo-ink-500);cursor:pointer;transition:background-color var(--milo-motion-fast) var(--milo-ease-move)}
+.skill-sync-switch::before{content:"";position:absolute;inset:-12px -4px}
+.skill-sync-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:var(--milo-shadow-raised);transition:transform var(--milo-motion-fast) var(--milo-ease-move)}
+.skill-sync-switch:hover{background:var(--milo-ink-600)}
+.skill-sync-switch[aria-checked=true]{background:var(--milo-accent)}
+.skill-sync-switch[aria-checked=true]:hover{background:var(--milo-accent-hover)}
+.skill-sync-switch[aria-checked=true]:active{background:var(--milo-accent-press)}
+.skill-sync-switch[aria-checked=true]::after{transform:translateX(16px)}
+
+/* 视图切换（卡片 / 列表）：两个 32×32 的图标按钮。 */
+.task-skill-bar-tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--milo-space-3)}
+.task-skill-views{display:flex;gap:var(--milo-space-1);padding:2px;border:1px solid var(--milo-line);border-radius:var(--milo-r-sm);background:var(--milo-raised)}
+.task-skill-views button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--milo-r-xs);background:transparent;color:var(--milo-text-3);cursor:pointer;transition:background-color var(--milo-motion-fast) ease-out,color var(--milo-motion-fast) ease-out,transform var(--milo-motion-instant) var(--milo-ease-in)}
+.task-skill-views button:hover{background:var(--milo-fill-hover);color:var(--milo-text-strong)}
+.task-skill-views button:active{transform:scale(.94)}
+.task-skill-views button[aria-pressed=true]{background:var(--milo-fill-strong);color:var(--milo-text-strong)}
+
+.skill-sync :focus-visible,.task-skill-views :focus-visible{outline:2px solid var(--milo-accent);outline-offset:2px}
+
+.skill-sync-spin{animation:skill-sync-spin var(--milo-motion-spin) linear infinite}
+@keyframes skill-sync-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){
+  .skill-sync-spin{animation:none}
+  .skill-sync-now,.skill-sync-switch,.skill-sync-switch::after,.skill-sync-rows li,.task-skill-views button{transition:none}
+  .skill-sync-now:active:not(:disabled),.task-skill-views button:active{transform:none}
+}
+
+@media (max-width:720px){
+  .skill-sync-overview{flex-direction:column;gap:var(--milo-space-4);padding:var(--milo-space-4)}
+  .skill-sync-overview-actions{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;width:100%}
+  .skill-sync-summary{white-space:normal}
+  .skill-sync-rows li{padding:var(--milo-space-3) var(--milo-space-4)}
+  .skill-sync.with-sync .skill-sync-rows li{grid-template-columns:minmax(0,1fr) auto}
+  .skill-sync.with-sync .skill-sync-badge{grid-column:1;grid-row:2;justify-self:start}
+  .skill-sync.with-sync .skill-sync-switch,.skill-sync.with-sync .skill-sync-switch-slot{grid-column:2;grid-row:1 / span 2}
+}

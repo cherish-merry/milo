@@ -1,0 +1,732 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/task"
+)
+
+func (s *Service) registerTasks(mux *http.ServeMux) {
+	s.registerWorkspaces(mux)
+	mux.HandleFunc("GET /api/runtimes", s.listRuntimes)
+	mux.HandleFunc("GET /api/tasks/{id}/artifacts/{artifactID}", s.taskArtifact)
+	mux.HandleFunc("POST /api/tasks/{id}/manage", s.manageTask)
+	mux.HandleFunc("GET /api/tasks", s.listTasks)
+	mux.HandleFunc("POST /api/tasks", s.createTask)
+	mux.HandleFunc("POST /api/uploads", s.uploadChatFile)
+	mux.HandleFunc("PUT /api/tasks/{id}/document", s.saveTaskDocument)
+	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
+	mux.HandleFunc("POST /api/tasks/{id}/messages", s.taskMessage)
+	mux.HandleFunc("POST /api/tasks/{id}/stop", s.stopTask)
+}
+func (s *Service) taskActive(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active["task:"+id]
+}
+
+func interruptedTaskProjection(t *task.Task, active bool) *task.Task {
+	if t == nil || t.Status != "running" || active {
+		return t
+	}
+	t.Status = "interrupted"
+	text := "本轮执行意外中断，未产生新的回复。已有节点结果和产出物仍保留，可以继续重试。"
+	t.Events = append(t.Events, task.AutonomousEvent{
+		Seq:  len(t.Events) + 1,
+		Time: t.UpdatedAt,
+		Kind: "interrupted",
+		Text: text,
+	})
+	return t
+}
+func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
+	summary := r.URL.Query().Get("view") == "summary"
+	// 侧栏只要一行预览，按摘要读取就不必还原每个任务的整段对话。
+	load := s.Store.ListTasks
+	if summary {
+		load = s.Store.ListTaskSummaries
+	}
+	tasks, err := load()
+	if err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	for i := range tasks {
+		interrupted := interruptedTaskProjection(&tasks[i], s.taskActive(tasks[i].ID))
+		if summary {
+			tasks[i] = taskSummary(*interrupted)
+			continue
+		}
+		tasks[i] = task.TaskProjection(interrupted)
+	}
+	if !summary {
+		writeJSON(w, 200, tasks)
+		return
+	}
+	// 侧栏据此提示「等你批准」并发通知；待批准请求只在内存里，不写入任务文件。
+	type taskListItem struct {
+		task.Task
+		PendingPermissions int `json:"pending_permissions,omitempty"`
+	}
+	items := make([]taskListItem, len(tasks))
+	for i := range tasks {
+		items[i].Task = tasks[i]
+		if s.permissions != nil {
+			items[i].PendingPermissions = len(s.permissions.list(tasks[i].ID))
+		}
+	}
+	writeJSON(w, 200, items)
+}
+
+// taskSummary 只保留侧栏需要的字段：标题、状态、置顶/归档、目录、时间和最后一条消息预览。
+// 完整任务含全部事件、图片和文档，列表每秒轮询时不能整份下发。
+func taskSummary(t task.Task) task.Task {
+	summary := task.Task{ID: t.ID, Name: t.Name, Goal: clipRunes(t.Goal, 2000), Status: t.Status, Pinned: t.Pinned, Archived: t.Archived, Workspace: t.Workspace, Runtime: t.Runtime, Automation: t.Automation, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Events: []task.AutonomousEvent{}, Plan: []task.MilestoneUpdate{}}
+	for i := len(t.Events) - 1; i >= 0; i-- {
+		if event := t.Events[i]; event.Text != "" {
+			summary.Events = append(summary.Events, task.AutonomousEvent{Seq: event.Seq, Time: event.Time, Kind: event.Kind, Text: clipRunes(event.Text, 400), Origin: event.Origin})
+			break
+		}
+	}
+	return summary
+}
+
+func clipRunes(value string, limit int) string {
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	return string([]rune(value)[:limit])
+}
+
+// getTask 支持增量刷新：界面带上已有记录条数 since_seq 和计划版本 plan_revision，
+// 只取新增记录。计划变化会改变旧记录的成果归属，此时退回整份下发。
+// events_total 为 0 表示本次结果不能用于续取，界面下次应重新整份拉取。
+func (s *Service) getTask(w http.ResponseWriter, r *http.Request) {
+	skip := 0
+	if value, err := strconv.Atoi(r.URL.Query().Get("since_seq")); err == nil && value > 0 {
+		skip = value
+	}
+	t, total, err := s.Store.LoadTaskFrom(r.PathValue("id"), skip)
+	if err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	active := s.taskActive(t.ID)
+	revision := task.TaskPlanRevision(t)
+	// 中断提示是投影时合成的记录，序号依赖完整对话，不能与增量混用。
+	synthetic := t.Status == "running" && !active
+	if skip > 0 && (synthetic || r.URL.Query().Get("plan_revision") != revision) {
+		if t, total, err = s.Store.LoadTaskFrom(t.ID, 0); err != nil {
+			writeLoadError(w, err)
+			return
+		}
+		skip, revision = 0, task.TaskPlanRevision(t)
+	}
+	if synthetic {
+		total = 0
+	}
+	t = interruptedTaskProjection(t, active)
+	w.Header().Set("ETag", task.TaskDocumentRevision(t.Document))
+	writeJSON(w, 200, map[string]any{"task": task.TaskProjection(t), "active": active, "queued": s.queuedMessages(t.ID), "resolved_reference": s.Store.ResolveTaskReference(t.FlowReference), "flow_update": s.Store.TaskFlowUpdate(t), "events_from": skip, "events_total": total, "plan_revision": revision})
+}
+func (s *Service) saveTaskDocument(w http.ResponseWriter, r *http.Request) {
+	t, err := s.Store.LoadTask(r.PathValue("id"))
+	if err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	if t.Workspace != nil && !workspaceAllowed(w, r) {
+		return
+	}
+	var document json.RawMessage
+	if err = decodeChatJSON(r, &document); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if s.taskActive(t.ID) {
+		writeError(w, http.StatusConflict, errors.New("task is running; document writes belong to the agent"))
+		return
+	}
+	if r.Header.Get("If-Match") == "" {
+		writeError(w, http.StatusPreconditionRequired, errors.New("If-Match document revision is required"))
+		return
+	}
+	// 与执行入口共享跨实例租约，避免检查 active 后模型开始写入文档。
+	unlock, err := flow.LockRecord(s.Store.Root, "tasks", t.ID, true)
+	if err != nil {
+		writeError(w, http.StatusConflict, err)
+		return
+	}
+	defer unlock()
+	t, err = s.Store.SaveTaskDocumentVersion(t.ID, document, r.Header.Get("If-Match"))
+	if errors.Is(err, task.ErrTaskDocumentConflict) {
+		writeError(w, http.StatusPreconditionFailed, err)
+		return
+	}
+	if err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	w.Header().Set("ETag", task.TaskDocumentRevision(t.Document))
+	writeJSON(w, 200, map[string]any{"task": task.TaskProjection(t), "active": s.taskActive(t.ID)})
+}
+
+func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Runtime        *string `json:"runtime,omitempty"`
+		Model          string  `json:"model,omitempty"`
+		PermissionMode string  `json:"permission_mode,omitempty"`
+		WorkspaceID    string  `json:"workspace_id,omitempty"`
+		// Device 是执行位置：空值在 Milo 服务所在的机器上执行，否则在该设备上执行（推理仍在服务端）。
+		Device string             `json:"device,omitempty"`
+		FlowID string             `json:"flow_id,omitempty"`
+		Goal   string             `json:"goal"`
+		Images []runner.ChatImage `json:"images,omitempty"`
+		Files  []task.ChatFile    `json:"files,omitempty"`
+	}
+	if err := decodeChatJSON(r, &input); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if strings.TrimSpace(input.Goal) == "" && len(input.Files) > 0 {
+		names := make([]string, 0, len(input.Files))
+		for _, file := range input.Files {
+			names = append(names, file.Name)
+		}
+		input.Goal = "查看上传的附件：" + strings.Join(names, "、")
+	}
+	if strings.TrimSpace(input.Goal) == "" {
+		writeError(w, 400, errors.New("task goal is required"))
+		return
+	}
+	if input.PermissionMode == "" {
+		input.PermissionMode = task.DefaultTaskPermissionMode
+	}
+	if !task.ValidTaskPermissionMode(input.PermissionMode) {
+		writeError(w, 400, errors.New("invalid task permission mode"))
+		return
+	}
+	if !runner.ValidTaskModel(strings.TrimSpace(input.Model)) {
+		writeError(w, 400, errors.New("invalid task model"))
+		return
+	}
+	if err := runner.ValidateChatImages(input.Images); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if err := s.Store.ValidateChatFiles(input.Files); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	reference, err := s.Store.TaskFlowReference(input.FlowID)
+	if err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	runtimeID := task.LegacyTaskRuntime
+	if input.Runtime != nil {
+		runtimeID = *input.Runtime
+	}
+	// 推理服务的模型不区分运行时，由客户端决定用哪个本地引擎驱动。
+	runtimeID = runner.TaskRuntimeFor(runtimeID, strings.TrimSpace(input.Model))
+	if err := runner.CheckRuntimeModel(runtimeID, strings.TrimSpace(input.Model)); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if _, err := s.taskProviders(r.Context()).Resolve(runtimeID); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if input.PermissionMode == "full" && runtimeID != "codex" {
+		writeError(w, 400, errors.New("full access is only supported by the Codex runtime"))
+		return
+	}
+	if err := s.validateLocation(input.Device, runtimeID); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if input.WorkspaceID != "" && !workspaceAllowed(w, r) {
+		return
+	}
+	workspace, err := s.Store.ResolveTaskWorkspace(input.WorkspaceID)
+	if err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if workspace != nil {
+		if workspace.Device != input.Device {
+			writeError(w, 400, errors.New("所选工作空间不在这个执行位置上，请重新选择工作空间"))
+			return
+		}
+		workspace, err = s.Store.RegisterTaskWorkspace(workspace.Device, workspace.Name, workspace.Path, false)
+		if err != nil {
+			writeError(w, 400, err)
+			return
+		}
+	} else if input.Device != "" {
+		// 在设备上执行又没选目录：在设备上为任务新建独立目录。
+		workspace = &task.TaskWorkspace{Device: input.Device, Managed: true}
+	}
+	t, err := s.Store.CreateTaskInWorkspace(input.Goal, runtimeID, workspace)
+	if err != nil {
+		writeError(w, 500, err)
+		return
+	}
+	t.PermissionMode = input.PermissionMode
+	t.Model = strings.TrimSpace(input.Model)
+	t.FlowReference = reference
+	if err = s.Store.InitializeTaskChecks(t); err != nil {
+		writeError(w, 500, err)
+		return
+	}
+	if err = s.Store.SaveTask(t); err != nil {
+		writeError(w, 500, err)
+		return
+	}
+	if err = s.startTaskWithEvent(r, t.ID, input.Goal, input.Images, input.Files, "user", nil); err != nil {
+		// 首轮没能启动就撤销刚建的任务，避免用户重试时留下一串重复的空任务。
+		if unlock, lockErr := flow.LockRecord(s.Store.Root, "tasks", t.ID, true); lockErr == nil {
+			_ = flow.RemoveOwnedRecord(s.Store.Root, "tasks", t.ID)
+			unlock()
+		}
+		writeError(w, startErrorStatus(err), err)
+		return
+	}
+	// 返回独立副本，而不是工作进程的可变状态。
+	t, err = s.Store.LoadTask(t.ID)
+	if err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	writeJSON(w, 201, map[string]any{"task": task.TaskProjection(t), "active": s.taskActive(t.ID)})
+}
+
+func (s *Service) taskMessage(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		WorkspaceID *string            `json:"workspace_id,omitempty"`
+		Runtime     *string            `json:"runtime,omitempty"`
+		Message     string             `json:"message"`
+		Images      []runner.ChatImage `json:"images,omitempty"`
+		Files       []task.ChatFile    `json:"files,omitempty"`
+		// Origin 标记 Milo 代用户发出的续跑指令（例如授权完成后继续），界面显示成系统提示而不是用户消息。
+		Origin *task.EventOrigin `json:"origin,omitempty"`
+	}
+	if err := decodeChatJSON(r, &input); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if input.Origin != nil {
+		title := strings.TrimSpace(input.Origin.Title)
+		if input.Origin.Kind != "system" || title == "" || utf8.RuneCountInString(title) > 80 {
+			writeError(w, 400, errors.New("invalid message origin"))
+			return
+		}
+		input.Origin = &task.EventOrigin{Kind: "system", Title: title}
+	}
+	if input.WorkspaceID != nil {
+		writeError(w, 409, errors.New("任务工作空间在创建后固定；请新建任务以切换目录"))
+		return
+	}
+	if strings.TrimSpace(input.Message) == "" && len(input.Images) == 0 && len(input.Files) == 0 {
+		writeError(w, 400, errors.New("message is required"))
+		return
+	}
+	if err := runner.ValidateChatImages(input.Images); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if err := s.Store.ValidateChatFiles(input.Files); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	if input.Runtime != nil {
+		t, err := s.Store.LoadTask(r.PathValue("id"))
+		if err != nil {
+			writeLoadError(w, err)
+			return
+		}
+		if *input.Runtime != t.EffectiveRuntime() {
+			writeError(w, 409, errors.New("task runtime is immutable; start a new conversation to change runtime"))
+			return
+		}
+	}
+	// 执行中插话先排队，当前轮结束后、调度下一个成果前交给 Agent。
+	// 附件在排队前就移入任务目录；任务恰好结束时沿用已移入的附件开新一轮。
+	var attached []task.ChatFile
+	if len(input.Files) > 0 && s.taskActive(r.PathValue("id")) {
+		t, err := s.Store.LoadTask(r.PathValue("id"))
+		if err != nil {
+			writeLoadError(w, err)
+			return
+		}
+		if t.Workspace != nil && !workspaceAllowed(w, r) {
+			return
+		}
+		if attached, err = s.Store.AttachChatFiles(t, input.Files); err != nil {
+			writeError(w, 400, err)
+			return
+		}
+		input.Files = nil
+	}
+	if s.queueTaskMessage(r.PathValue("id"), input.Message, input.Images, attached, input.Origin) {
+		writeJSON(w, 202, map[string]bool{"started": false, "queued": true})
+		return
+	}
+	// 新的用户轮次可以恢复会话。
+	// 历史拒绝保留为审计证据，而不是永久封禁；实际授权仍由运行时决定。
+	event := &task.AutonomousEvent{Kind: "user", Text: input.Message, Images: input.Images, Files: attached, Origin: input.Origin}
+	if err := s.startTaskRun(r, r.PathValue("id"), event, runConversation, s.attachFiles(event, input.Files, nil)); err != nil {
+		writeError(w, startErrorStatus(err), err)
+		return
+	}
+	writeJSON(w, 202, map[string]bool{"started": true})
+}
+
+var errWorkspaceRequestNotLocal = errors.New("工作空间任务仅允许本机同源请求执行")
+
+// startErrorStatus 区分“任务忙”与其他启动失败，避免把任务不存在、来源不合法都报成 409。
+func startErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, flow.ErrBusy):
+		return http.StatusConflict
+	case errors.Is(err, os.ErrNotExist):
+		return http.StatusNotFound
+	case errors.Is(err, errWorkspaceRequestNotLocal):
+		return http.StatusForbidden
+	}
+	return http.StatusConflict
+}
+
+// attachFiles 在执行租约内把暂存附件移入任务目录并记到事件上，再执行后续准备。
+func (s *Service) attachFiles(event *task.AutonomousEvent, files []task.ChatFile, next func(*task.Task) error) func(*task.Task) error {
+	if len(files) == 0 {
+		return next
+	}
+	return func(t *task.Task) error {
+		attached, err := s.Store.AttachChatFiles(t, files)
+		event.Files = append(event.Files, attached...)
+		if err != nil {
+			return err
+		}
+		if next != nil {
+			return next(t)
+		}
+		return nil
+	}
+}
+
+// startScheduledTask 在执行租约内调用 prepare 更新定时计划并生成本次消息，与回合开始一起落盘，不覆盖并发写入。
+func (s *Service) startScheduledTask(r *http.Request, id string, prepare func(*task.Task) (string, error)) error {
+	return s.startTaskWithEvent(r, id, "", nil, nil, "scheduled", prepare)
+}
+
+// startTaskWithEvent 记录用户或定时消息并开始一次执行：先跑对话轮，Agent 请求执行时再逐个调度成果。
+// prepare 在执行租约内生成定时消息，与回合开始一起落盘。
+func (s *Service) startTaskWithEvent(r *http.Request, id, message string, images []runner.ChatImage, files []task.ChatFile, eventKind string, prepare func(*task.Task) (string, error)) error {
+	event := &task.AutonomousEvent{Kind: eventKind, Text: message, Images: images}
+	return s.startTaskRun(r, id, event, runConversation, s.attachFiles(event, files, func(t *task.Task) error {
+		if prepare == nil {
+			return nil
+		}
+		text, err := prepare(t)
+		event.Text = text
+		return err
+	}))
+}
+
+func (s *Service) startTask(r *http.Request, id, message string, images []runner.ChatImage) error {
+	return s.startTaskWithEvent(r, id, message, images, nil, "user", nil)
+}
+
+func (s *Service) taskArtifact(w http.ResponseWriter, r *http.Request) {
+	artifact, content, size, err := s.Store.OpenTaskArtifact(r.PathValue("id"), r.PathValue("artifactID"))
+	if errors.Is(err, task.ErrArtifactChanged) {
+		writeError(w, http.StatusGone, err)
+		return
+	}
+	if err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	defer content.Close()
+	// 只有不含脚本能力的位图按真实类型返回，供 <img> 预览；其余（含 SVG、HTML）一律当纯文本，不在本站执行。
+	contentType := "text/plain; charset=utf-8"
+	switch strings.ToLower(filepath.Ext(artifact.Name)) {
+	case ".png":
+		contentType = "image/png"
+	case ".jpg", ".jpeg":
+		contentType = "image/jpeg"
+	case ".gif":
+		contentType = "image/gif"
+	case ".webp":
+		contentType = "image/webp"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("Cache-Control", "no-store")
+	disposition := "inline"
+	if r.URL.Query().Get("download") == "1" || artifact.Linked {
+		disposition = "attachment"
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filepath.Base(artifact.Name)}))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, content)
+}
+
+func (s *Service) stopTask(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.Store.LoadTask(r.PathValue("id")); err != nil {
+		writeLoadError(w, err)
+		return
+	}
+	r.SetPathValue("id", "task:"+r.PathValue("id"))
+	s.stopConversation(w, r)
+}
+
+// 除仅更新名称元数据外，管理操作共享执行租约，保护活跃轮次。
+// 复制任务会启动新会话。
+func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Action         string   `json:"action"`
+		Name           string   `json:"name"`
+		FlowID         string   `json:"flow_id,omitempty"`
+		NodeIDs        []string `json:"node_ids,omitempty"`
+		PermissionMode string   `json:"permission_mode,omitempty"`
+		Model          *string  `json:"model,omitempty"`
+		CheckID        string   `json:"check_id,omitempty"`
+		Status         string   `json:"status,omitempty"`
+		Note           string   `json:"note,omitempty"`
+		NodeID         string   `json:"node_id,omitempty"`
+		Decision       string   `json:"decision,omitempty"`
+	}
+	if err := decodeChatJSON(r, &input); err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	id := r.PathValue("id")
+	// 确认计划与继续执行需要和执行登记原子衔接，由执行入口自己取得租约。
+	if input.Action == "approve_plan" || input.Action == "resume" {
+		s.executeTask(w, r, id, input.Action == "approve_plan")
+		return
+	}
+	if input.Action == "answer_gate" {
+		s.answerTaskGate(w, r, id, input.NodeID, input.Decision)
+		return
+	}
+	if input.Action == "rename" {
+		t, err := s.Store.RenameTask(id, input.Name)
+		if err != nil {
+			if errors.Is(err, task.ErrTaskName) {
+				writeError(w, http.StatusBadRequest, err)
+			} else if errors.Is(err, os.ErrNotExist) {
+				writeError(w, http.StatusNotFound, err)
+			} else {
+				writeError(w, http.StatusInternalServerError, err)
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"task": task.TaskProjection(t), "active": s.taskActive(id)})
+		return
+	}
+	unlock, err := flow.LockRecord(s.Store.Root, "tasks", id, true)
+	if err != nil {
+		code, status := "task_unavailable", http.StatusInternalServerError
+		message := "Task is unavailable. Refresh and try again."
+		zh := runner.ResolveLocale(r.Header.Get("Accept-Language")) == "zh-CN"
+		if zh {
+			message = "任务暂不可用，请刷新后重试。"
+		}
+		if errors.Is(err, flow.ErrBusy) {
+			code, status = "task_busy", http.StatusConflict
+			message = "Task is running or being updated. Wait for it to finish, or stop execution before trying again."
+			if zh {
+				message = "任务正在执行或更新，暂时无法修改。请等待完成，或停止执行后重试。"
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			code, status = "task_not_found", http.StatusNotFound
+			message = "Task no longer exists. Refresh the task list."
+			if zh {
+				message = "任务已不存在，请刷新任务列表。"
+			}
+		}
+		writeJSON(w, status, map[string]string{"error": message, "code": code})
+		return
+	}
+	defer unlock()
+	t, err := s.Store.LoadTask(id)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			message := "Task no longer exists. Refresh the task list."
+			if runner.ResolveLocale(r.Header.Get("Accept-Language")) == "zh-CN" {
+				message = "任务已不存在，请刷新任务列表。"
+			}
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": message, "code": "task_not_found"})
+		} else {
+			writeLoadError(w, err)
+		}
+		return
+	}
+	switch input.Action {
+	case "pin":
+		t.Pinned = !t.Pinned
+	case "archive":
+		t.Archived = true
+	case "restore":
+		t.Archived = false
+	case "set_flow":
+		reference, loadErr := s.Store.TaskFlowReference(input.FlowID)
+		if loadErr != nil {
+			writeLoadError(w, loadErr)
+			return
+		}
+		t.FlowReference = reference
+		if reference != nil {
+			if err = s.Store.InitializeTaskChecks(t); err != nil {
+				writeError(w, 500, err)
+				return
+			}
+		}
+	case "skip_step":
+		if err = t.SkipTaskStep(input.NodeID); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	case "set_check":
+		if err = s.Store.SetTaskCheck(t, input.CheckID, input.Status, input.Note); err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, task.ErrUnknownCheck) {
+				status = http.StatusNotFound
+			}
+			writeError(w, status, err)
+			return
+		}
+	case "dismiss_new_task":
+		if err = s.Store.DismissNewTask(t); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	case "start_new_task":
+		s.startSuggestedTask(w, r, t)
+		return
+	case "save_as_flow":
+		s.saveTaskAsFlow(w, t)
+		return
+	case "delete_workflow":
+		if err = s.Store.RemoveTaskWorkflow(t, input.NodeIDs); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				writeError(w, http.StatusNotFound, errors.New("workflow nodes no longer exist"))
+			} else {
+				writeError(w, http.StatusBadRequest, err)
+			}
+			return
+		}
+	case "set_model":
+		if input.Model == nil || !runner.ValidTaskModel(*input.Model) {
+			writeError(w, http.StatusBadRequest, errors.New("invalid task model"))
+			return
+		}
+		// 会话属于运行时，对话开始后不能换引擎：远程任务只在推理服务的模型间切换，本机任务只在本机模型间切换。
+		if err := runner.CheckRuntimeModel(t.EffectiveRuntime(), strings.TrimSpace(*input.Model)); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		t.Model = strings.TrimSpace(*input.Model)
+	case "set_permission_mode":
+		if !task.ValidTaskPermissionMode(input.PermissionMode) {
+			writeError(w, http.StatusBadRequest, errors.New("invalid task permission mode"))
+			return
+		}
+		if input.PermissionMode == "full" && t.EffectiveRuntime() != "codex" {
+			writeError(w, http.StatusBadRequest, errors.New("full access is only supported by the Codex runtime"))
+			return
+		}
+		t.PermissionMode = input.PermissionMode
+	case "delete":
+		name := t.Name
+		if name == "" {
+			name = t.Goal
+		}
+		if input.Name != name {
+			writeError(w, 400, errors.New("confirmation name does not match task"))
+			return
+		}
+		if err = flow.RemoveOwnedRecord(s.Store.Root, "tasks", id); err != nil {
+			writeError(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"deleted": true})
+		return
+	case "duplicate":
+		copy, e := s.Store.CreateTaskInWorkspace(t.Goal, t.EffectiveRuntime(), t.Workspace)
+		if e != nil {
+			writeError(w, 500, e)
+			return
+		}
+		copy.PermissionMode = t.EffectivePermissionMode()
+		copy.Model = t.Model
+		// 仅复制参考和对话，不复制运行时会话、待处理批准、工具证据或原任务拥有的产物路径。
+		//
+		copy.Name = t.Name
+		copy.FlowReference = t.FlowReference
+		if err = s.Store.InitializeTaskChecks(copy); err != nil {
+			writeError(w, 500, err)
+			return
+		}
+		for _, event := range t.Events {
+			if event.Kind == "user" || event.Kind == "proposal" && event.Text != "" {
+				copy.Events = append(copy.Events, task.AutonomousEvent{Seq: len(copy.Events) + 1, Time: event.Time, Kind: event.Kind, Text: event.Text, Images: event.Images, Files: event.Files})
+			}
+		}
+		t = copy
+	default:
+		writeError(w, 400, errors.New("unknown task action"))
+		return
+	}
+	if err = s.Store.SaveTask(t); err != nil {
+		writeError(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"task": task.TaskProjection(t), "active": false})
+}
+
+// uploadChatFile 暂存对话附件（multipart 字段 file），返回供下一条消息引用的 ID。
+func (s *Service) uploadChatFile(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, task.MaxChatFileBytes+1<<20)
+	reader, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, 400, err)
+		return
+	}
+	for {
+		part, err := reader.NextPart()
+		if err != nil {
+			writeError(w, 400, errors.New("缺少上传文件"))
+			return
+		}
+		if part.FormName() != "file" || part.FileName() == "" {
+			part.Close()
+			continue
+		}
+		file, err := s.Store.StageChatUpload(part.FileName(), part.Header.Get("Content-Type"), part)
+		part.Close()
+		if err != nil {
+			writeError(w, 400, err)
+			return
+		}
+		writeJSON(w, 201, file)
+		return
+	}
+}

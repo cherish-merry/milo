@@ -1,0 +1,53 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/milo-dev/milo/internal/prompt"
+	"github.com/milo-dev/milo/internal/runner"
+)
+
+// TaskRuntime 负责生命周期和日志归约；
+// Agent 仅提出计划更新。验收和验证有意不属于模型可写状态。
+type TaskRuntime struct {
+	Prompts   *prompt.PromptStore
+	Providers TaskProviders
+	Store     *Store
+	Agent     runner.Agent
+	// PermissionHandler 限定本次 task/session 的真实 provider 请求。
+	PermissionHandler runner.ProviderPermissionHandler
+	// ConnectorBrief 每轮返回已连接平台的说明；未连接时返回空串。
+	ConnectorBrief func(context.Context) string
+	// Tools 决定本轮 Agent 的文件和命令工具从哪里来：返回 nil 时用运行器自带的工具，
+	// 否则用 Milo 转发到工作目录所在设备的工具。release 在本轮结束时调用。
+	Tools  func(ctx context.Context, t *Task, workspace string) (tools *runner.ProxiedTools, release func(), err error)
+	Locale string
+}
+
+var TaskSchema = strings.Replace(strings.Replace(taskProposalBaseSchema, `"reported","blocked","not_applicable"`, `"pending","in_progress","reported","blocked","not_applicable"`, 1), `"evidence":{"type":"array","items":{"type":"string"}}`, `"evidence":{"description":"Exact tool_use IDs observed in this task, including saved prior invocations, never descriptions, paths or invented IDs. Use [] when IDs are unavailable. reported requires successful results; blocked may reference failed results. Describe blockers in summary/text.","type":"array","items":{"type":"string"}}`, 1)
+
+func init() {
+	TaskSchema = strings.Replace(TaskSchema, `"summary":{"type":"string"}`, `"result":{"description":"节点实际产出的正文或结构化结果；仅记录已有结果，不以执行步骤、工具日志或预期产出代替。没有结果可省略或为 null。"},"summary":{"type":"string"}`, 1)
+	TaskSchema = strings.Replace(TaskSchema, `"summary":{"type":"string"}`, `"name":{"type":"string","maxLength":40,"description":"简短节点名称，建议 4–12 字；沿用参考命名粒度，不使用进度段落。"},"workflow":{"type":"string","maxLength":40,"description":"该节点所属执行流程的名称，概括这条流程的交付目标；同一流程内所有节点保持一致，新目标使用新名称。不要复制首个节点名。"},"depends_on":{"type":"array","items":{"type":"string"},"description":"实际前置节点的稳定 milestone ID；独立节点用 []。按任务增删合并参考步骤，不要求覆盖模板。"},"summary":{"type":"string"}`, 1)
+	TaskSchema = strings.Replace(TaskSchema, `,"text":`, `,"completion_claim":{"type":"boolean","description":"True only when claiming the task goal is delivered; actual plan items require observed evidence or explained inapplicability. Reference nodes are optional guidance, not required work. Not independent acceptance."},"text":`, 1)
+	TaskSchema = strings.Replace(TaskSchema, `"summary":{"type":"string"},"evidence":`, `"reference_node_id":{"type":"string","description":"Optional exact ID from the pinned reference nodes; empty for independent work"},"artifact_ids":{"type":"array","items":{"type":"string"},"description":"Optional captured artifact IDs from this task context"},"artifact_evidence_ids":{"type":"array","items":{"type":"string"},"description":"Optional exact successful Write tool_use IDs whose captured deliverables belong to this milestone"},"summary":{"type":"string"},"evidence":`, 1)
+}
+
+// acceptTaskSession 在任何后续调用前持久化提供方拥有的 ID，包括已启动轮次失败的情况。
+// 恢复时绝不能切换对话。
+func (rt TaskRuntime) acceptTaskSession(t *Task, session string, resume bool) error {
+	if session == "" {
+		return nil
+	} // 旧版或注入的适配器可以省略回传值。
+	if !runner.RuntimeSessionPattern.MatchString(session) || (resume && session != t.Session) {
+		return errors.New("runtime returned unexpected task session")
+	}
+	if session == t.Session {
+		return nil
+	}
+	t.Session = session
+	t.SessionRuntime = t.EffectiveRuntime()
+	return rt.Store.TaskEvent(t, AutonomousEvent{Kind: "session_bound", Session: session})
+}

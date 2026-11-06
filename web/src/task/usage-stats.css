@@ -1,0 +1,79 @@
+/* 设置 → 用量：顶部是范围切换，下面是三块数字、每日 Token 柱状图和按模型的表格。
+   间距、圆角、字号、颜色和动效都取 theme.css 的变量；柱状图是单一序列，用品牌色，标签和数值用文字墨色。 */
+.usage-stats{display:grid;gap:var(--milo-space-6)}
+.usage-stats[aria-busy=true] .usage-tiles,.usage-stats[aria-busy=true] .usage-section{opacity:.6;transition:opacity var(--milo-motion-base) var(--milo-ease-move)}
+.usage-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--milo-space-4);min-height:36px;font-size:var(--milo-fs-sm);color:var(--milo-text-3)}
+.usage-toolbar>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.usage-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--milo-space-3)}
+.usage-tile{display:grid;align-content:start;gap:var(--milo-space-1);min-width:0;padding:var(--milo-space-4) var(--milo-space-5);border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised)}
+.usage-tile>span{font-size:var(--milo-fs-xs);font-weight:500;line-height:1.6;color:var(--milo-text-3)}
+.usage-tile>b{font-size:var(--milo-fs-3xl);font-weight:600;line-height:1.2;color:var(--milo-text-strong);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.usage-tile>small{font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-text-3);font-variant-numeric:tabular-nums}
+
+.usage-stats .usage-section{display:grid;gap:var(--milo-space-3);margin:0}
+.usage-stats .usage-section h2{margin:0;font-size:var(--milo-fs-md);font-weight:600;line-height:1.2;color:var(--milo-text-strong)}
+.usage-section-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--milo-space-4)}
+
+/* 柱状图：左侧刻度，右侧绘图区；整列都是悬停区域，比柱子本身大。 */
+.usage-chart{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:160px auto;column-gap:var(--milo-space-3);padding:var(--milo-space-5);border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised)}
+.usage-chart-scale{display:flex;flex-direction:column;justify-content:space-between;min-width:32px;margin:-6px 0;font-size:var(--milo-fs-xs);line-height:12px;color:var(--milo-text-3);text-align:right;font-variant-numeric:tabular-nums}
+.usage-chart-plot{position:relative;border-bottom:1px solid var(--milo-line-strong);border-radius:0;background:linear-gradient(var(--milo-line),var(--milo-line)) 0 0/100% 1px no-repeat,linear-gradient(var(--milo-line),var(--milo-line)) 0 50%/100% 1px no-repeat}
+.usage-chart-plot:focus-visible{outline:2px solid var(--milo-accent);outline-offset:4px;border-radius:var(--milo-r-xs)}
+.usage-chart-bars{display:grid;height:100%;column-gap:2px}
+.usage-bar{display:flex;align-items:flex-end;justify-content:center;height:100%;min-width:0}
+.usage-bar>span{display:block;width:100%;max-width:24px;border-radius:var(--milo-r-xs) var(--milo-r-xs) 0 0;background:var(--milo-accent);transition:opacity var(--milo-motion-fast) ease-out}
+.usage-chart-bars.has-active .usage-bar:not(.active)>span{opacity:.45}
+.usage-chart-axis{grid-column:2;display:flex;justify-content:space-between;padding-top:var(--milo-space-2);font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-text-3)}
+
+/* 提示框在绘图区里、柱子旁边，不挡住柱子，也不盖住上方的标题和切换。 */
+.usage-tooltip{position:absolute;top:var(--milo-space-2);z-index:2;display:grid;gap:2px;width:max-content;max-width:280px;padding:var(--milo-space-2) var(--milo-space-3);border:1px solid var(--milo-line);border-radius:var(--milo-r-sm);background:var(--milo-overlay);box-shadow:var(--milo-shadow-overlay);font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-text);font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none;animation:milo-fade-in var(--milo-motion-fast) var(--milo-ease-out)}
+.usage-tooltip.right{translate:var(--milo-space-3) 0}
+.usage-tooltip.left{translate:calc(-100% - var(--milo-space-3)) 0}
+.usage-tooltip b{font-weight:600;color:var(--milo-text-strong)}
+.usage-tooltip small{font-size:var(--milo-fs-xs);color:var(--milo-text-3)}
+.usage-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+.usage-table-wrap{overflow-x:auto;border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised)}
+.usage-table{width:100%;border-collapse:collapse;font-size:var(--milo-fs-sm);line-height:1.6;font-variant-numeric:tabular-nums}
+.usage-table th,.usage-table td{padding:var(--milo-space-3) var(--milo-space-4);border-top:1px solid var(--milo-line);text-align:right;white-space:nowrap;color:var(--milo-text-2)}
+.usage-table thead th{border-top:0;font-size:var(--milo-fs-xs);font-weight:500;color:var(--milo-text-3)}
+.usage-table thead th:first-child,.usage-table tbody th{text-align:left}
+.usage-table tbody th{font-weight:500;color:var(--milo-text-strong)}
+.usage-table tbody tr{transition:background-color var(--milo-motion-fast) ease-out}
+.usage-table tbody tr:hover{background:var(--milo-fill-hover)}
+
+.usage-stats .usage-none,.usage-stats .usage-footnote{margin:0;font-size:var(--milo-fs-sm);line-height:1.7;color:var(--milo-text-3)}
+.usage-stats .usage-none{padding:var(--milo-space-6) var(--milo-space-5);border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised)}
+.usage-stats .usage-footnote{font-size:var(--milo-fs-xs)}
+
+.usage-loading{display:flex;align-items:center;justify-content:center;gap:var(--milo-space-2);min-height:240px;border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised);font-size:var(--milo-fs-sm);color:var(--milo-text-3)}
+.usage-spin{flex:none;color:var(--milo-accent);animation:milo-spin var(--milo-motion-spin) linear infinite}
+
+.usage-error{display:flex;align-items:center;gap:var(--milo-space-2);padding:var(--milo-space-3) var(--milo-space-4);border:1px solid var(--milo-danger-line);border-radius:var(--milo-r-sm);background:var(--milo-danger-soft);color:var(--milo-danger);font-size:var(--milo-fs-sm);line-height:1.6}
+.usage-error>svg{flex:none}
+.usage-error>span{flex:1;min-width:0}
+
+.usage-empty{display:grid;justify-items:start;gap:var(--milo-space-2);padding:var(--milo-space-8) var(--milo-space-6);border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised)}
+.usage-empty strong{font-size:var(--milo-fs-md);font-weight:600;line-height:1.2;color:var(--milo-text-strong)}
+.usage-stats .usage-empty p{max-width:56ch;margin:0 0 var(--milo-space-2);font-size:var(--milo-fs-sm);line-height:1.7;color:var(--milo-text-3)}
+
+/* 按钮：去连接是主操作，重试是次要操作。 */
+.usage-empty button,.usage-error button{display:inline-flex;align-items:center;justify-content:center;gap:var(--milo-space-1);height:36px;padding:0 var(--milo-space-4);border:1px solid transparent;border-radius:var(--milo-r-sm);font:inherit;font-size:var(--milo-fs-sm);font-weight:500;cursor:pointer;transition:background-color var(--milo-motion-fast) ease-out,border-color var(--milo-motion-fast) ease-out,transform var(--milo-motion-instant) var(--milo-ease-in)}
+.usage-empty button{background:var(--milo-accent);color:var(--milo-on-accent)}
+.usage-empty button:hover{background:var(--milo-accent-hover)}
+.usage-error button{flex:none;border-color:var(--milo-line-strong);background:var(--milo-raised);color:var(--milo-text-strong)}
+.usage-error button:hover{border-color:var(--milo-line-focus);background:var(--milo-fill-hover)}
+.usage-empty button:active,.usage-error button:active{transform:scale(.97)}
+.usage-stats button:focus-visible{outline:2px solid var(--milo-accent);outline-offset:2px}
+
+@media (max-width:600px){
+  .usage-tiles{grid-template-columns:minmax(0,1fr)}
+  .usage-chart{grid-template-rows:140px auto;padding:var(--milo-space-4)}
+  .usage-toolbar{align-items:flex-start;flex-direction:column}
+  .usage-empty button,.usage-error button{min-height:44px}
+}
+@media (prefers-reduced-motion:reduce){
+  .usage-spin,.usage-tooltip{animation:none}
+  .usage-bar>span,.usage-table tbody tr,.usage-empty button,.usage-error button{transition:none}
+}

@@ -1,0 +1,13 @@
+Milo
+Copyright 2026 The Milo Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+---
+
+Third-party attributions
+
+This product includes code adapted from Paseo, licensed under the
+Apache License, Version 2.0:
+
+  - web/src/task/textReveal.ts (incremental reveal of streamed text)

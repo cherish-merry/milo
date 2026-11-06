@@ -1,0 +1,57 @@
+/* 连接器：插件页卡片网格、连接弹窗，以及输入框里的已连接标识。 */
+.connector-library{flex:1;min-height:0;overflow:auto;padding:24px 32px}
+.connector-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:16px;margin-top:24px}
+.connector-card{position:relative;display:flex;align-items:center;min-width:0;border:1px solid var(--line);border-radius:14px;background:var(--paper);transition:box-shadow .16s,border-color .16s}
+.connector-card:hover{border-color:var(--milo-line-strong);box-shadow:0 4px 16px #1d26300d}
+.connector-card .connector-card-main{display:flex;align-items:center;gap:16px;flex:1;min-width:0;padding:20px 92px 20px 20px;border:0;border-radius:14px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+.connector-card-main:focus-visible{outline:2px solid var(--milo-accent);outline-offset:-2px}
+.connector-card-icon{display:grid;place-items:center;flex:none;width:56px;height:56px;border:1px solid var(--line);border-radius:14px;background:var(--milo-raised)}
+.connector-card-text{display:flex;flex-direction:column;gap:4px;min-width:0}
+.connector-card-text strong{font-size:16px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.connector-card-text small{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.connector-card-actions{position:absolute;top:18px;right:18px;display:flex;align-items:center;gap:8px}
+.connector-card-actions button{display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:var(--milo-fill);color:var(--ink)}
+.connector-card-actions button:hover{background:var(--milo-fill-strong)}
+.connector-card-actions button:focus-visible{outline:2px solid var(--milo-accent);outline-offset:1px}
+.connector-dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--milo-success)}
+.connector-empty{margin-top:24px;color:var(--muted);font-size:13px}
+.connector-error{margin:12px 0 0;padding:8px 12px;border-radius:8px;background:var(--milo-danger-soft);color:var(--milo-danger);font-size:13px;line-height:1.5}
+
+.connector-dialog{width:min(620px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:36px 40px 32px;border:1px solid var(--line);border-radius:18px;background:var(--paper);color:var(--ink);box-shadow:0 24px 80px #0003;overflow:auto}
+.connector-dialog::backdrop{background:#10182055}
+.connector-dialog-close{position:absolute;top:16px;right:16px;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted)}
+.connector-dialog-close:hover{background:var(--soft);color:var(--ink)}
+.connector-dialog-logos{display:flex;align-items:center;justify-content:center;gap:8px}
+.connector-dialog-logos span{display:grid;place-items:center;width:80px;height:80px;border:1px solid var(--line);border-radius:20px;background:var(--milo-raised);box-shadow:0 4px 14px #1d26300d}
+.connector-dialog-logos span:first-child{margin-right:12px}
+.connector-dialog-logos span:last-child{margin-left:12px}
+.connector-dialog-logos i{width:7px;height:7px;border-radius:50%;background:var(--milo-fill-strong)}
+.connector-dialog h2{margin:20px 0 8px;text-align:center;font-size:22px}
+.connector-dialog-description{margin:0;color:var(--milo-text-2);font-size:14px;line-height:1.75;text-align:center}
+.connector-account{display:flex;align-items:center;justify-content:center;gap:8px;margin:12px 0 0;color:var(--milo-success);font-size:13px}
+.connector-dialog-actions{display:flex;justify-content:center;gap:12px;margin-top:20px}
+.connector-dialog-actions button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:132px;padding:12px 20px;border-radius:10px;font-size:14px;font-weight:600}
+.connector-primary{border:1px solid var(--milo-inverse);background:var(--milo-inverse);color:var(--milo-on-inverse)}
+.connector-primary:hover:not(:disabled){background:var(--milo-inverse)}
+.connector-secondary{border:1px solid var(--line);background:var(--paper);color:var(--ink)}
+.connector-secondary:hover:not(:disabled){background:var(--soft)}
+.connector-dialog button:disabled{opacity:.5;cursor:not-allowed}
+.connector-qrcode{display:flex;align-items:center;gap:20px;margin-top:20px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--milo-page)}
+.connector-qrcode img{flex:none;width:152px;height:152px;border-radius:8px;background:var(--milo-raised)}
+.connector-qrcode div{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+.connector-qrcode strong{font-size:14px}
+.connector-qrcode p{margin:0;color:var(--muted);font-size:13px;line-height:1.6}
+.connector-qrcode code{font-size:14px;letter-spacing:.08em;color:var(--ink)}
+.connector-qrcode a{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--milo-accent-text)}
+.connector-qrcode small{color:var(--muted);font-size:12px}
+.connector-hint{margin:16px 0 0;color:var(--muted);font-size:13px;line-height:1.6;text-align:center}
+.connector-examples{margin-top:28px}
+.connector-examples h3{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:16px}
+.connector-example{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;margin-top:8px;padding:16px 20px;border:0;border-radius:14px;background:var(--milo-fill-hover);color:var(--milo-text-2);font-size:14px;line-height:1.7;text-align:left;cursor:pointer}
+.connector-example:hover{background:var(--milo-fill)}
+.connector-example svg{flex:none;color:var(--muted)}
+
+.composer-connectors{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:8px}
+.composer-connectors:hover{background:var(--soft)}
+
+@media(max-width:700px){.connector-library{padding:16px}.connector-dialog{padding:28px 20px 24px}.connector-qrcode{flex-direction:column;align-items:flex-start}}

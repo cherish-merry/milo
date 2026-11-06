@@ -1,0 +1,86 @@
+/* 对话附件：卡片、上传进度、拖放提示与附件按钮。取值全部来自 styles/theme.css。 */
+
+.composer-attachments { display: flex; flex-wrap: wrap; gap: var(--milo-space-2); }
+.message-attachments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--milo-space-2); margin-top: var(--milo-space-2); }
+
+.attachment-card {
+  position: relative; overflow: hidden;
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: var(--milo-space-2);
+  width: 224px; min-height: 48px; padding: var(--milo-space-2);
+  border: 1px solid var(--milo-line); border-radius: var(--milo-r-md);
+  background: var(--milo-raised); color: var(--milo-text);
+  white-space: normal; text-align: left;
+  transition: border-color var(--milo-motion-fast) ease-out, background-color var(--milo-motion-fast) ease-out;
+  animation: attachment-in var(--milo-motion-enter) var(--milo-ease-out) both;
+  animation-delay: calc(var(--attachment-index, 0) * var(--milo-stagger));
+}
+.attachment-card:hover { border-color: var(--milo-line-strong); }
+.message-attachments .attachment-card { background: var(--milo-page); animation: none; }
+
+.attachment-icon {
+  width: 32px; height: 32px; border-radius: var(--milo-r-sm);
+  display: grid; place-items: center;
+  background: var(--milo-accent-softer); color: var(--milo-accent-text);
+}
+.attachment-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--milo-fs-sm); font-weight: 500; line-height: 1.4; color: var(--milo-text-strong); }
+.attachment-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--milo-fs-xs); line-height: 1.4; color: var(--milo-text-3); font-variant-numeric: tabular-nums; }
+
+.attachment-actions { display: flex; gap: var(--milo-space-1); }
+.attachment-action {
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--milo-r-xs);
+  display: grid; place-items: center;
+  background: transparent; color: var(--milo-text-3); cursor: pointer;
+  transition: background-color var(--milo-motion-fast) ease-out, color var(--milo-motion-fast) ease-out, scale var(--milo-motion-instant) var(--milo-ease-in);
+}
+.attachment-action:hover { background: var(--milo-fill); color: var(--milo-text-strong); }
+.attachment-action:active { scale: .92; }
+.attachment-action:focus-visible { outline: none; box-shadow: var(--milo-ring); }
+
+/* 上传中：底部 2px 进度条，只动 transform。 */
+.attachment-card.is-uploading .attachment-icon { color: var(--milo-text-3); background: var(--milo-fill); }
+.attachment-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--milo-fill); }
+.attachment-progress > span { display: block; height: 100%; background: var(--milo-accent); transform-origin: left center; transition: transform var(--milo-motion-base) var(--milo-ease-move); }
+
+/* 失败：图标 + 文案 + 颜色三重提示。 */
+.attachment-card.is-error { border-color: var(--milo-danger-line); background: var(--milo-danger-soft); }
+.attachment-card.is-error .attachment-icon { background: var(--milo-raised); color: var(--milo-danger); }
+.attachment-error { color: var(--milo-danger); }
+
+/* 输入框左侧的附件按钮，尺寸与发送按钮一致。 */
+.composer-attach {
+  flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--milo-r-sm);
+  display: grid; place-items: center;
+  background: transparent; color: var(--milo-text-3); cursor: pointer;
+  transition: background-color var(--milo-motion-fast) ease-out, color var(--milo-motion-fast) ease-out, scale var(--milo-motion-instant) var(--milo-ease-in);
+}
+.composer-attach:hover:not(:disabled) { background: var(--milo-fill); color: var(--milo-text-strong); }
+.composer-attach:active:not(:disabled) { scale: .96; }
+.composer-attach:focus-visible { outline: none; box-shadow: var(--milo-ring); }
+.composer-attach:disabled { opacity: .4; cursor: not-allowed; }
+.composer-input-row .composer-attach { margin-left: calc(var(--milo-space-2) * -1); }
+
+/* 拖放：整块输入框变成落点。 */
+.chat .composer { position: relative; }
+.composer-drop-hint {
+  position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; gap: var(--milo-space-2);
+  border: 1px dashed var(--milo-accent-line); border-radius: inherit;
+  background: color-mix(in srgb, var(--milo-raised) 88%, var(--milo-accent) 12%);
+  color: var(--milo-accent-text); font-size: var(--milo-fs-sm); font-weight: 600;
+  animation: attachment-fade var(--milo-motion-fast) var(--milo-ease-out) both;
+}
+.composer.is-dragging { border-color: var(--milo-accent) !important; box-shadow: var(--milo-ring) !important; }
+
+@keyframes attachment-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes attachment-fade { from { opacity: 0; } to { opacity: 1; } }
+
+@media (max-width: 600px) {
+  .attachment-card { width: 100%; }
+  .attachment-action { width: 32px; height: 32px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attachment-card, .composer-drop-hint { animation: none; }
+  .attachment-card, .attachment-action, .composer-attach, .attachment-progress > span { transition: none; }
+}

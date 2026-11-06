@@ -1,0 +1,85 @@
+package task
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/milo-dev/milo/internal/runner"
+)
+
+type MilestoneUpdate struct {
+	ReferenceNodeID     string          `json:"reference_node_id,omitempty"`
+	Name                string          `json:"name,omitempty"`
+	Outcome             string          `json:"outcome,omitempty"`
+	Acceptance          TextList        `json:"acceptance,omitempty"`
+	Workflow            string          `json:"workflow,omitempty"`
+	Title               string          `json:"title,omitempty"`
+	DependsOn           []string        `json:"depends_on"`
+	ArtifactIDs         []string        `json:"artifact_ids,omitempty"`
+	ArtifactEvidenceIDs []string        `json:"artifact_evidence_ids,omitempty"`
+	ID                  string          `json:"id"`
+	Status              string          `json:"status"`
+	Summary             string          `json:"summary"`
+	Result              json.RawMessage `json:"result,omitempty"`
+	Evidence            []string        `json:"evidence"`
+	// Gate 由 Milo 写入：user 表示这个环节由用户完成，approval 表示执行前等用户授权。
+	Gate string `json:"gate,omitempty"`
+}
+
+type RunProposal struct {
+	CompletionClaim bool              `json:"completion_claim,omitempty"`
+	Text            string            `json:"text"`
+	Milestones      []MilestoneUpdate `json:"milestones"`
+	Continue        bool              `json:"continue"`
+}
+
+// AutonomousEvent is the persisted task conversation event format. The name is
+// retained because it is already part of task.json and changing it provides no
+// user-visible benefit.
+type AutonomousEvent struct {
+	MilestoneIDs     []string              `json:"milestone_ids,omitempty"`
+	ReferenceNodeIDs []string              `json:"reference_node_ids,omitempty"`
+	Images           []runner.ChatImage    `json:"images,omitempty"`
+	Files            []ChatFile            `json:"files,omitempty"`
+	Seq              int                   `json:"seq"`
+	Time             time.Time             `json:"time"`
+	Kind             string                `json:"kind"`
+	Text             string                `json:"text,omitempty"`
+	Diagnostic       string                `json:"diagnostic,omitempty"`
+	Scope            string                `json:"scope,omitempty"`
+	Session          string                `json:"session,omitempty"`
+	Progress         *runner.AgentProgress `json:"progress,omitempty"`
+	Proposal         *RunProposal          `json:"proposal,omitempty"`
+	// NodeID 标记由 Milo 调度的成果节点轮次及其代码变更。
+	NodeID  string       `json:"node_id,omitempty"`
+	Changes *TaskChanges `json:"changes,omitempty"`
+	// Origin 标记自动化等非用户亲手发出的消息；CostUSD 记在每轮的结束事件上（运行器报告时）。
+	Origin  *EventOrigin `json:"origin,omitempty"`
+	CostUSD float64      `json:"cost_usd,omitempty"`
+}
+
+// TextList 接受字符串数组，也接受 Agent 偶尔写成的单个字符串，避免一处格式偏差让整份计划无法读取。
+type TextList []string
+
+func (l *TextList) UnmarshalJSON(data []byte) error {
+	var items []string
+	if err := json.Unmarshal(data, &items); err == nil {
+		*l = items
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		*l = nil
+		return nil
+	}
+	*l = nil
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*•")); line != "" {
+			*l = append(*l, line)
+		}
+	}
+	return nil
+}
+
+const taskProposalBaseSchema = `{"type":"object","additionalProperties":false,"required":["text","milestones","continue"],"properties":{"text":{"type":"string"},"continue":{"type":"boolean"},"milestones":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","status","summary","evidence"],"properties":{"id":{"type":"string"},"status":{"enum":["reported","blocked","not_applicable"]},"summary":{"type":"string"},"evidence":{"type":"array","items":{"type":"string"}}}}}}}`

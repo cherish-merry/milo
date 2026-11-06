@@ -1,0 +1,278 @@
+/*
+ * Milo 设计语言：石墨纸面 + 靛蓝流线。
+ *
+ * 基调克制：同一墨色按透明度分层、细线分隔、分档动效。
+ * 设计要点：
+ *   1. 冷调石墨中性色 + 靛蓝品牌色，同一冷暖体系；
+ *   2. 靛蓝负责主操作、发送、选中标记、聚焦和「运行中」，不用黑色反相；
+ *   3. 圆角矩形几何——按钮 8px、卡片 16px、输入框与弹窗 20px，胶囊只给筛选和状态标签；
+ *   4. 纸张叠放的层次——抬起的输入框、悬停卡片、菜单和弹窗带极淡的冷调环境阴影；
+ *   5. 流线动效——运行中的连线流动、节点呼吸，视图切换轻浮入，列表错峰出现。
+ *
+ * 结构（按 radii-tokens）：色阶（ink / accent）→ 语义角色（--milo-*）→ 旧变量映射。
+ * 组件只用语义角色；对比度按 WCAG AA 校过：正文 ≥ 12:1，描述 ≥ 6.5:1，次要 ≥ 4.6:1，
+ * 占位与禁用约 3:1（只用于占位、禁用和装饰）。
+ */
+:root {
+  color-scheme: light;
+
+  /* ── 色阶：冷调石墨中性色（浅色模式 50 最浅） ── */
+  --milo-ink-50: #f6f6f8;
+  --milo-ink-100: #efeff3;
+  --milo-ink-150: #e7e7ec;
+  --milo-ink-200: #dcdce3;
+  --milo-ink-300: #c4c4ce;
+  --milo-ink-400: #9b9ba8;
+  --milo-ink-500: #747483;
+  --milo-ink-600: #5a5a68;
+  --milo-ink-700: #42424f;
+  --milo-ink-800: #2c2c37;
+  --milo-ink-900: #1b1b24;
+  --milo-ink-950: #10101c;
+
+  /* ── 色阶：靛蓝品牌色 ── */
+  --milo-accent-50: #f4f3ff;
+  --milo-accent-100: #ebe9fe;
+  --milo-accent-200: #d9d5fd;
+  --milo-accent-300: #bdb6fb;
+  --milo-accent-400: #9a91f8;
+  --milo-accent-500: #776cf5;
+  --milo-accent-600: #5b4ff0;
+  --milo-accent-700: #4c40de;
+  --milo-accent-800: #3f34bf;
+  --milo-accent-900: #322a96;
+
+  /* ── 语义：纸面 ── */
+  --milo-page: var(--milo-ink-50);
+  --milo-sidebar: var(--milo-ink-100);
+  --milo-raised: #ffffff;
+  --milo-overlay: #ffffff;
+  --milo-inset: rgb(16 16 28 / .035);
+
+  /* ── 语义：墨色（同一冷墨按透明度分层） ── */
+  --milo-text-strong: rgb(16 16 28 / .94);
+  --milo-text: rgb(16 16 28 / .86);
+  --milo-text-2: rgb(16 16 28 / .7);
+  --milo-text-3: rgb(16 16 28 / .6);
+  --milo-text-4: rgb(16 16 28 / .42);
+  --milo-fill-hover: rgb(16 16 28 / .04);
+  --milo-fill: rgb(16 16 28 / .06);
+  --milo-fill-strong: rgb(16 16 28 / .1);
+  --milo-line: rgb(16 16 28 / .09);
+  --milo-line-strong: rgb(16 16 28 / .15);
+  --milo-line-focus: rgb(16 16 28 / .26);
+  --milo-dot: rgb(16 16 28 / .12);
+
+  /* ── 语义：品牌 ── */
+  --milo-accent: var(--milo-accent-600);
+  --milo-accent-hover: var(--milo-accent-700);
+  --milo-accent-press: var(--milo-accent-800);
+  --milo-accent-text: var(--milo-accent-700);
+  --milo-accent-soft: rgb(91 79 240 / .1);
+  --milo-accent-softer: rgb(91 79 240 / .06);
+  --milo-accent-line: rgb(91 79 240 / .35);
+  --milo-accent-glow: rgb(91 79 240 / .26);
+  --milo-on-accent: #ffffff;
+
+  /* 反相块（提示气泡、旧式主按钮）、流程连线与标志底色 */
+  --milo-inverse: var(--milo-ink-900);
+  --milo-on-inverse: #ffffff;
+  --milo-edge: rgb(16 16 28 / .3);
+  --milo-logo: var(--milo-ink-950);
+
+  /* ── 语义：状态（文字色 ≥ 4.5:1；-soft 是底色，-line 是描边） ── */
+  --milo-success: #15803d;
+  --milo-success-soft: rgb(22 163 74 / .1);
+  --milo-success-line: rgb(22 163 74 / .32);
+  --milo-warning: #b45309;
+  --milo-warning-soft: rgb(217 119 6 / .11);
+  --milo-warning-line: rgb(217 119 6 / .34);
+  --milo-danger: #c8281e;
+  --milo-danger-soft: rgb(220 38 38 / .08);
+  --milo-danger-line: rgb(220 38 38 / .3);
+  --milo-info: #0369a1;
+
+  /* ── 间距：8pt 网格 ── */
+  --milo-space-1: 4px;
+  --milo-space-2: 8px;
+  --milo-space-3: 12px;
+  --milo-space-4: 16px;
+  --milo-space-5: 20px;
+  --milo-space-6: 24px;
+  --milo-space-8: 32px;
+  --milo-space-10: 40px;
+  --milo-space-12: 48px;
+
+  /* ── 圆角（radii 刻度） ── */
+  --milo-r-xs: 4px;
+  --milo-r-sm: 8px;
+  --milo-r-md: 12px;
+  --milo-r-lg: 16px;
+  --milo-r-xl: 20px;
+  --milo-r-2xl: 24px;
+  --milo-r-pill: 999px;
+
+  /* ── 层次：冷调环境阴影（soft / lifted / elevated） ── */
+  --milo-shadow-raised: 0 1px 2px rgb(16 16 28 / .04), 0 2px 8px rgb(16 16 28 / .04);
+  --milo-shadow-hover: 0 4px 6px -2px rgb(16 16 28 / .05), 0 12px 24px -6px rgb(16 16 28 / .1);
+  --milo-shadow-overlay: 0 10px 20px -5px rgb(16 16 28 / .1), 0 24px 48px -12px rgb(16 16 28 / .18);
+  --milo-ring: 0 0 0 3px rgb(91 79 240 / .24);
+
+  /* ── 字体：系统字体，中英文同一套度量 ── */
+  --milo-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --milo-font-mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  --milo-fs-xs: 12px;
+  --milo-fs-sm: 13px;
+  --milo-fs-md: 14px;
+  --milo-fs-lg: 15px;
+  --milo-fs-xl: 17px;
+  --milo-fs-2xl: 22px;
+  --milo-fs-3xl: 28px;
+
+  /* ── 动效：时长分档 + 曲线（radii-motion）；新动效只引用这些 ── */
+  --milo-motion-instant: 80ms;
+  --milo-motion-fast: 150ms;
+  --milo-motion-base: 220ms;
+  --milo-motion-enter: 260ms;
+  --milo-motion-exit: 150ms;
+  --milo-motion-slow: 380ms;
+  --milo-motion-spin: 800ms;
+  --milo-stagger: 60ms;
+  --milo-ease-out: cubic-bezier(.16, 1, .3, 1);
+  --milo-ease-in: cubic-bezier(.4, 0, 1, 1);
+  --milo-ease-move: cubic-bezier(.4, 0, .2, 1);
+  --milo-ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+
+  /* ── 旧变量映射 ── */
+  --ink: var(--milo-ink-900);
+  --muted: var(--milo-ink-500);
+  --line: var(--milo-line);
+  --paper: var(--milo-raised);
+  --soft: var(--milo-fill);
+  --wash: var(--milo-sidebar);
+  --accent: var(--milo-accent);
+  --success: var(--milo-success);
+  --warning: var(--milo-warning);
+  --danger: var(--milo-danger);
+  --surface: var(--milo-raised);
+  --surface-muted: var(--milo-page);
+  --border: var(--milo-line);
+  --text: var(--milo-text);
+  --text-muted: var(--milo-text-3);
+  --focus: var(--milo-accent);
+
+  font-family: var(--milo-font);
+  color: var(--milo-text);
+  background: var(--milo-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/*
+ * 深色：深石墨纸面（带一点靛蓝冷调，不是纯黑）。按 radii-tokens：墨色阶反转、
+ * 靛蓝文字提亮一档（700 → 400），阴影加深；靛蓝填充保持 600，白字对比度 5.5:1。
+ */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --milo-ink-50: #0f0f13;
+  --milo-ink-100: #131317;
+  --milo-ink-150: #1c1c22;
+  --milo-ink-200: #24242b;
+  --milo-ink-300: #34343d;
+  --milo-ink-400: #4d4d58;
+  --milo-ink-500: #6e6e7a;
+  --milo-ink-600: #9898a4;
+  --milo-ink-700: #bdbdc8;
+  --milo-ink-800: #dcdce4;
+  --milo-ink-900: #ececf3;
+  --milo-ink-950: #f7f7fb;
+
+  --milo-page: var(--milo-ink-100);
+  --milo-sidebar: var(--milo-ink-50);
+  --milo-raised: var(--milo-ink-150);
+  --milo-overlay: var(--milo-ink-200);
+  --milo-inset: rgb(238 238 248 / .045);
+
+  --milo-text-strong: rgb(238 238 248 / .95);
+  --milo-text: rgb(238 238 248 / .86);
+  --milo-text-2: rgb(238 238 248 / .68);
+  --milo-text-3: rgb(238 238 248 / .55);
+  --milo-text-4: rgb(238 238 248 / .38);
+  --milo-fill-hover: rgb(238 238 248 / .05);
+  --milo-fill: rgb(238 238 248 / .075);
+  --milo-fill-strong: rgb(238 238 248 / .12);
+  --milo-line: rgb(238 238 248 / .09);
+  --milo-line-strong: rgb(238 238 248 / .15);
+  --milo-line-focus: rgb(238 238 248 / .26);
+  --milo-dot: rgb(238 238 248 / .1);
+
+  --milo-accent: var(--milo-accent-600);
+  --milo-accent-hover: var(--milo-accent-500);
+  --milo-accent-press: var(--milo-accent-700);
+  --milo-accent-text: var(--milo-accent-400);
+  --milo-accent-soft: rgb(119 108 245 / .2);
+  --milo-accent-softer: rgb(119 108 245 / .12);
+  --milo-accent-line: rgb(119 108 245 / .5);
+  --milo-accent-glow: rgb(119 108 245 / .4);
+
+  --milo-inverse: var(--milo-ink-900);
+  --milo-on-inverse: var(--milo-ink-100);
+  --milo-edge: rgb(238 238 248 / .32);
+  --milo-logo: #08080b;
+
+  --milo-success: #4ade80;
+  --milo-success-soft: rgb(34 197 94 / .14);
+  --milo-success-line: rgb(34 197 94 / .36);
+  --milo-warning: #fbbf24;
+  --milo-warning-soft: rgb(245 158 11 / .14);
+  --milo-warning-line: rgb(245 158 11 / .38);
+  --milo-danger: #f87171;
+  --milo-danger-soft: rgb(239 68 68 / .14);
+  --milo-danger-line: rgb(239 68 68 / .4);
+  --milo-info: #38bdf8;
+
+  --milo-shadow-raised: 0 1px 2px rgb(0 0 0 / .32), 0 2px 8px rgb(0 0 0 / .24);
+  --milo-shadow-hover: 0 4px 6px -2px rgb(0 0 0 / .3), 0 12px 24px -6px rgb(0 0 0 / .45);
+  --milo-shadow-overlay: 0 10px 20px -5px rgb(0 0 0 / .4), 0 24px 48px -12px rgb(0 0 0 / .6);
+  --milo-ring: 0 0 0 3px rgb(119 108 245 / .35);
+}
+
+/* 切换主题时颜色平滑过渡，不做位移 */
+:root.milo-theme-switching, :root.milo-theme-switching * { transition: background-color var(--milo-motion-base) var(--milo-ease-move), border-color var(--milo-motion-base) var(--milo-ease-move), color var(--milo-motion-base) var(--milo-ease-move), fill var(--milo-motion-base) var(--milo-ease-move) !important; }
+
+::selection { background: var(--milo-accent-soft); }
+
+/*
+ * 关键帧只动 transform / translate / scale / opacity（以及 SVG 描边偏移、文字流光的背景位置），
+ * 不动布局属性。用独立的 translate / scale 属性，与组件自身用于定位的 transform 叠加而不冲突。
+ */
+/* 轻浮层：菜单、弹出框、提示——浮起并放大到位；退出只淡出 */
+@keyframes milo-float-in { from { opacity: 0; translate: 0 4px; scale: .97; } }
+/* 重浮层：弹窗——上移 8px 并放大到位 */
+@keyframes milo-dialog-in { from { opacity: 0; translate: 0 8px; scale: .96; } }
+@keyframes milo-scrim-in { from { opacity: 0; } }
+/* 视图切换：内容轻浮入 */
+@keyframes milo-rise-in { from { opacity: 0; translate: 0 8px; } }
+@keyframes milo-fade-in { from { opacity: 0; } }
+/* 运行中：呼吸、光晕（伪元素透明度，不动阴影）与流线 */
+@keyframes milo-breathe { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@keyframes milo-glow { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+@keyframes milo-flow-dash { to { stroke-dashoffset: -20; } }
+@keyframes milo-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+/* 完成、切换类的一次性回弹（弹簧曲线，幅度小） */
+@keyframes milo-pop { from { scale: .85; } }
+@keyframes milo-spin { to { rotate: 360deg; } }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --milo-motion-instant: 0.01ms;
+    --milo-motion-fast: 0.01ms;
+    --milo-motion-base: 0.01ms;
+    --milo-motion-enter: 0.01ms;
+    --milo-motion-exit: 0.01ms;
+    --milo-motion-slow: 0.01ms;
+    --milo-stagger: 0ms;
+  }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}

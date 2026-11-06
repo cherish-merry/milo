@@ -1,0 +1,24 @@
+.flow-history-dialog { width: min(920px, calc(100vw - 40px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 16px; color: var(--ink); background: var(--paper); box-shadow: 0 24px 80px #0003; }
+.flow-history-dialog::backdrop { background: #0005; }
+.flow-history-dialog > header, .flow-history-dialog > footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; }
+.flow-history-dialog h2 { margin: 0; font-size: 20px; }
+.flow-history-dialog header p, .history-note { color: var(--muted, var(--milo-text-2)); font-size: 13px; }
+.flow-history-dialog button { cursor: pointer; font: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; color: inherit; background: var(--paper); }
+.flow-history-dialog button:disabled { cursor: default; opacity: .5; }
+.flow-history-dialog button.primary-button { background:var(--milo-inverse); color:var(--milo-on-inverse); border-color: var(--ink); }
+.flow-history-dialog > footer { justify-content: flex-end; border-top: 1px solid var(--line); }
+.flow-history-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); min-height: 280px; border-top: 1px solid var(--line); }
+.flow-history-body > nav { border-right: 1px solid var(--line); padding: 12px; overflow: auto; max-height: 55dvh; }
+.flow-history-body > nav button { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 12px; margin-bottom: 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; }
+.flow-history-body > nav button[aria-pressed=true] { border-color: var(--line); background: var(--wash); }
+.flow-history-body > nav small { width: 100%; overflow-wrap: anywhere; }
+.flow-history-body > nav span { font-size: 11px; }
+.flow-history-preview { padding: 20px 24px; overflow: auto; max-height: 55dvh; overflow-wrap: anywhere; }
+.flow-history-preview h3 { margin-top: 0; }
+.flow-history-preview article { border-top: 1px solid var(--line); padding: 12px 0; }
+.history-node-policy, .history-note { line-height: 1.6; font-size: 12px; }
+.history-error { padding: 12px 24px; color: var(--danger); }
+.history-error button { margin-left: 12px; }
+@media (max-width: 600px) { .flow-history-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 24px); } .flow-history-dialog > header, .flow-history-dialog > footer { padding: 16px; } .flow-history-body { grid-template-columns: 1fr; } .flow-history-body > nav { display: flex; gap: 8px; max-height: 136px; border-right: none; border-bottom: 1px solid var(--line); } .flow-history-body > nav button { min-width: 132px; margin: 0; } .flow-history-preview { padding: 16px; max-height: 48dvh; } }
+
+.flow-history-dialog{box-sizing:border-box;overflow:auto}.flow-history-dialog button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}.flow-history-dialog header>div,.flow-history-preview{min-width:0}.flow-history-dialog header{overflow-wrap:anywhere}.flow-history-dialog>footer{flex-wrap:wrap}

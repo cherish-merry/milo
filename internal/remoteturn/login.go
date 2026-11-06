@@ -1,0 +1,207 @@
+package remoteturn
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// GoogleLogin 是客户端发起的一次推理服务 Google 登录（流程见 google.go）。
+// PKCE 校验串只留在本机后端，调度服务只拿到它的摘要；State 用来认出浏览器带回来的回调。
+type GoogleLogin struct {
+	ServiceURL string
+	LoginURL   string
+	State      string
+	verifier   string
+}
+
+// LoginResult 是登录换来的个人令牌和账号。
+type LoginResult struct {
+	Token string `json:"token"`
+	Profile
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Profile 是登录账号的资料：Google 登录建的用户才有邮箱、姓名和头像。
+type Profile struct {
+	User    string `json:"user"`
+	Email   string `json:"email"`
+	Name    string `json:"name"`
+	Picture string `json:"picture"`
+}
+
+// clean 去掉不像样的资料：过长、带控制字符，或头像不是 https 地址。
+func (p Profile) clean() Profile {
+	text := func(value string, limit int) string {
+		value = strings.TrimSpace(value)
+		if len(value) > limit || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return ""
+		}
+		return value
+	}
+	p.User, p.Email, p.Name = text(p.User, 254), text(p.Email, 254), text(p.Name, 200)
+	if u, err := url.Parse(p.Picture); err != nil || u.Scheme != "https" || u.Host == "" || text(p.Picture, 2048) == "" {
+		p.Picture = ""
+	}
+	return p
+}
+
+var authClient = &http.Client{Timeout: 15 * time.Second}
+
+// StartGoogleLogin 在调度服务登记一次登录，redirectURI 是本机后端的回环回调地址。
+// register 为 true 时是注册：没注册过的 Google 账号建用户；否则没注册过的账号会被拒绝。
+func StartGoogleLogin(ctx context.Context, serviceURL, redirectURI string, register bool) (*GoogleLogin, error) {
+	login := &GoogleLogin{ServiceURL: serviceURL, State: randomToken(), verifier: randomToken()}
+	intent := "login"
+	if register {
+		intent = "register"
+	}
+	sum := sha256.Sum256([]byte(login.verifier))
+	var answer struct {
+		LoginURL string `json:"login_url"`
+	}
+	status, err := postJSON(ctx, serviceURL+googleLoginPath, "", map[string]string{"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "redirect_uri": redirectURI, "state": login.State, "intent": intent}, &answer)
+	if status == http.StatusNotFound {
+		return nil, errors.New("这个推理服务没有开启 Google 登录，请填写管理员分配的令牌")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if u, err := url.Parse(answer.LoginURL); err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil {
+		return nil, errors.New("推理服务返回的登录地址无效")
+	}
+	login.LoginURL = answer.LoginURL
+	return login, nil
+}
+
+// Finish 用浏览器带回来的授权码和本机的校验串换取个人令牌。
+func (l *GoogleLogin) Finish(ctx context.Context, code string) (LoginResult, error) {
+	var result LoginResult
+	if _, err := postJSON(ctx, l.ServiceURL+googleTokenPath, "", map[string]string{"code": code, "code_verifier": l.verifier}, &result); err != nil {
+		return LoginResult{}, err
+	}
+	result.Profile = result.Profile.clean()
+	if result.Token == "" || len(result.Token) > 4096 || strings.IndexFunc(result.Token, unicode.IsControl) >= 0 {
+		return LoginResult{}, errors.New("推理服务返回的登录结果无效")
+	}
+	return result, nil
+}
+
+// ErrTokenRejected 表示服务端不再接受这个令牌：已过期、被收回，或账号已被管理员移除。
+var ErrTokenRejected = errors.New("登录已过期或账号已被停用，请重新登录")
+
+// CheckToken 向服务端核对令牌是否仍然有效，并取回账号资料；连不上服务端时返回其他错误，调用方据此决定是否保持登录。
+func CheckToken(ctx context.Context, serviceURL, token string) (Profile, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, serviceURL+mePath, nil)
+	if err != nil {
+		return Profile{}, err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := authClient.Do(request)
+	if err != nil {
+		return Profile{}, err
+	}
+	defer response.Body.Close()
+	switch {
+	case response.StatusCode == http.StatusUnauthorized:
+		return Profile{}, ErrTokenRejected
+	case response.StatusCode != http.StatusOK:
+		return Profile{}, fmt.Errorf("service answered %d", response.StatusCode)
+	}
+	var profile Profile
+	if err = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&profile); err != nil {
+		return Profile{}, err
+	}
+	return profile.clean(), nil
+}
+
+// Logout 请调度服务收回登录签发的令牌。
+func Logout(ctx context.Context, serviceURL, token string) error {
+	_, err := postJSON(ctx, serviceURL+logoutPath, token, map[string]string{}, nil)
+	return err
+}
+
+// ErrUsageUnsupported 表示调度服务是不统计用量的旧版本。
+var ErrUsageUnsupported = errors.New("推理服务还不支持用量统计，请联系管理员升级调度服务")
+
+// FetchUsage 读取令牌所属用户在推理服务上的用量（调度服务的 /api/usage），原样返回 JSON。
+func FetchUsage(ctx context.Context, serviceURL, token string, query url.Values) (json.RawMessage, error) {
+	target := serviceURL + usagePath
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := authClient.Do(request)
+	if err != nil {
+		return nil, errors.New("连不上推理服务，请检查服务地址和网络")
+	}
+	defer response.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case response.StatusCode == http.StatusUnauthorized:
+		return nil, ErrTokenRejected
+	case response.StatusCode == http.StatusNotFound:
+		return nil, ErrUsageUnsupported
+	case response.StatusCode != http.StatusOK:
+		if message := errorMessage(payload); message != "" && len(message) < 500 {
+			return nil, errors.New(message)
+		}
+		return nil, fmt.Errorf("推理服务返回 %d", response.StatusCode)
+	case !json.Valid(payload):
+		return nil, errors.New("推理服务的回复无法解析")
+	}
+	return payload, nil
+}
+
+func postJSON(ctx context.Context, target, token string, body, answer any) (int, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return 0, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(data))
+	if err != nil {
+		return 0, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := authClient.Do(request)
+	if err != nil {
+		return 0, errors.New("连不上推理服务，请检查服务地址和网络")
+	}
+	defer response.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return response.StatusCode, err
+	}
+	if response.StatusCode/100 != 2 {
+		if message := errorMessage(payload); message != "" && len(message) < 500 {
+			return response.StatusCode, errors.New(message)
+		}
+		return response.StatusCode, fmt.Errorf("推理服务返回 %d", response.StatusCode)
+	}
+	if answer != nil {
+		if err = json.Unmarshal(payload, answer); err != nil {
+			return response.StatusCode, errors.New("推理服务的回复无法解析")
+		}
+	}
+	return response.StatusCode, nil
+}

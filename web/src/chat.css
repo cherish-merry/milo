@@ -1,0 +1,28 @@
+/* Quiet transcript: compact activity, readable answer, stable composer. */
+.chat [hidden]{display:none!important}
+.chat .composer-ask{display:block;padding:16px}
+.chat .composer-ask .intervention-card{border:0;background:transparent;padding:0;margin:0;width:100%}
+.chat .composer-ask .structured-question{border:0;background:transparent;padding:0}
+.chat .composer-ask .request-scope:empty{display:none}
+.chat .composer-ask fieldset{border:0;padding:0;margin:12px 0 0}
+.chat .composer-ask textarea{width:100%;min-height:72px;border:1px solid var(--line);border-radius:8px;padding:12px}
+.chat .composer-ask .intervention-actions{margin-top:12px}
+.chat .composer-ask .ask-option{display:flex;align-items:flex-start;gap:12px;padding:12px;cursor:pointer}
+.run-workspace .chat .send-button{background:var(--milo-inverse);color:var(--milo-on-inverse)}
+.chat .assistant-mark{width:26px;height:26px;border-radius:7px;background:var(--soft);color:var(--ink)}
+.chat .assistant-message{grid-template-columns:26px minmax(0,1fr);gap:12px;margin-bottom:28px}
+:is(.chat .assistant-body, .document-prose){line-height:1.75;overflow-wrap:anywhere}
+:is(.chat .assistant-body, .document-prose)>p:first-of-type{margin-top:0}
+:is(.chat .assistant-body, .document-prose) table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;margin:16px 0;font-size:13px}
+:is(.chat .assistant-body, .document-prose) th,:is(.chat .assistant-body, .document-prose) td{border:1px solid var(--line);padding:12px 12px;min-width:80px;vertical-align:top;text-align:left}
+:is(.chat .assistant-body, .document-prose) th{background:var(--soft);font-weight:600}
+:is(.chat .assistant-body, .document-prose) pre{max-width:100%;overflow:auto;background:var(--milo-inverse);color:var(--milo-on-inverse);border-radius:10px;padding:16px}
+:is(.chat .assistant-body, .document-prose) pre code{background:transparent;color:inherit;padding:0;border-radius:0}
+.chat .user-message>div{overflow-wrap:anywhere;border-radius:14px;padding:8px 16px}
+.chat .composer{box-shadow:0 2px 12px #37342d09;border-radius:13px}
+.chat .composer:focus-within{box-shadow:0 0 0 2px #635bff12}
+.chat .composer-wrap{padding-bottom:20px}
+.streaming-caret{display:inline-block;width:3px;height:14px;background:var(--accent);vertical-align:middle;animation:chat-caret .9s steps(2,start) infinite}
+@keyframes chat-caret{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.chat .thinking i,.streaming-caret{animation:none}}
+@media(max-width:600px){.chat .assistant-message{gap:8px;grid-template-columns:22px minmax(0,1fr)}.chat .assistant-mark{width:22px;height:22px}:is(.chat .assistant-body, .document-prose){font-size:13px}.chat .composer-wrap{padding-bottom:12px}}

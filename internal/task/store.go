@@ -1,0 +1,41 @@
+package task
+
+import (
+	"context"
+	"time"
+
+	"github.com/milo-dev/milo/internal/executor"
+	"github.com/milo-dev/milo/internal/flow"
+)
+
+// Store 在 Flow 存储之上保存任务、事件、上传文件和工作目录；Flow 相关的方法由内嵌的 flow.Store 提供。
+// 任务记录始终在服务端数据目录；任务工作目录里的文件只通过 Exec 访问，它可能在用户的设备上。
+type Store struct {
+	*flow.Store
+	// Exec 按任务工作目录所在的设备取执行器；本地模式只有本机。
+	Exec executor.Resolver
+}
+
+func NewStore(root string) *Store {
+	return &Store{Store: flow.NewStore(root), Exec: executor.Static{Local: executor.Local{DataDir: root}}}
+}
+
+// workspaceTimeout 限制单次工作目录访问；设备断线由心跳发现，这里只防止调用无限挂起。
+const workspaceTimeout = 30 * time.Second
+
+func workspaceContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), workspaceTimeout)
+}
+
+// Device 是任务工作目录所在的设备；空值表示 Milo 服务所在的机器。
+func (t *Task) Device() string {
+	if t.Workspace != nil {
+		return t.Workspace.Device
+	}
+	return ""
+}
+
+// ExecutorFor 返回任务工作目录所在设备的执行器。
+func (f *Store) ExecutorFor(t *Task) (executor.Executor, error) {
+	return f.Exec.For(t.Device())
+}

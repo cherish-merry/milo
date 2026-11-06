@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "界面由本地后端提供，窗口自身不需要额外的前端权限。",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

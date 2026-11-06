@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in Milo doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please don't report security vulnerabilities here; see SECURITY.md.
+        You can write in English or Chinese.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect to see instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Create a task with the goal "..."
+        2. Confirm the plan
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Milo version or commit
+      placeholder: v0.1.0 or a commit SHA
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: How do you run Milo?
+      options:
+        - Web UI (milo serve + npm run dev)
+        - macOS desktop client
+    validations:
+      required: true
+  - type: dropdown
+    id: runner
+    attributes:
+      label: Runner
+      options:
+        - Claude Code
+        - Codex
+        - Not related to a runner
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, browser, and runner CLI version
+      placeholder: macOS 15.5, Chrome 140, Claude Code 2.x
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and screenshots
+      description: Backend output, browser console errors, or screenshots. Remove secrets and private paths before posting.
+      render: shell
