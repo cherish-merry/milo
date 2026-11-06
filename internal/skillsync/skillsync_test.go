@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -81,6 +82,9 @@ func newServer(t *testing.T, store *Store) (*httptest.Server, *recorder) {
 }
 
 func TestEngineSyncsOnlyChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinked skill directories need rights a normal Windows user does not have")
+	}
 	home, ws := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(home, ".claude/skills/alpha/SKILL.md"), skillDoc("alpha", "Alpha skill"), 0o644)
 	write(t, filepath.Join(home, ".claude/skills/alpha/scripts/run.sh"), "#!/bin/sh\necho hi\n", 0o755)
@@ -180,6 +184,9 @@ func TestEngineSyncsOnlyChanges(t *testing.T) {
 
 // Claude Code、通用和 Codex 的技能都同步：同名时 Claude Code 优先，链接到同一个目录的只算一次。
 func TestScanIncludesCodexAndSharedSkills(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinked skill directories need rights a normal Windows user does not have")
+	}
 	home := t.TempDir()
 	write(t, filepath.Join(home, ".claude/skills/both/SKILL.md"), skillDoc("both", "Claude copy"), 0o644)
 	write(t, filepath.Join(home, ".codex/skills/both/SKILL.md"), skillDoc("both", "Codex copy"), 0o644)
@@ -287,7 +294,8 @@ func TestMaterializeIsolatesUsersAndWorkspaces(t *testing.T) {
 	if got := read(filepath.Join(skills, "shared/SKILL.md")); got != "user version" {
 		t.Fatalf("shared = %q, want the user-level copy", got)
 	}
-	if info, err := os.Stat(filepath.Join(skills, "shared/bin/run.sh")); err != nil || info.Mode().Perm()&0o100 == 0 {
+	// Windows 没有可执行位，文件权限位不能用来判断。
+	if info, err := os.Stat(filepath.Join(skills, "shared/bin/run.sh")); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0) {
 		t.Fatalf("script lost its exec bit: %v %v", info, err)
 	}
 	if read(filepath.Join(skills, "proj/SKILL.md")) != "proj" || exists(filepath.Join(skills, "other")) {

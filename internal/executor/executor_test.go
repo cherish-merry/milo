@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestFileOperations(t *testing.T) {
 				t.Fatalf("limit: want too large, got %v", err)
 			}
 			info, err := ex.Lstat(ctx, path)
-			if err != nil || info.Size != 11 || info.IsDir() || info.Mode.Perm() != 0o600 {
+			if err != nil || info.Size != 11 || info.IsDir() || (runtime.GOOS != "windows" && info.Mode.Perm() != 0o600) {
 				t.Fatalf("lstat %+v %v", info, err)
 			}
 			upload := filepath.Join(dir, "upload.txt")
@@ -102,12 +103,12 @@ func TestFileOperations(t *testing.T) {
 				t.Fatalf("confined range %+v %v", part, err)
 			}
 			link := filepath.Join(dir, "link.json")
-			if err = os.Symlink(path, link); err != nil {
-				t.Fatal(err)
-			}
-			linkRel, _ := filepath.Rel(root, link)
-			if _, err = ex.ReadConfined(ctx, ConfinedRead{Base: root, Name: linkRel, Hash: true}); err == nil {
-				t.Fatal("confined read followed a symlink")
+			// Windows 默认不允许普通用户建符号链接（需要开发者模式或管理员），没有链接就跳过这条断言。
+			if err = os.Symlink(path, link); err == nil {
+				linkRel, _ := filepath.Rel(root, link)
+				if _, err = ex.ReadConfined(ctx, ConfinedRead{Base: root, Name: linkRel, Hash: true}); err == nil {
+					t.Fatal("confined read followed a symlink")
+				}
 			}
 			unlock, err := ex.Lock(ctx, path)
 			if err != nil {
@@ -126,6 +127,10 @@ func TestFileOperations(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
+	// 这条用例断言的是 POSIX shell 的输出（pwd、$VAR、yes|head、sleep）。
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell and POSIX command-line tools")
+	}
 	root := tempRoot(t)
 	for name, ex := range executors(t, root) {
 		t.Run(name, func(t *testing.T) {
@@ -240,6 +245,16 @@ func sortStrings(items []string) {
 	}
 }
 
+// slowCommand 返回一个会跑一阵的命令，用来验证断线时进行中的调用立即失败。
+func slowCommand() (string, []string) {
+	if runtime.GOOS == "windows" {
+		// 用单个进程：Windows 上结束进程树的 taskkill 在受限环境里可能被拒绝，
+		// 这里只验证调用会被取消，不依赖树结束。
+		return "ping.exe", []string{"-n", "30", "127.0.0.1"}
+	}
+	return "/bin/sh", []string{"-c", "sleep 5"}
+}
+
 func TestRemotePolicyAndOffline(t *testing.T) {
 	root := tempRoot(t)
 	outside := tempRoot(t)
@@ -248,11 +263,11 @@ func TestRemotePolicyAndOffline(t *testing.T) {
 	if _, err := remote.ReadFile(ctx, filepath.Join(outside, "x"), 0); !errors.Is(err, ErrOutsideRoots) {
 		t.Fatalf("outside root: want policy error, got %v", err)
 	}
-	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
-		t.Fatal(err)
-	}
-	if err := remote.WriteFile(ctx, filepath.Join(root, "escape", "x"), []byte("x"), 0o600); !errors.Is(err, ErrOutsideRoots) {
-		t.Fatalf("symlink escape: want policy error, got %v", err)
+	// Windows 上普通用户建不了符号链接时，跳过"链接指向根目录外"的检查。
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err == nil {
+		if err := remote.WriteFile(ctx, filepath.Join(root, "escape", "x"), []byte("x"), 0o600); !errors.Is(err, ErrOutsideRoots) {
+			t.Fatalf("symlink escape: want policy error, got %v", err)
+		}
 	}
 	if _, err := remote.Run(ctx, Command{Name: "/bin/pwd", Dir: outside}); !errors.Is(err, ErrOutsideRoots) {
 		t.Fatalf("run outside root: want policy error, got %v", err)
@@ -261,9 +276,10 @@ func TestRemotePolicyAndOffline(t *testing.T) {
 		t.Fatalf("absolute glob outside root: want policy error, got %v", err)
 	}
 	// 进行中的调用在断线时立即失败，不等超时、不重放。
+	name, args := slowCommand()
 	errs := make(chan error, 1)
 	go func() {
-		_, err := remote.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", "sleep 5"}, Dir: root})
+		_, err := remote.Run(ctx, Command{Name: name, Args: args, Dir: root})
 		errs <- err
 	}()
 	time.Sleep(100 * time.Millisecond)

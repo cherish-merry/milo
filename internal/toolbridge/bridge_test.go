@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/milo-dev/milo/internal/executor"
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 type rpcResult struct {
@@ -61,7 +63,7 @@ func TestBridgeTools(t *testing.T) {
 	mux.Handle("/api/mcp/{token}", bridge)
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	token, release := bridge.Open(&Session{Exec: executor.Local{}, Root: root, Shell: "/bin/sh"})
+	token, release := bridge.Open(&Session{Exec: executor.Local{}, Root: root, Shell: platform.POSIXShell()})
 	url := server.URL + "/api/mcp/" + token
 
 	status, result := post(t, url, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
@@ -96,11 +98,13 @@ func TestBridgeTools(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(root, "src", "app.txt")); string(data) != "alpha\ngamma\ngamma\n" {
 		t.Fatalf("edited content %q", data)
 	}
-	if text, failed := callTool(t, url, "Bash", map[string]string{"command": "pwd && cd src && ls"}); failed || text != root+"\napp.txt\n" {
-		t.Fatalf("bash: %q", text)
-	}
-	if text, failed := callTool(t, url, "Bash", map[string]string{"command": "echo bad >&2; exit 4"}); !failed || !strings.Contains(text, "bad") || !strings.Contains(text, "退出码 4") {
-		t.Fatalf("failing bash: %q", text)
+	if runtime.GOOS != "windows" {
+		if text, failed := callTool(t, url, "Bash", map[string]string{"command": "pwd && cd src && ls"}); failed || text != root+"\napp.txt\n" {
+			t.Fatalf("bash: %q", text)
+		}
+		if text, failed := callTool(t, url, "Bash", map[string]string{"command": "echo bad >&2; exit 4"}); !failed || !strings.Contains(text, "bad") || !strings.Contains(text, "退出码 4") {
+			t.Fatalf("failing bash: %q", text)
+		}
 	}
 	if text, failed := callTool(t, url, "Glob", map[string]string{"pattern": "**/*.txt"}); failed || text != filepath.Join(root, "src", "app.txt") {
 		t.Fatalf("glob: %q", text)

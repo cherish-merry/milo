@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
+
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 var ErrBusy = errors.New("record is busy; retry after execution completes")
@@ -70,26 +71,15 @@ func lockRecordMode(root, kind, id string, exclusive bool, suffix string, wait b
 		return nil, errors.New("unsafe lock directory")
 	}
 	path := filepath.Join(locks, kind+"-"+id+suffix)
-	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	f, err := platform.OpenLockFile(path, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	// The execution lease belongs to Milo, never to an Agent process. Keep the
-	// explicit call as defense in depth on platforms where open flags vary.
-	syscall.CloseOnExec(fd)
-	f := os.NewFile(uintptr(fd), path)
-	mode := syscall.LOCK_SH
-	if exclusive {
-		mode = syscall.LOCK_EX
-		if !wait {
-			mode |= syscall.LOCK_NB
-		}
-	}
-	if err = syscall.Flock(fd, mode); err != nil {
+	if err = platform.Lock(f, exclusive, wait || !exclusive); err != nil {
 		f.Close()
 		return nil, ErrBusy
 	}
-	unlock := func() { syscall.Flock(fd, syscall.LOCK_UN); f.Close() }
+	unlock := func() { platform.Unlock(f); f.Close() }
 	if _, err = os.Lstat(path + ".deleted"); err == nil {
 		unlock()
 		return nil, os.ErrNotExist
