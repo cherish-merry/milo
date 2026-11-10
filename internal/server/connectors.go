@@ -16,9 +16,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/prompt"
 )
 
@@ -154,7 +154,7 @@ func (c *feishuConnector) forgetStatus() {
 func (s *Service) queryLarkStatus(ctx context.Context) (larkStatusOutput, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, _ := s.larkAuthCommand(ctx, "auth", "status", "--json")
+	out, _ := s.larkAuthCommand(ctx, "", "auth", "status", "--json")
 	var value larkStatusOutput
 	if ctx.Err() != nil {
 		// lark-cli 卡住多半是钥匙串锁定、security 在等用户输入解锁密码。
@@ -323,10 +323,10 @@ var larkLinkPattern = regexp.MustCompile(`https://\S+`)
 // 用户在浏览器完成注册后 lark-cli 把应用写进内置配置并退出，随后自动发起扫码授权。
 func (s *Service) startFeishuRegistration() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	cmd := exec.CommandContext(ctx, "lark-cli", "config", "init", "--new", "--brand", "feishu")
+	cmd := platform.CommandContext(ctx, "lark-cli", "config", "init", "--new", "--brand", "feishu")
 	// npm 安装的 lark-cli 是 node 包装脚本，真正轮询的是它派生的子进程；取消时结束整个进程组。
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	platform.PrepareCommand(cmd)
+	cmd.Cancel = func() error { return platform.KillCommand(cmd) }
 	cmd.WaitDelay = time.Second
 	output, writer := io.Pipe()
 	cmd.Stderr = writer
@@ -422,7 +422,7 @@ func (s *Service) disconnectFeishu(w http.ResponseWriter, r *http.Request) {
 	if value, err := s.readLarkStatus(r.Context()); err == nil && sharesLocalLarkApp(value.AppID) {
 		_ = os.Remove(filepath.Join(larkConfigDir, "config.json"))
 	} else {
-		_, _ = s.larkAuthCommand(r.Context(), "auth", "logout", "--json")
+		_, _ = s.larkAuthCommand(r.Context(), "", "auth", "logout", "--json")
 	}
 	state := s.feishuConnectorState(r.Context())
 	if state.Status == "connected" {
@@ -450,7 +450,7 @@ func (s *Service) connectorBrief(ctx context.Context) string {
 }
 
 func configureLarkCredentials(ctx context.Context, appID, appSecret string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "lark-cli", "config", "init", "--app-id", appID, "--app-secret-stdin", "--brand", "feishu")
+	cmd := platform.CommandContext(ctx, "lark-cli", "config", "init", "--app-id", appID, "--app-secret-stdin", "--brand", "feishu")
 	cmd.Stdin = strings.NewReader(appSecret + "\n")
 	return cmd.CombinedOutput()
 }

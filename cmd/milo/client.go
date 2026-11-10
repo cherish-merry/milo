@@ -9,13 +9,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/webui"
 )
 
@@ -98,10 +97,10 @@ func shutDownWhenStdinCloses() {
 	// to a channel, a shutdown message written there fails with EPIPE instead of
 	// killing the process mid-shutdown; unlike signal.Ignore, child processes
 	// still start with the default SIGPIPE disposition.
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	platform.IgnoreBrokenPipe()
 	go func() {
 		_, _ = io.Copy(io.Discard, os.Stdin)
-		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		requestShutdown()
 	}()
 }
 
@@ -110,8 +109,18 @@ func defaultClientDataDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return filepath.Join(home, "Library", "Application Support", "Milo"), nil
+	case "windows":
+		// 不用 %LOCALAPPDATA%\Milo：那是桌面安装包（NSIS，当前用户）的程序目录。按应用标识
+		// （与 tauri.conf.json 的 identifier 一致）存放，和 WebView2 数据在一起，卸载时勾选
+		// “删除应用数据”会一并清理。
+		local := os.Getenv("LOCALAPPDATA")
+		if local == "" {
+			local = filepath.Join(home, "AppData", "Local")
+		}
+		return filepath.Join(local, "app.milo.client"), nil
 	}
 	return filepath.Join(home, ".local", "share", "milo"), nil
 }
@@ -143,6 +152,10 @@ const pathMarker = "__MILO_PATH__"
 // adoptLoginShellPath merges the PATH a login shell would produce into the
 // current environment, keeping the inherited entries as a fallback.
 func adoptLoginShellPath() {
+	if runtime.GOOS == "windows" {
+		// Windows 的 PATH 由系统环境变量提供，没有登录 shell 的 rc 文件要读。
+		return
+	}
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/zsh"
@@ -183,7 +196,7 @@ func mergePaths(lists ...string) string {
 	seen := map[string]bool{}
 	var entries []string
 	for _, list := range lists {
-		for _, entry := range strings.Split(list, ":") {
+		for _, entry := range strings.Split(list, string(os.PathListSeparator)) {
 			entry = strings.TrimSpace(entry)
 			if entry == "" || seen[entry] {
 				continue
@@ -192,19 +205,26 @@ func mergePaths(lists ...string) string {
 			entries = append(entries, entry)
 		}
 	}
-	return strings.Join(entries, ":")
+	return strings.Join(entries, string(os.PathListSeparator))
 }
 
 func commonRunnerPaths() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
 	paths := []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
 	if home, err := os.UserHomeDir(); err == nil {
 		paths = append([]string{filepath.Join(home, ".local", "bin")}, paths...)
 	}
-	return strings.Join(paths, ":")
+	return strings.Join(paths, string(os.PathListSeparator))
 }
 
 func openInterface(port int) {
 	url := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if runtime.GOOS == "windows" {
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+		return
+	}
 	command := "xdg-open"
 	if runtime.GOOS == "darwin" {
 		command = "open"
@@ -239,11 +259,11 @@ func instanceStatePath(dataDir string) string { return filepath.Join(dataDir, "c
 // claimInstance returns a release function when this process may own the data
 // directory, or the port of the instance that already owns it.
 func claimInstance(dataDir string) (func(), int, error) {
-	file, err := os.OpenFile(instanceLockPath(dataDir), os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := platform.OpenLockFile(instanceLockPath(dataDir), 0o600)
 	if err != nil {
 		return nil, 0, err
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := platform.Lock(file, true, false); err != nil {
 		file.Close()
 		port, err := waitForInstancePort(dataDir)
 		return nil, port, err
@@ -252,7 +272,7 @@ func claimInstance(dataDir string) (func(), int, error) {
 	// a second launch waits for this instance's port instead of a dead one.
 	os.Remove(instanceStatePath(dataDir))
 	return func() {
-		syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		platform.Unlock(file)
 		file.Close()
 	}, 0, nil
 }
@@ -293,7 +313,7 @@ func readInstancePort(dataDir string) int {
 		return 0
 	}
 	// A state file whose writer is gone describes a server that no longer exists.
-	if state.PID > 0 && errors.Is(syscall.Kill(state.PID, 0), syscall.ESRCH) {
+	if state.PID > 0 && !platform.ProcessAlive(state.PID) {
 		return 0
 	}
 	return state.Port

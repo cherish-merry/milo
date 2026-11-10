@@ -14,9 +14,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/prompt"
 )
 
@@ -158,10 +158,10 @@ type OSProcessRunner struct{}
 // 仅取消本次调用创建的进程组，包括持续占用 stdout 的工具子进程。
 // 绝不按可执行文件名向其他会话发送信号。
 func cancellableCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := platform.CommandContext(ctx, name, args...)
 	cmd.Env = modelCommandEnvironment(ctx)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	platform.PrepareCommand(cmd)
+	cmd.Cancel = func() error { return platform.KillCommand(cmd) }
 	return cmd
 }
 
@@ -697,7 +697,7 @@ func claudeSupportsThinkingDisplay(ctx context.Context, binary string) bool {
 	}
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	output, _ := exec.CommandContext(probe, binary, "--thinking-display", "milo-probe", "--version").CombinedOutput()
+	output, _ := platform.CommandContext(probe, binary, "--thinking-display", "milo-probe", "--version").CombinedOutput()
 	supported := bytes.Contains(output, []byte("--thinking-display")) && bytes.Contains(output, []byte("summarized"))
 	if probe.Err() == nil {
 		claudeThinkingDisplay.Store(binary, supported)

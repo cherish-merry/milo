@@ -2,6 +2,7 @@ package server
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -26,10 +27,12 @@ import (
 const larkCLIVersion = "1.0.97"
 
 var larkCLIChecksums = map[string]string{
-	"darwin-arm64": "64e856a05c8dfdac5dbecd316766e4b05299f230f54833b674a623df3ac13f1c",
-	"darwin-amd64": "1f5d3899138bc058662a027d0034ed69d21287d83322993afc01fee559b78de0",
-	"linux-arm64":  "2dec3e362ecce05b535854a0205035bb4ccdb72dbbed9a321890c2089da16bc5",
-	"linux-amd64":  "7ce11848724f0b0bc8204012140adbf76fe7c1fc8abd41c1878bc97b7228126b",
+	"darwin-arm64":  "64e856a05c8dfdac5dbecd316766e4b05299f230f54833b674a623df3ac13f1c",
+	"darwin-amd64":  "1f5d3899138bc058662a027d0034ed69d21287d83322993afc01fee559b78de0",
+	"linux-arm64":   "2dec3e362ecce05b535854a0205035bb4ccdb72dbbed9a321890c2089da16bc5",
+	"linux-amd64":   "7ce11848724f0b0bc8204012140adbf76fe7c1fc8abd41c1878bc97b7228126b",
+	"windows-arm64": "4fef85e999fc54de1234b0bb622766f096870db2b86a396545e01a4156abfb3b",
+	"windows-amd64": "88ee81ec73be12432b2297df010098b5069e5ff0403123e1cd308ad0061f1397",
 }
 
 // larkCLISources 依次尝试：官方 GitHub 发布页，以及同一份发布在 npmmirror 上的镜像。内容都按上表校验。
@@ -54,6 +57,14 @@ type connectorInstall struct {
 
 func connectorPlatform() string { return runtime.GOOS + "-" + runtime.GOARCH }
 
+// larkArchiveExt 是官方发布包的格式：Windows 是 zip，其余平台是 tar.gz。
+func larkArchiveExt(platform string) string {
+	if strings.HasPrefix(platform, "windows-") {
+		return ".zip"
+	}
+	return ".tar.gz"
+}
+
 func (s *Service) feishuInstallPath() string {
 	return filepath.Join(s.DataDir, "connectors", "feishu", "installed.json")
 }
@@ -65,7 +76,7 @@ func (s *Service) feishuInstalled() (connectorInstall, bool) {
 	if err != nil || json.Unmarshal(data, &record) != nil || larkBinDir == "" {
 		return connectorInstall{}, false
 	}
-	info, err := os.Lstat(filepath.Join(larkBinDir, "lark-cli"))
+	info, err := os.Lstat(filepath.Join(larkBinDir, larkBinaryName))
 	if err != nil || !info.Mode().IsRegular() {
 		return connectorInstall{}, false
 	}
@@ -116,11 +127,12 @@ func (s *Service) installFeishu(w http.ResponseWriter, r *http.Request) {
 
 // installLarkCLI 依次从各个来源下载压缩包，第一份校验通过的解出 lark-cli 并原子替换；返回实际使用的地址。
 func installLarkCLI(ctx context.Context, platform, sum string) (string, error) {
-	name := "lark-cli-" + larkCLIVersion + "-" + platform + ".tar.gz"
+	ext := larkArchiveExt(platform)
+	name := "lark-cli-" + larkCLIVersion + "-" + platform + ext
 	var failures []string
 	for _, pattern := range larkCLISources {
 		source := fmt.Sprintf(pattern, larkCLIVersion, name)
-		err := installLarkCLIFrom(ctx, source, sum)
+		err := installLarkCLIFrom(ctx, source, sum, ext)
 		if err == nil {
 			return source, nil
 		}
@@ -132,8 +144,8 @@ func installLarkCLI(ctx context.Context, platform, sum string) (string, error) {
 	return "", errors.New(strings.Join(failures, "; "))
 }
 
-func installLarkCLIFrom(ctx context.Context, source, sum string) error {
-	archive, err := os.CreateTemp(larkBinDir, ".lark-cli-*.tar.gz")
+func installLarkCLIFrom(ctx context.Context, source, sum, ext string) error {
+	archive, err := os.CreateTemp(larkBinDir, ".lark-cli-*"+ext)
 	if err != nil {
 		return err
 	}
@@ -162,13 +174,36 @@ func installLarkCLIFrom(ctx context.Context, source, sum string) error {
 	if hex.EncodeToString(hash.Sum(nil)) != sum {
 		return errors.New("checksum mismatch")
 	}
+	if ext == ".zip" {
+		return extractLarkCLIZip(archive, n)
+	}
 	if _, err = archive.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	return extractLarkCLI(archive)
 }
 
-// extractLarkCLI 从压缩包里取出名为 lark-cli 的普通文件，先写同目录临时文件，再改名替换。
+// extractLarkCLIZip 从 Windows 的 zip 发布包里取出 lark-cli.exe。
+func extractLarkCLIZip(archive io.ReaderAt, size int64) error {
+	reader, err := zip.NewReader(archive, size)
+	if err != nil {
+		return errors.New("invalid archive")
+	}
+	for _, file := range reader.File {
+		if !file.Mode().IsRegular() || path.Base(path.Clean(strings.ReplaceAll(file.Name, `\`, "/"))) != larkBinaryName {
+			continue
+		}
+		entry, err := file.Open()
+		if err != nil {
+			return errors.New("invalid archive")
+		}
+		defer entry.Close()
+		return replaceLarkCLI(entry)
+	}
+	return errors.New(larkBinaryName + " was not found in the archive")
+}
+
+// extractLarkCLI 从 tar.gz 发布包里取出名为 lark-cli 的普通文件。
 func extractLarkCLI(archive io.Reader) error {
 	gz, err := gzip.NewReader(archive)
 	if err != nil {
@@ -184,27 +219,32 @@ func extractLarkCLI(archive io.Reader) error {
 		if err != nil {
 			return errors.New("invalid archive")
 		}
-		if header.Typeflag != tar.TypeReg || path.Base(path.Clean(header.Name)) != "lark-cli" {
+		if header.Typeflag != tar.TypeReg || path.Base(path.Clean(header.Name)) != larkBinaryName {
 			continue
 		}
-		part, err := os.CreateTemp(larkBinDir, ".lark-cli-*.part")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(part.Name())
-		n, err := io.Copy(part, io.LimitReader(reader, larkBinaryLimit+1))
-		if closeErr := part.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return err
-		}
-		if n > larkBinaryLimit {
-			return errors.New("lark-cli is too large")
-		}
-		if err = os.Chmod(part.Name(), 0o755); err != nil {
-			return err
-		}
-		return os.Rename(part.Name(), filepath.Join(larkBinDir, "lark-cli"))
+		return replaceLarkCLI(reader)
 	}
+}
+
+// replaceLarkCLI 先写同目录临时文件，再改名替换已安装的 lark-cli。
+func replaceLarkCLI(content io.Reader) error {
+	part, err := os.CreateTemp(larkBinDir, ".lark-cli-*.part")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(part.Name())
+	n, err := io.Copy(part, io.LimitReader(content, larkBinaryLimit+1))
+	if closeErr := part.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if n > larkBinaryLimit {
+		return errors.New("lark-cli is too large")
+	}
+	if err = os.Chmod(part.Name(), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(part.Name(), filepath.Join(larkBinDir, larkBinaryName))
 }

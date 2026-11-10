@@ -14,10 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 // InferenceService 是多人共用的 Milo 推理服务（milo-gateway）。Agent 和工具仍在本机，
@@ -119,14 +120,13 @@ func (s ModelSettingsStore) LoadInferenceService() (InferenceService, error) {
 	if err != nil {
 		return InferenceService{}, err
 	}
-	fd, err := syscall.Open(filepath.Join(dir, inferenceServiceFile), syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, syscall.ENOENT) {
+	f, err := platform.OpenRead(filepath.Join(dir, inferenceServiceFile))
+	if os.IsNotExist(err) {
 		return InferenceService{}, nil
 	}
 	if err != nil {
 		return InferenceService{}, ErrModelSettingsStorage
 	}
-	f := os.NewFile(uintptr(fd), inferenceServiceFile)
 	defer f.Close()
 	var disk inferenceServiceDisk
 	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || json.NewDecoder(io.LimitReader(f, 32768)).Decode(&disk) != nil {
@@ -220,16 +220,15 @@ func (s ModelSettingsStore) lockInferenceService() (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	fd, err := syscall.Open(filepath.Join(dir, ".lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lock, err := platform.OpenLockFile(filepath.Join(dir, ".lock"), 0o600)
 	if err != nil {
 		return "", nil, ErrModelSettingsStorage
 	}
-	lock := os.NewFile(uintptr(fd), ".lock")
-	if syscall.Flock(fd, syscall.LOCK_EX) != nil {
+	if err = platform.Lock(lock, true, true); err != nil {
 		lock.Close()
 		return "", nil, ErrModelSettingsStorage
 	}
-	return dir, func() { _ = syscall.Flock(fd, syscall.LOCK_UN); lock.Close() }, nil
+	return dir, func() { _ = platform.Unlock(lock); lock.Close() }, nil
 }
 
 func writeInferenceService(dir string, disk inferenceServiceDisk) (InferenceService, error) {

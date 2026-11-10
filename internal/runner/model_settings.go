@@ -9,9 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 // ModelSettings 的密钥仅供调用适配器使用，永不进入公共 JSON。
@@ -122,14 +123,13 @@ func (s ModelSettingsStore) Load(runtime string) (ModelSettings, error) {
 	if err != nil {
 		return ModelSettings{}, err
 	}
-	fd, err := syscall.Open(filepath.Join(dir, runtime+".json"), syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, syscall.ENOENT) {
+	f, err := platform.OpenRead(filepath.Join(dir, runtime+".json"))
+	if os.IsNotExist(err) {
 		return v, nil
 	}
 	if err != nil {
 		return ModelSettings{}, ErrModelSettingsStorage
 	}
-	f := os.NewFile(uintptr(fd), runtime+".json")
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 32768 {
@@ -168,16 +168,15 @@ func (s ModelSettingsStore) Save(runtime string, input ModelSettingsUpdate) (Mod
 		return ModelSettings{}, err
 	}
 	// 独立命名空间不复用运行记录锁，避免记录删除语义干扰配置。
-	fd, err := syscall.Open(filepath.Join(dir, ".lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lock, err := platform.OpenLockFile(filepath.Join(dir, ".lock"), 0o600)
 	if err != nil {
 		return ModelSettings{}, ErrModelSettingsStorage
 	}
-	lock := os.NewFile(uintptr(fd), ".lock")
 	defer lock.Close()
-	if syscall.Flock(fd, syscall.LOCK_EX) != nil {
+	if err = platform.Lock(lock, true, true); err != nil {
 		return ModelSettings{}, ErrModelSettingsStorage
 	}
-	defer syscall.Flock(fd, syscall.LOCK_UN)
+	defer platform.Unlock(lock)
 	old, err := s.Load(runtime)
 	if err != nil {
 		return ModelSettings{}, err

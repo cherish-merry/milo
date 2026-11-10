@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/milo-dev/milo/internal/executor"
 	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 // TaskWorkspace 是任务创建时固定的目录快照，不跟随全局选择变化。
@@ -29,15 +29,15 @@ type TaskWorkspace struct {
 }
 
 func lockWorkspaceRegistry(root string) (func(), error) {
-	fd, err := syscall.Open(filepath.Join(root, ".task-workspaces.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lock, err := platform.OpenLockFile(filepath.Join(root, ".task-workspaces.lock"), 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err = syscall.Flock(fd, syscall.LOCK_EX); err != nil {
-		syscall.Close(fd)
+	if err = platform.Lock(lock, true, true); err != nil {
+		lock.Close()
 		return nil, err
 	}
-	return func() { syscall.Flock(fd, syscall.LOCK_UN); syscall.Close(fd) }, nil
+	return func() { platform.Unlock(lock); lock.Close() }, nil
 }
 
 // ListTaskWorkspaces 列出某台设备上已登记的工作目录；空设备名是 Milo 服务所在的机器。

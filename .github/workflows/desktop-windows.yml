@@ -1,0 +1,44 @@
+name: Desktop (Windows)
+
+# 手动触发：在 Windows 上打 NSIS 安装包，作为构建产物上传。
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: 目标架构
+        type: choice
+        options: [x64, arm64]
+        default: x64
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build installer
+        shell: pwsh
+        env:
+          MILO_FLOWHUB_URL: ${{ vars.MILO_FLOWHUB_URL }}
+          MILO_SERVER_URL: ${{ vars.MILO_SERVER_URL }}
+        run: ./scripts/package-windows.ps1 -Arch ${{ inputs.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: milo-windows-${{ inputs.arch }}
+          path: |
+            build/*.exe
+            build/*.txt

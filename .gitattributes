@@ -1,0 +1,3 @@
+# 统一按 LF 检出：Windows 上开了 core.autocrlf 时，Go 源码（gofmt）、内嵌的提示词和 shell 脚本
+# 也和仓库里保持一致。
+* text=auto eol=lf
