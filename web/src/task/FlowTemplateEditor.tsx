@@ -7,6 +7,7 @@ import { FlowHistory } from '../FlowHistory'
 import { MarkdownField, MarkdownPreview } from '../MarkdownField'
 import '../flow-editor.css'
 import type { FlowDetail, FlowEdge } from '../model'
+import { modKey } from '../platform'
 import './flow-template.css'
 
 // Flow 只有一种格式：流程（名称、流程目标）+ 节点（名称、一篇 Markdown 文档、执行方、执行前审批）+ 连线（推荐顺序）。
@@ -225,7 +226,7 @@ export function FlowTemplateEditor({ flow, saved, back, onDirty, zh }: { flow: F
               <label>{text('名称', 'Name')}<input value={draft.name} disabled={busy} maxLength={80} aria-invalid={!!error && !draft.name.trim()} onChange={event => update({ name: event.target.value }, 'name')} /></label>
               <label>{text('流程目标', 'Flow goal')}<textarea rows={4} value={draft.description} disabled={busy} placeholder={text('例如：把已评审的服务端需求推进到可提测', 'e.g. Take a reviewed server request to ready-for-testing')} aria-invalid={!!error && !draft.description.trim()} onChange={event => update({ description: event.target.value }, 'description')} /></label>
               <div className="flow-panel-doc"><MarkdownField key={`readme-${epoch}`} label={text('使用说明', 'Usage notes')} value={draft.readme} disabled={busy} placeholder={text('适用场景、注意事项；可以写“依赖”小节列出推荐的技能或工具（只是声明，不强制）', 'When to use it and notes; add a “Dependencies” section for recommended skills or tools (declarative only)')} onChange={value => update({ readme: value }, 'readme')} /></div>
-              <p className="flow-panel-tip">{text('点击节点编辑文档；悬停节点后从边缘圆点拖到另一节点即可连线。选中节点或连线按 Delete 删除，⌘Z 撤销。', 'Click a node to edit its document; drag from a node’s edge dot to link it. Press Delete to remove the selected node or link, ⌘Z to undo.')}</p>
+              <p className="flow-panel-tip">{text(`点击节点编辑文档；悬停节点后从边缘圆点拖到另一节点即可连线。选中节点或连线按 Delete 删除，${modKey}Z 撤销。`, `Click a node to edit its document; drag from a node’s edge dot to link it. Press Delete to remove the selected node or link, ${modKey}Z to undo.`)}</p>
             </>}
       </aside>
     </div>

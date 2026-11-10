@@ -57,6 +57,27 @@ npm --prefix web run dev
 
 Open <http://localhost:1420>. To use other ports, see [Getting started](docs/getting-started.md) (Chinese).
 
+### Windows
+
+The backend and the web UI build and run on Windows. The `make` targets are
+Unix-oriented, so use the PowerShell script instead:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/run-windows.ps1
+```
+
+It builds the UI into the embedded bundle, compiles `milo.exe` with `-tags miloui`, and
+serves everything from <http://127.0.0.1:8766>. Pass `-Port`, `-Data` or `-SkipWeb` to
+change the port, the data directory (default `.milo-data`), or to reuse an existing UI
+build. `go` and `npm` must be on `PATH`; commands that agents run default to a POSIX
+shell when one is installed (Git Bash) and fall back to `cmd.exe`, and `MILO_SHELL`
+overrides the choice. Claude Code, Codex and `lark-cli` installed through npm work as
+well: Milo starts the program behind their `.cmd` wrappers directly.
+
+To build a desktop installer (Tauri + NSIS), run `scripts/package-windows.ps1` on Windows
+or the **Desktop (Windows)** GitHub workflow. See [Windows client](docs/desktop-windows.md)
+(Chinese).
+
 ## How it works
 
 ```

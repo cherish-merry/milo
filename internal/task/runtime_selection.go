@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/runner"
 )
 
@@ -86,7 +87,7 @@ func DiscoverTaskProviders(ctx context.Context, agent runner.Agent) TaskProvider
 	} else {
 		claude.Installed = true
 		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		probe := exec.CommandContext(probeCtx, path, "--help")
+		probe := platform.CommandContext(probeCtx, path, "--help")
 		// 被探测程序若派生了持有 stdout 的子进程，超时后仍会一直等管道关闭；WaitDelay 保证探测按时返回。
 		probe.WaitDelay = time.Second
 		out, err := probe.Output()
@@ -127,7 +128,7 @@ func DiscoverTaskProviders(ctx context.Context, agent runner.Agent) TaskProvider
 		codex.Available, codex.TaskCapable = true, true
 		for _, command := range [][]string{{"--help"}, {"exec", "--help"}, {"exec", "resume", "--help"}} {
 			probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			probe := exec.CommandContext(probeCtx, codexBinary, command...)
+			probe := platform.CommandContext(probeCtx, codexBinary, command...)
 			probe.WaitDelay = time.Second
 			out, err := probe.Output()
 			cancel()

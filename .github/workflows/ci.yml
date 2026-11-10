@@ -31,10 +31,27 @@ jobs:
           fi
       - name: go vet
         run: go vet ./...
+      - name: go vet (windows)
+        run: GOOS=windows go vet ./...
       - name: Build milo
         run: make build
       - name: Build FlowHub
         run: make flowhub-build
+
+  windows:
+    name: Go (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+      - name: Build milo
+        run: go build -o milo.exe ./cmd/milo
 
   app:
     name: Web UI

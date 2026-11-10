@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/milo-dev/milo/internal/executor"
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 const (
@@ -349,11 +350,8 @@ func (s *Session) bash(ctx context.Context, raw json.RawMessage) (string, error)
 		millis = bashDefaultMillis
 	}
 	millis = min(millis, bashMaxMillis)
-	shell := s.Shell
-	if shell == "" {
-		shell = "/bin/sh"
-	}
-	result, err := s.Exec.Run(ctx, executor.Command{Name: shell, Args: []string{"-c", in.Command}, Dir: s.Root, Timeout: time.Duration(millis) * time.Millisecond, MaxOutput: bashOutputBytes})
+	shell, args := platform.ShellCommandFor(s.Shell, in.Command, false)
+	result, err := s.Exec.Run(ctx, executor.Command{Name: shell, Args: args, Dir: s.Root, Timeout: time.Duration(millis) * time.Millisecond, MaxOutput: bashOutputBytes})
 	if err != nil {
 		return "", err
 	}

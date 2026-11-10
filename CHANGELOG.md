@@ -10,6 +10,8 @@ First public version, to be released as 0.1.0.
 
 ### Added
 
+- Windows support for the backend and the web UI: file locks, symlink-safe opens, process-tree cancellation, shells and data locations now have Windows implementations, and `scripts/run-windows.ps1` builds and starts the server with the embedded UI.
+- Windows desktop installer (Tauri + NSIS) built by `scripts/package-windows.ps1` or the Desktop (Windows) workflow. npm-installed `claude`, `codex` and `lark-cli` run without going through `cmd.exe`, the Feishu connector installs the Windows `lark-cli.exe`, and the workspace picker uses the native folder dialog.
 - Outcome-driven tasks: the agent proposes a plan of verifiable outcomes; nothing runs until you confirm.
 - Per-outcome scheduling in dependency order within one runner session, with queued messages while work is in progress.
 - Outcome results (delivered / needs you / limits) with folded technical details, deliverables, and observed git changes.

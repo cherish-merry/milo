@@ -13,10 +13,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/platform"
 )
 
 // Local 在当前进程所在的机器上执行。Milo 服务端（本地模式）和设备上的 agentd 用的是同一份实现。
@@ -29,10 +29,7 @@ type Local struct {
 func (l Local) Info(context.Context) (Info, error) {
 	host, _ := os.Hostname()
 	home, _ := os.UserHomeDir()
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
-	}
+	shell := platform.DefaultShell()
 	return Info{Device: l.Device, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host, Home: home, Shell: shell, DataDir: l.DataDir, Roots: l.Roots}, nil
 }
 
@@ -117,16 +114,15 @@ func (Local) Lock(_ context.Context, path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	fd, err := syscall.Open(path+".lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	f, err := platform.OpenLockFile(path+".lock", 0o600)
 	if err != nil {
 		return nil, err
 	}
-	file := os.NewFile(uintptr(fd), path+".lock")
-	if err = syscall.Flock(fd, syscall.LOCK_EX); err != nil {
-		file.Close()
+	if err = platform.Lock(f, true, true); err != nil {
+		f.Close()
 		return nil, err
 	}
-	return func() { syscall.Flock(fd, syscall.LOCK_UN); file.Close() }, nil
+	return func() { platform.Unlock(f); f.Close() }, nil
 }
 
 func (Local) CheckDir(_ context.Context, path string) (string, error) {
@@ -144,7 +140,7 @@ func (Local) CheckDir(_ context.Context, path string) (string, error) {
 	if !info.IsDir() {
 		return "", errors.New("工作空间必须是目录")
 	}
-	if err = syscall.Access(canonical, 7); err != nil {
+	if err = platform.DirWritable(canonical); err != nil {
 		return "", errors.New("工作空间目录需要当前用户的读、写和进入权限")
 	}
 	dir, err := os.Open(canonical)
@@ -230,7 +226,7 @@ func openConfined(base, name string) (*os.File, int64, func(), error) {
 		root.Close()
 		root = child
 	}
-	file, err := root.OpenFile(parts[len(parts)-1], os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := root.OpenFile(parts[len(parts)-1], platform.OpenReadFlags(), 0)
 	if err != nil {
 		root.Close()
 		return nil, 0, nil, err
@@ -241,7 +237,7 @@ func openConfined(base, name string) (*os.File, int64, func(), error) {
 		root.Close()
 		return nil, 0, nil, err
 	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink != 1 {
+	if links, ok := platform.HardLinkCount(file); ok && links != 1 {
 		file.Close()
 		root.Close()
 		return nil, 0, nil, errors.New("artifact must not be a hard link")
@@ -283,7 +279,7 @@ func (Local) Run(ctx context.Context, c Command) (Result, error) {
 	if limit <= 0 {
 		limit = 1 << 20
 	}
-	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
+	cmd := platform.CommandContext(ctx, c.Name, c.Args...)
 	cmd.Dir = c.Dir
 	if len(c.Env) > 0 {
 		cmd.Env = append(os.Environ(), c.Env...)
@@ -293,8 +289,8 @@ func (Local) Run(ctx context.Context, c Command) (Result, error) {
 	}
 	stdout, stderr := &limitedBuffer{limit: limit}, &limitedBuffer{limit: limit}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	platform.PrepareCommand(cmd)
+	cmd.Cancel = func() error { return platform.KillCommand(cmd) }
 	cmd.WaitDelay = 2 * time.Second
 	err := cmd.Run()
 	result := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes(), Truncated: stdout.truncated || stderr.truncated}

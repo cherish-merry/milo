@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -58,7 +59,8 @@ func (r *recordingRunner) Run(ctx context.Context, _ string, args []string, _ st
 				return nil, nil, err
 			}
 			info, _ := os.Stat(args[i+1])
-			if info.Mode().Perm() != 0o600 {
+			// Windows 不保留 Unix 权限位，文件私有性由用户目录的 ACL 决定。
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 				return nil, nil, errors.New("settings file must be private")
 			}
 			_ = json.Unmarshal(data, &r.settings)
