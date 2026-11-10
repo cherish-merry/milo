@@ -244,6 +244,21 @@ func ResolvePrompt(store *PromptStore, key, fallback string) string {
 	}
 	return fallback
 }
+
+// Text 取当前生效的 Prompt（Debug 覆盖优先，否则内置），替换占位符并去掉首尾空白。
+// values 按 key、value 成对传入，key 不含花括号。
+func Text(store *PromptStore, key string, values ...string) string {
+	text := ResolvePrompt(store, key, "")
+	if text == "" {
+		panic("unknown prompt: " + key)
+	}
+	pairs := make([]string, 0, len(values))
+	for i := 0; i+1 < len(values); i += 2 {
+		pairs = append(pairs, "{{"+values[i]+"}}", values[i+1])
+	}
+	return strings.TrimSpace(strings.NewReplacer(pairs...).Replace(text))
+}
+
 func (p *PromptStore) Snapshot() PromptCatalog {
 	if p == nil {
 		return DefaultPromptCatalog()

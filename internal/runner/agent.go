@@ -674,17 +674,17 @@ func truncateProgress(value string, limit int) string {
 
 var UUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
 
-// 使用 CLI 原有配置发现已安装技能，不另建目录扫描器或覆盖设置来源。
-// Skill 仅增加技能入口；不预先批准技能、依赖工具或业务写操作。
-const taskSkillGuidance = `
-围绕用户目标和本轮职责，自主判断是否及如何使用当前可用技能、工具与参考资料；阶段名称不决定技能选择，也不要求匹配技能就调用。需要技能时按其说明使用，不猜测名称或结果。
-工具可用不等于操作已获授权：讨论与规划不自动授权业务执行。遵守用户授权范围、主机权限拒绝和认证边界；以实际观察到的结果说明进展、产物和阻塞，不绕过拒绝或修改权限。
-`
-
-// taskProgressGuidance 让执行过程可见：界面把工具之间的文字作为阶段性说明显示在过程区。
-const taskProgressGuidance = `
-执行中让用户看得到进展：动手前用一两句话说明打算怎么做；每完成一个阶段（查清原因、改完一处、验证通过或遇到阻碍），先用一两句话说明发现了什么、接下来做什么，再继续调用工具。过程说明从第一句起就使用回复语言，只写结论和下一步，不复述工具参数、命令输出或内部记录；连续的同类小操作合并成一句。这些过程说明不是最终答复，最终答复照常先说结果。
-`
+// taskGuidance 是每轮随系统提示词下发的说明：应用语言、技能使用边界，以及任务轮次的过程说明。
+// 使用 CLI 原有配置发现已安装技能，不另建目录扫描器或覆盖设置来源；Skill 仅增加技能入口，不预先批准技能、依赖工具或业务写操作。
+// 过程说明让执行过程可见：界面把工具之间的文字作为阶段性说明显示在过程区。
+// 文本来自 Prompt 目录，Debug 模式下可在设置页修改。
+func taskGuidance(store *prompt.PromptStore, r AgentRequest) string {
+	guidance := LocaleGuidance(store, r.Locale) + "\n" + prompt.Text(store, "agent_skills") + "\n"
+	if r.Task && r.OutputSchema == "" {
+		guidance += "\n" + prompt.Text(store, "agent_progress") + "\n"
+	}
+	return guidance
+}
 
 // claudeThinkingDisplay 记录各 CLI 是否支持 --thinking-display。CLI 默认只回传思考的 token 估计，
 // 要显示思考过程得请求摘要；这个参数不在 --help 里，不支持的版本传了会直接报错，所以先探测：
@@ -750,10 +750,7 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 	}
 	args := append([]string{"-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-mode", "auto", "--permission-prompts", "none", "--strict-mcp-config"}, toolArgs...)
 	// 系统提示词不随会话保存，续聊也要带上，否则语言和过程说明的要求只在第一轮有效。
-	guidance := LocaleGuidance(r.Locale) + taskSkillGuidance
-	if r.Task && r.OutputSchema == "" {
-		guidance += taskProgressGuidance
-	}
+	guidance := taskGuidance(a.Prompts, r)
 	if r.Tools != nil {
 		guidance += r.Tools.Brief
 	}

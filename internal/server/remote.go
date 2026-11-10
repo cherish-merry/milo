@@ -97,5 +97,5 @@ func (s *Service) taskTools(ctx context.Context, t *task.Task, workspace string)
 		return nil, nil, err
 	}
 	token, release := s.bridge.Open(&toolbridge.Session{Exec: ex, Root: workspace, Shell: info.Shell})
-	return &runner.ProxiedTools{MCPURL: s.bridgeBase + "/api/mcp/" + token, HostDir: filepath.Join(dir, "agent-host"), Brief: toolbridge.Brief(info, workspace)}, release, nil
+	return &runner.ProxiedTools{MCPURL: s.bridgeBase + "/api/mcp/" + token, HostDir: filepath.Join(dir, "agent-host"), Brief: toolbridge.Brief(s.runtimePrompts(), info, workspace)}, release, nil
 }

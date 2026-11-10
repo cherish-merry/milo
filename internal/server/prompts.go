@@ -16,6 +16,9 @@ func (s *Service) EnableDebugPrompts() error {
 		return err
 	}
 	s.PromptStore, s.DebugPrompts = store, true
+	if s.Store != nil {
+		s.Store.Prompts = store
+	}
 	if a, ok := s.Agent.(runner.ClaudeCodeAgent); ok {
 		a.Prompts = store
 		s.Agent = a

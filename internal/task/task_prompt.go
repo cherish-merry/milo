@@ -10,52 +10,56 @@ import (
 // 契约版本变化时，续聊会重新下发交付规则。
 const taskDeliveryContractVersion = "task-outcomes-v3"
 
-var (
-	taskPlanContract          = markdownSection(prompt.TaskContract, "## 判断这一轮做什么", "## 交付检查")
-	taskChecksContract        = markdownSection(prompt.TaskContract, "## 交付检查", "## 沟通")
-	taskCommunicationContract = markdownSection(prompt.TaskContract, "## 沟通", "## 执行边界")
-)
+// taskToolsContract 是 tools.json 里供续聊恢复规则的契约摘录，取自当前生效的 Prompt。
+func taskToolsContract(store *prompt.PromptStore) map[string]string {
+	contract := prompt.ResolvePrompt(store, "task_contract", prompt.TaskContract)
+	return map[string]string{
+		"task_plan":          markdownSection(contract, "## 判断这一轮做什么", "## 交付检查"),
+		"task_checks":        markdownSection(contract, "## 交付检查", "## 沟通"),
+		"task_outputs":       prompt.ResolvePrompt(store, "task_outputs", prompt.TaskOutputs),
+		"task_communication": markdownSection(contract, "## 沟通", "## 执行边界"),
+	}
+}
 
 // TaskReferenceBrief 把任务固定的参考 Flow 写进提示：流程做什么，以及推荐的环节和顺序。
 // 环节是拆成果的推荐，不是执行授权。
-func TaskReferenceBrief(reference *TaskFlowReference) string {
+func TaskReferenceBrief(store *prompt.PromptStore, reference *TaskFlowReference) string {
 	if reference == nil {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString("## 参考 Flow（推荐的拆解方式）\n\n")
-	b.WriteString("名称：" + reference.Name + "\n")
+	flow := "名称：" + reference.Name
 	if value := strings.TrimSpace(reference.Summary); value != "" {
-		b.WriteString("流程目标：" + singleLine(value) + "\n")
+		flow += "\n流程目标：" + singleLine(value)
 	}
 	titles := map[string]string{}
 	for _, node := range reference.Nodes {
 		titles[node.ID] = singleLine(node.Title)
 	}
-	if len(reference.Nodes) > 0 {
-		b.WriteString("\n节点（一般一个节点对应一个成果；无关的跳过，过细的合并；每个节点的完整文档见 reference-flow.json 的 nodes[].objective）：\n")
-		for _, node := range reference.Nodes {
-			b.WriteString("- `" + node.ID + "` " + singleLine(node.Title))
-			if value := strings.TrimSpace(node.Objective); value != "" {
-				b.WriteString("；文档摘要：" + excerpt(value, 120))
-			}
-			if value := strings.TrimSpace(node.Deliverable); value != "" {
-				b.WriteString("；交付：" + singleLine(value))
-			}
-			var after []string
-			for _, id := range node.DependsOn {
-				if title := titles[id]; title != "" {
-					after = append(after, title)
-				}
-			}
-			if len(after) > 0 {
-				b.WriteString("；建议在「" + strings.Join(after, "」「") + "」之后")
-			}
-			b.WriteString("\n")
+	var b strings.Builder
+	for _, node := range reference.Nodes {
+		b.WriteString("- `" + node.ID + "` " + singleLine(node.Title))
+		if value := strings.TrimSpace(node.Objective); value != "" {
+			b.WriteString("；文档摘要：" + excerpt(value, 120))
 		}
+		if value := strings.TrimSpace(node.Deliverable); value != "" {
+			b.WriteString("；交付：" + singleLine(value))
+		}
+		var after []string
+		for _, id := range node.DependsOn {
+			if title := titles[id]; title != "" {
+				after = append(after, title)
+			}
+		}
+		if len(after) > 0 {
+			b.WriteString("；建议在「" + strings.Join(after, "」「") + "」之后")
+		}
+		b.WriteString("\n")
 	}
-	b.WriteString("\n连线只是推荐顺序，没有实际依赖的可以并行；合并、部署、发布等环节执行前先征得用户授权。\n")
-	return b.String()
+	nodes := strings.TrimSpace(b.String())
+	if nodes == "" {
+		nodes = "（无）"
+	}
+	return prompt.Text(store, "task_reference", "flow", flow, "nodes", nodes) + "\n"
 }
 
 // writeNodeBrief 写出单个成果的预期与验收，供单成果和多成果两种调度请求复用。
@@ -137,10 +141,10 @@ func TaskChecksPrompt(store *prompt.PromptStore, checks []TaskCheck) string {
 }
 
 // TaskPlanStateBrief 告诉续聊轮次当前计划处于哪个阶段，以及用户回复后应如何更新计划。
-func TaskPlanStateBrief(t *Task) string {
+func TaskPlanStateBrief(store *prompt.PromptStore, t *Task) string {
 	switch t.PlanState() {
 	case PlanProposed:
-		return "计划待用户确认：用户确认时把 proposed 节点改为 pending 并写 `\"execute\": true`，不要在本轮做节点工作；用户提出修改时更新计划并保持 proposed；用户只是提问时只回答。"
+		return prompt.Text(store, "task_plan_proposed")
 	case PlanBlocked:
 		var names []string
 		for _, node := range t.Plan {
@@ -148,11 +152,11 @@ func TaskPlanStateBrief(t *Task) string {
 				names = append(names, milestoneName(node))
 			}
 		}
-		return "成果「" + strings.Join(names, "、") + "」在等待用户：用户的回复解决了阻塞时，把节点改回 pending 并写 `\"execute\": true`；用户决定不做时标为 not_applicable 并说明原因。"
+		return prompt.Text(store, "task_plan_blocked", "nodes", strings.Join(names, "、"))
 	case PlanReady:
-		return "计划已确认但还有未完成的成果，当前未在执行：用户要求继续时写 `\"execute\": true` 并结束本轮，由 Milo 逐个节点执行；用户只是提问或要求修改时，回答或更新计划即可。"
+		return prompt.Text(store, "task_plan_ready")
 	case PlanChecking:
-		return "成果已全部完成，还有交付检查未完成：按用户的回复更新 checks；用户要求继续时写 `\"execute\": true`。"
+		return prompt.Text(store, "task_plan_checking")
 	}
 	return ""
 }
@@ -176,7 +180,7 @@ func markdownSection(document, start, end string) string {
 // TaskInitialPromptWithReference 在首次说明里直接给出参考 Flow，模板没有占位符时追加在请求之前。
 func TaskInitialPromptWithReference(store *prompt.PromptStore, workspace, message string, reference *TaskFlowReference) string {
 	template := prompt.ResolvePrompt(store, "task_contract", prompt.TaskContract)
-	brief := TaskReferenceBrief(reference)
+	brief := TaskReferenceBrief(store, reference)
 	if brief != "" && !strings.Contains(template, "{{reference}}") {
 		if index := strings.LastIndex(template, "## 当前请求"); index >= 0 {
 			template = template[:index] + brief + "\n" + template[index:]

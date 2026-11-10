@@ -1,6 +1,10 @@
 package runner
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/milo-dev/milo/internal/prompt"
+)
 
 // ResolveLocale 接受应用支持的区域设置，绝不把任意请求头文本当成提示词指令。
 // 空值表示调用方未提供区域设置。
@@ -17,12 +21,12 @@ func ResolveLocale(value string) string {
 	return ""
 }
 
-func LocaleGuidance(locale string) string {
+func LocaleGuidance(store *prompt.PromptStore, locale string) string {
 	switch ResolveLocale(locale) {
 	case "zh-CN":
-		return "\nResolved application language: Simplified Chinese (zh-CN). Use it unless the user explicitly requests another response language."
+		return "\n" + prompt.Text(store, "agent_language", "language", "Simplified Chinese (zh-CN)")
 	case "en":
-		return "\nResolved application language: English (en). Use it unless the user explicitly requests another response language."
+		return "\n" + prompt.Text(store, "agent_language", "language", "English (en)")
 	default:
 		return ""
 	}

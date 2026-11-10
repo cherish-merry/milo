@@ -24,6 +24,19 @@ type CodexAgent struct {
 	Runner   ProcessRunner
 }
 
+// 自定义连接只属于它配置的模型。显式选择其他模型时沿用 Codex 原生连接，
+// 避免本地目录发现的模型误用自定义 provider 的地址和凭据。
+func (a CodexAgent) configuredRunner(model string, runner ProcessRunner) (string, ProcessRunner, error) {
+	configuredModel, configuredRunner, err := configuredModelRunner(a.Settings, "codex", "", runner)
+	if err != nil {
+		return "", nil, err
+	}
+	if model != "" && model != configuredModel {
+		return configuredModel, runner, nil
+	}
+	return configuredModel, configuredRunner, nil
+}
+
 func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentResponse, invokeErr error) {
 	// 没有通过校验的 thread.started 时，请求 UUID 不是可恢复的原生会话。
 	defer func() {
@@ -69,7 +82,7 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 	if runner == nil {
 		runner = OSProcessRunner{}
 	}
-	model, configuredRunner, settingsErr := configuredModelRunner(a.Settings, "codex", "", runner)
+	model, configuredRunner, settingsErr := a.configuredRunner(r.Model, runner)
 	if settingsErr != nil {
 		return AgentResponse{}, settingsErr
 	}
@@ -125,10 +138,7 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 	args = append(args, "-")
 	prompt := r.Prompt
 	if r.Task && !r.Resume {
-		guidance := LocaleGuidance(r.Locale) + taskSkillGuidance
-		if r.OutputSchema == "" {
-			guidance += taskProgressGuidance
-		}
+		guidance := taskGuidance(r.Prompts, r)
 		prompt = guidance + "\n" + prompt
 	}
 	if r.PermissionHandler != nil {

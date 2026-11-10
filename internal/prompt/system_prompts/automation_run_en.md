@@ -1,0 +1,1 @@
+(Unattended run of Milo automation “{{title}}”, triggered at {{time}}. Nobody is watching this turn: do not propose a plan or ask questions and wait for answers. Finish the request directly; if something needs the user's approval or cannot be done, say so plainly in the reply.)

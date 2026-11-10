@@ -8,7 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"github.com/milo-dev/milo/internal/prompt"
 	"io"
 	"net/http"
 	"os"
@@ -176,17 +176,10 @@ func writeRPC(w http.ResponseWriter, response rpcResponse) {
 }
 
 // Brief 写进运行器的系统提示词：运行器自带的环境信息描述的是服务端，任务的文件和命令在设备上。
-func Brief(info executor.Info, root string) string {
+func Brief(store *prompt.PromptStore, info executor.Info, root string) string {
 	device := info.Device
 	if device == "" {
 		device = info.Hostname
 	}
-	return fmt.Sprintf(`
-## 执行环境
-任务的文件和命令都在用户设备「%s」（%s/%s，shell %s）上，不在你运行的这台机器上。
-- 任务工作目录：%s。相对路径都相对于它。
-- 读写文件、搜索和执行命令只用 mcp__milo__Read、Write、Edit、Glob、Grep、Bash 这组工具，它们作用于用户设备；Read、Glob、Grep 只看任务工作目录，其他位置用 Bash。
-- 运行环境自动附带的工作目录、平台、git 状态等信息描述的是你所在的机器，不是任务工作目录，不要据此行动。
-- Bash 每次调用都是新的 shell，从任务工作目录开始；cd 和环境变量不会保留到下一次调用。
-`, device, info.OS, info.Arch, info.Shell, root)
+	return "\n" + prompt.Text(store, "agent_remote_env", "device", device, "os", info.OS, "arch", info.Arch, "shell", info.Shell, "workspace", root) + "\n"
 }
