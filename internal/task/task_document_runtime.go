@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,10 +110,10 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	for _, event := range t.Events[start:] {
 		if event.Kind == "user" || event.Kind == "scheduled" || event.Kind == "auto_continue" || event.Kind == "step" {
 			if event.Origin != nil && event.Origin.Kind == "automation" {
-				messages = append(messages, automationRunNote(event.Origin, event.Time, rt.Locale))
+				messages = append(messages, automationRunNote(rt.Prompts, event.Origin, event.Time, rt.Locale))
 			}
 			messages = append(messages, event.Text)
-			if note := chatFilesNote(event.Files, rt.Locale); note != "" {
+			if note := chatFilesNote(rt.Prompts, event.Files, rt.Locale); note != "" {
 				messages = append(messages, note)
 			}
 			images = append(images, event.Images...)
@@ -126,7 +127,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	// 未确认消息的图片可能累积超出单轮上限；只带最近能放下的部分，并如实告知模型，避免每轮都失败。
 	images, omitted := runner.SelectReplayImages(images)
 	if omitted > 0 {
-		messages = append(messages, fmt.Sprintf("（系统说明：待发送的图片超出单轮输入上限，较早的 %d 张未随本轮发送；需要时请用户重新上传。）", omitted))
+		messages = append(messages, prompt.Text(rt.Prompts, "images_omitted", "count", strconv.Itoa(omitted)))
 	}
 	message := strings.Join(messages, "\n\n")
 	if !resume {
@@ -149,9 +150,9 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		}
 	}
 	if resume {
-		refresh := "# 本轮任务状态\n\n重新读取 `.milo/task.json` 和 `.milo/reference-flow.json`，以当前任务及参考为准。沿用本会话已有执行与交付规则，不重复读取 `tools.json`；若历史上下文缺失，再读取它恢复规则。"
+		refresh := prompt.Text(rt.Prompts, "task_resume")
 		if conversation {
-			if state := TaskPlanStateBrief(t); state != "" {
+			if state := TaskPlanStateBrief(rt.Prompts, t); state != "" {
 				refresh += "\n\n" + state
 			}
 		}

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/milo-dev/milo/internal/prompt"
 )
 
 // 连接器是 Milo 内置的三方平台认证，首版只有飞书，基于飞书官方命令行 lark-cli（见 lark_cli.go）。
@@ -432,18 +434,19 @@ func (s *Service) disconnectFeishu(w http.ResponseWriter, r *http.Request) {
 
 // connectorBrief 告诉本轮 Agent 当前可用的连接器；没有连接时不占用提示词。
 func (s *Service) connectorBrief(ctx context.Context) string {
+	store := s.runtimePrompts()
 	var lines []string
 	if state := s.feishuConnectorState(ctx); state.Status == "connected" {
 		account := ""
 		if state.Account != "" {
 			account = "（账号：" + state.Account + "）"
 		}
-		lines = append(lines, "- 飞书"+account+"：用户已在 Milo 连接飞书。需要操作飞书/Lark（消息、云文档、电子表格、多维表格、日历、任务、审批、知识库等）时直接使用命令行 `lark-cli`，默认以该用户身份执行；不清楚用法时先看 `lark-cli --help` 或对应子命令的 `--help`。不要改用其他飞书凭据，也不要运行 `lark-cli config` 修改连接配置。")
+		lines = append(lines, prompt.Text(store, "connector_lark", "account", account))
 	}
 	if len(lines) == 0 {
 		return ""
 	}
-	return "# 已连接的平台\n\n" + strings.Join(lines, "\n")
+	return prompt.Text(store, "connectors", "connectors", strings.Join(lines, "\n"))
 }
 
 func configureLarkCredentials(ctx context.Context, appID, appSecret string) ([]byte, error) {

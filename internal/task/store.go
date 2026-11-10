@@ -6,6 +6,7 @@ import (
 
 	"github.com/milo-dev/milo/internal/executor"
 	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/prompt"
 )
 
 // Store 在 Flow 存储之上保存任务、事件、上传文件和工作目录；Flow 相关的方法由内嵌的 flow.Store 提供。
@@ -14,6 +15,8 @@ type Store struct {
 	*flow.Store
 	// Exec 按任务工作目录所在的设备取执行器；本地模式只有本机。
 	Exec executor.Resolver
+	// Prompts 是 Debug 模式下的 Prompt 覆盖；为空时使用内置 Prompt。
+	Prompts *prompt.PromptStore
 }
 
 func NewStore(root string) *Store {

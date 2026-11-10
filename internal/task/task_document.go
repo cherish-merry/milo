@@ -12,7 +12,6 @@ import (
 
 	"github.com/milo-dev/milo/internal/executor"
 	"github.com/milo-dev/milo/internal/flow"
-	"github.com/milo-dev/milo/internal/prompt"
 	"github.com/milo-dev/milo/internal/runner"
 )
 
@@ -259,13 +258,9 @@ func (f *Store) PrepareTaskFiles(t *Task) error {
 	if err = doc.ex.WriteFile(ctx, filepath.Join(dir, "reference-flow.json"), reference, 0600); err != nil {
 		return err
 	}
-	tools, err := json.Marshal(map[string]string{
-		"note":               "Use the tools available in your agent runtime. Tool permissions are controlled by that runtime; this file grants no permissions.",
-		"task_plan":          taskPlanContract,
-		"task_checks":        taskChecksContract,
-		"task_outputs":       prompt.TaskOutputs,
-		"task_communication": taskCommunicationContract,
-	})
+	toolsDoc := taskToolsContract(f.Prompts)
+	toolsDoc["note"] = "Use the tools available in your agent runtime. Tool permissions are controlled by that runtime; this file grants no permissions."
+	tools, err := json.Marshal(toolsDoc)
 	if err != nil {
 		return err
 	}

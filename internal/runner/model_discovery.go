@@ -100,9 +100,17 @@ func (a ClaudeCodeAgent) DiscoverModels(ctx context.Context, workspace string) (
 func (a CodexAgent) DiscoverModels(ctx context.Context, workspace string) (RuntimeModels, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	model, runner, err := configuredModelRunner(a.Settings, "codex", "", a.Runner)
-	if err != nil {
-		return RuntimeModels{}, ErrModelDiscovery
+	model := ""
+	if a.Settings != nil {
+		config, err := a.Settings.Load("codex")
+		if err != nil {
+			return RuntimeModels{}, ErrModelDiscovery
+		}
+		model = config.Model
+	}
+	runner := a.Runner
+	if runner == nil {
+		runner = OSProcessRunner{}
 	}
 	duplex, ok := runner.(DuplexProcessRunner)
 	if !ok {
@@ -114,7 +122,7 @@ func (a CodexAgent) DiscoverModels(ctx context.Context, workspace string) (Runti
 	}
 	result := RuntimeModels{DefaultModel: model}
 	complete := false
-	_, err = duplex.RunDuplex(ctx, binary, []string{"app-server", "--stdio"}, workspace, func(_ context.Context, send func(any) error, line []byte) error {
+	_, err := duplex.RunDuplex(ctx, binary, []string{"app-server", "--stdio"}, workspace, func(_ context.Context, send func(any) error, line []byte) error {
 		if line == nil {
 			return send(map[string]any{"id": 1, "method": "initialize", "params": map[string]any{"clientInfo": map[string]string{"name": "milo", "version": "1"}}})
 		}
