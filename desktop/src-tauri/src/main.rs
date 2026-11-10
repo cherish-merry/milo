@@ -18,13 +18,16 @@ const BACKEND_STOP_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// 交互式登录 shell 读环境的时限：用户的启动脚本可能加载版本管理器，
 /// 超时就放弃补齐，不把窗口一直挡在加载页。
+#[cfg(unix)]
 const SHELL_ENVIRONMENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 启动脚本自身的输出（欢迎语、版本管理器提示）排在标记之前，按标记切掉再解析。
+#[cfg(unix)]
 const ENVIRONMENT_MARKER: &str = "__milo_environment__";
 
 /// 这些键描述取环境用的那个 shell 自身，不是用户配置。带给后端只会误导子进程，
 /// 例如 TERM 会让 CLI 以为连着终端而在输出里混入 ANSI 颜色码。
+#[cfg(unix)]
 const SHELL_SESSION_KEYS: &[&str] = &[
     "_",
     "COLORTERM",
@@ -38,11 +41,34 @@ const SHELL_SESSION_KEYS: &[&str] = &[
     "TTY",
 ];
 
-/// 系统默认浏览器的启动命令。
+/// 用系统默认浏览器打开链接的命令。
 #[cfg(target_os = "macos")]
-const OPENER: &str = "/usr/bin/open";
+fn opener(url: &str) -> Command {
+    let mut command = Command::new("/usr/bin/open");
+    command.arg(url);
+    command
+}
+
+/// Windows 交给 url.dll 打开，不经过 cmd 的 start：后者会把链接里的 & 当成命令分隔符。
+#[cfg(windows)]
+fn opener(url: &str) -> Command {
+    let mut command = Command::new("rundll32");
+    command.args(["url.dll,FileProtocolHandler", url]);
+    command
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn opener(url: &str) -> Command {
+    let mut command = Command::new("xdg-open");
+    command.arg(url);
+    command
+}
+
+/// 后端异常退出后让使用者重新打开应用的说法：macOS 的窗口关掉后应用仍在，要用 Cmd+Q。
+#[cfg(target_os = "macos")]
+const RESTART_HINT: &str = "请按 Cmd+Q 退出后重新打开 Milo";
 #[cfg(not(target_os = "macos"))]
-const OPENER: &str = "xdg-open";
+const RESTART_HINT: &str = "请关闭窗口后重新打开 Milo";
 
 /// 后端在系统浏览器里的 Google 登录完成后写出这一行（与 server.ActivateWindowLine 一致），外壳把窗口切到前台。
 const ACTIVATE_LINE: &str = "Milo: bring the window to the front";
@@ -120,7 +146,9 @@ fn stopped_detail(ended: Option<&TerminatedPayload>, last_line: &str) -> String 
         detail.push_str("\n最后输出：");
         detail.push_str(last_line);
     }
-    detail.push_str("\n\n请按 Cmd+Q 退出后重新打开 Milo；日志在数据目录下的 client.log。");
+    detail.push_str("\n\n");
+    detail.push_str(RESTART_HINT);
+    detail.push_str("；日志在数据目录下的 client.log。");
     detail
 }
 
@@ -132,17 +160,25 @@ fn open_in_browser(url: &Url) {
     }
     let url = url.to_string();
     std::thread::spawn(move || {
-        let _ = Command::new(OPENER).arg(url).status();
+        let _ = opener(&url).status();
     });
 }
 
-/// 下载完成后在访达中选中文件，让使用者知道它存到了哪里。
+/// 下载完成后在访达（Windows 上是资源管理器）中选中文件，让使用者知道它存到了哪里。
 fn reveal_download(path: PathBuf) {
     #[cfg(target_os = "macos")]
     std::thread::spawn(move || {
         let _ = Command::new("/usr/bin/open").arg("-R").arg(path).status();
     });
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        use std::os::windows::process::CommandExt;
+        // explorer 不按常规规则解析参数，/select, 和带引号的路径必须原样拼成一个参数。
+        let _ = Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .status();
+    });
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = path;
 }
 
@@ -210,9 +246,19 @@ fn send_interrupt(pid: u32) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-#[cfg(not(unix))]
-fn send_interrupt(_pid: u32) -> bool {
-    false
+/// 结束后端及其派生的整棵进程树（Agent 运行器和它们的工具进程），只在优雅退出超时后使用。
+/// taskkill 是控制台程序，不加 CREATE_NO_WINDOW 会在退出时闪出一个黑色窗口。
+#[cfg(windows)]
+fn kill_process_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// 从登录交互 shell 读一份环境。读不到、超时或非 Unix 都返回空，照常启动后端。
@@ -245,6 +291,7 @@ fn login_shell_environment() -> Vec<(String, String)> {
 }
 
 /// 解析 `env -0` 的输出：NUL 分隔的 KEY=VALUE，值里可以安全地带换行。
+#[cfg(unix)]
 fn parse_environment(stdout: &[u8]) -> Vec<(String, String)> {
     let text = String::from_utf8_lossy(stdout);
     let Some((_, body)) = text.split_once(ENVIRONMENT_MARKER) else {
@@ -312,6 +359,7 @@ impl Backend {
 
     /// 应用退出时结束后端：先发 SIGINT（与终端里 Ctrl+C 相同），后端会取消进行中的回合、
     /// 结束它们的进程组并记录取消，再关闭服务；超时仍未退出才退回 SIGKILL。
+    #[cfg(unix)]
     fn stop(&self) {
         self.quitting.store(true, Ordering::SeqCst);
         let Some(child) = self.child.lock().unwrap().take() else {
@@ -323,7 +371,29 @@ impl Backend {
         }
     }
 
+    /// Windows 上没有能发给无控制台子进程的 SIGINT。放掉句柄就关闭了后端的 stdin（sidecar 没开
+    /// kill_on_drop，进程不会随句柄结束），后端读到 EOF 后走同一条优雅退出路径（-exit-on-stdin-eof）；
+    /// 超时仍未退出才结束整棵进程树。
+    #[cfg(windows)]
+    fn stop(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+        let Some(child) = self.child.lock().unwrap().take() else {
+            return;
+        };
+        let pid = child.pid();
+        drop(child);
+        let exited = self.exited.lock().unwrap();
+        let (exited, _) = self
+            .exited_changed
+            .wait_timeout_while(exited, BACKEND_STOP_TIMEOUT, |exited| !*exited)
+            .unwrap();
+        if !*exited {
+            kill_process_tree(pid);
+        }
+    }
+
     /// 发 SIGINT 并等后端退出，返回它是否已经退出。
+    #[cfg(unix)]
     fn interrupt_and_wait(&self, pid: u32) -> bool {
         let exited = self.exited.lock().unwrap();
         if *exited {

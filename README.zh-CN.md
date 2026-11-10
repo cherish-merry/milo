@@ -59,8 +59,7 @@ npm --prefix web run dev
 
 ### Windows
 
-后端和网页界面可以直接在 Windows 上构建和运行。`make` 目标和 Tauri 桌面外壳是 macOS 专用的，
-Windows 上用 PowerShell 脚本：
+后端和网页界面可以直接在 Windows 上构建和运行。`make` 目标面向 Unix，Windows 上用 PowerShell 脚本：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/run-windows.ps1
@@ -70,7 +69,11 @@ powershell -ExecutionPolicy Bypass -File scripts/run-windows.ps1
 <http://127.0.0.1:8766> 上提供界面。可以用 `-Port`、`-Data`（默认 `.milo-data`）和
 `-SkipWeb` 改端口、改数据目录，或复用已有的前端构建。需要 `go` 和 `npm` 在 `PATH` 里；
 Agent 执行的命令默认用本机的 POSIX shell（装了 Git Bash 时），没有则退回 `cmd.exe`，
-也可以用 `MILO_SHELL` 指定。
+也可以用 `MILO_SHELL` 指定。用 npm 安装的 Claude Code、Codex 和 `lark-cli` 同样可用：
+Milo 会绕过它们的 `.cmd` 包装脚本，直接启动背后的程序。
+
+桌面安装包（Tauri + NSIS）在 Windows 上用 `scripts/package-windows.ps1` 打，没有 Windows
+机器时可以运行 GitHub 上的 **Desktop (Windows)** 工作流。详见 [Windows 客户端](docs/desktop-windows.md)。
 
 ## 工作方式
 

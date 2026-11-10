@@ -10,6 +10,9 @@ import (
 	"syscall"
 )
 
+// resolveShims 为假：Unix 上的 npm 包装是带 shebang 的脚本，内核直接执行，不经过额外的解释器。
+const resolveShims = false
+
 // PrepareCommand 让命令在自己的进程组里运行，取消时才能把整组子进程一起结束。
 func PrepareCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

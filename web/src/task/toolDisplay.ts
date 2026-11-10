@@ -33,11 +33,11 @@ export function toolArgument(tool: string, input: string | undefined, summary: s
   return oneLine(stripCwd(value.trim(), cwd), 120)
 }
 
-// 工作目录下的路径写成相对路径（命令里出现的也一并替换）
+// 工作目录下的路径写成相对路径（命令里出现的也一并替换）；Windows 路径按 \ 或 / 分隔
 function stripCwd(text: string, cwd?: string) {
-  const dir = (cwd || '').replace(/\/+$/, '')
-  if (!dir || dir === '/') return text
-  return text === dir ? '.' : text.split(`${dir}/`).join('')
+  const dir = (cwd || '').replace(/[\\/]+$/, '')
+  if (!dir || dir === '/' || /^[A-Za-z]:$/.test(dir)) return text
+  return text === dir ? '.' : text.split(`${dir}/`).join('').split(`${dir}\\`).join('')
 }
 
 function oneLine(text: string, max: number) {

@@ -1,4 +1,4 @@
-# 在 Windows 上构建并启动 Milo：先构建前端并嵌入后端，再启动本地服务。
+﻿# 在 Windows 上构建并启动 Milo：先构建前端并嵌入后端，再启动本地服务。
 # 用法（需要 Go 1.26+ 和 Node.js 24.15+ 在 PATH 里）：
 #   powershell -ExecutionPolicy Bypass -File scripts/run-windows.ps1 [-Port 8766] [-Data .milo-data] [-SkipWeb]
 # -SkipWeb 复用已有的 web/dist 与 internal/webui/dist，只重新编译 Go 后端。
