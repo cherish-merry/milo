@@ -279,7 +279,7 @@ func (Local) Run(ctx context.Context, c Command) (Result, error) {
 	if limit <= 0 {
 		limit = 1 << 20
 	}
-	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
+	cmd := platform.CommandContext(ctx, c.Name, c.Args...)
 	cmd.Dir = c.Dir
 	if len(c.Env) > 0 {
 		cmd.Env = append(os.Environ(), c.Env...)

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,10 +20,12 @@ import (
 // larkScopePattern 是飞书开放平台权限名的形状，例如 space:folder:create、im:message:send_as_bot。
 var larkScopePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(:[a-z0-9_.-]+)+$`)
 
-type authCommand func(context.Context, ...string) ([]byte, error)
+// authCommand 在 dir（为空时沿用后端的当前目录）里运行一次 lark-cli。
+type authCommand func(ctx context.Context, dir string, args ...string) ([]byte, error)
 
-func runLarkAuthCommand(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "lark-cli", args...)
+func runLarkAuthCommand(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := platform.CommandContext(ctx, "lark-cli", args...)
+	cmd.Dir = dir
 	// lark-cli 会调用 security 从钥匙串读主密钥，npm 版还多一层 node 包装进程。超时时结束整个进程组，
 	// 否则留下的 security 会一直挂着钥匙串解锁弹窗。
 	platform.PrepareCommand(cmd)
@@ -159,7 +161,7 @@ func larkScopeConsoleURL(value larkAuthStatusValue, scopes []string) string {
 }
 
 func (s *Service) readLarkAuthStatus(ctx context.Context) (larkAuthStatusValue, error) {
-	out, err := s.larkAuthCommand(ctx, "auth", "status", "--json", "--verify")
+	out, err := s.larkAuthCommand(ctx, "", "auth", "status", "--json", "--verify")
 	var value larkAuthStatusValue
 	if err != nil || json.Unmarshal(out, &value) != nil {
 		return value, errors.New("unable to check Feishu authorization")
@@ -200,7 +202,7 @@ func (s *Service) startLarkAuth(w http.ResponseWriter, r *http.Request) {
 // startLarkDeviceLogin 发起设备码登录，并在后台等待用户在飞书里完成授权；取消 wait 即放弃等待。
 func (s *Service) startLarkDeviceLogin(ctx, wait context.Context, provider string, scopeArgs ...string) (authSession, error) {
 	args := append(append([]string{"auth", "login"}, scopeArgs...), "--no-wait", "--json")
-	out, err := s.larkAuthCommand(ctx, args...)
+	out, err := s.larkAuthCommand(ctx, "", args...)
 	var value struct {
 		DeviceCode              string `json:"device_code"`
 		ExpiresIn               int    `json:"expires_in"`
@@ -237,7 +239,7 @@ func (s *Service) startLarkDeviceLogin(ctx, wait context.Context, provider strin
 	// 记下后台进程的结果：用户拒绝、授权过期或飞书没给全权限时，轮询据此给出结论，而不是一直等待。
 	go func(id, deviceCode string) {
 		defer cancel()
-		out, err := s.larkAuthCommand(waitCtx, "auth", "login", "--device-code", deviceCode, "--json")
+		out, err := s.larkAuthCommand(waitCtx, "", "auth", "login", "--device-code", deviceCode, "--json")
 		failure := ""
 		if err != nil {
 			failure = larkLoginFailure(out)
@@ -342,19 +344,18 @@ func (s *Service) larkAuthQRCode(w http.ResponseWriter, r *http.Request) {
 
 // larkQRCode 用 lark-cli 把授权链接渲染成 PNG。
 func (s *Service) larkQRCode(ctx context.Context, target string) ([]byte, error) {
-	// lark-cli only accepts QR outputs under cwd, /tmp or ~/files. On macOS,
-	// os.CreateTemp("", ...) resolves to /var/folders and is rejected.
-	file, err := os.CreateTemp("/tmp", "milo-lark-auth-*.png")
+	// lark-cli only accepts QR outputs under cwd, /tmp or ~/files. The system
+	// temp dir is none of these (/var/folders on macOS, and Windows has no /tmp),
+	// so run it inside a fresh temp dir and write to a relative path.
+	dir, err := os.MkdirTemp("", "milo-lark-auth-*")
 	if err != nil {
 		return nil, err
 	}
-	path := file.Name()
-	_ = file.Close()
-	defer os.Remove(path)
-	if _, err = s.larkAuthCommand(ctx, "auth", "qrcode", target, "--output", path); err != nil {
+	defer os.RemoveAll(dir)
+	if _, err = s.larkAuthCommand(ctx, dir, "auth", "qrcode", target, "--output", "qrcode.png"); err != nil {
 		return nil, errors.New("unable to generate authorization QR code")
 	}
-	png, err := os.ReadFile(path)
+	png, err := os.ReadFile(filepath.Join(dir, "qrcode.png"))
 	if err != nil {
 		return nil, errors.New("unable to read authorization QR code")
 	}

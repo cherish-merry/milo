@@ -20,6 +20,9 @@ const (
 	stillActive                    = 259
 )
 
+// resolveShims 为真：.cmd 包装脚本要经过 cmd.exe，参数会被改写（见 ResolveCommand）。
+const resolveShims = true
+
 // PrepareCommand 让命令在自己的控制台进程组里运行，Ctrl+C 不会打到父进程。
 func PrepareCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}

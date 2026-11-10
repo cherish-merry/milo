@@ -113,10 +113,14 @@ func defaultClientDataDir() (string, error) {
 	case "darwin":
 		return filepath.Join(home, "Library", "Application Support", "Milo"), nil
 	case "windows":
-		if local := os.Getenv("LOCALAPPDATA"); local != "" {
-			return filepath.Join(local, "Milo"), nil
+		// 不用 %LOCALAPPDATA%\Milo：那是桌面安装包（NSIS，当前用户）的程序目录。按应用标识
+		// （与 tauri.conf.json 的 identifier 一致）存放，和 WebView2 数据在一起，卸载时勾选
+		// “删除应用数据”会一并清理。
+		local := os.Getenv("LOCALAPPDATA")
+		if local == "" {
+			local = filepath.Join(home, "AppData", "Local")
 		}
-		return filepath.Join(home, "AppData", "Local", "Milo"), nil
+		return filepath.Join(local, "app.milo.client"), nil
 	}
 	return filepath.Join(home, ".local", "share", "milo"), nil
 }

@@ -7,10 +7,15 @@ GATEWAY_BINARY ?= milo-gateway
 MILO_SERVER_URL ?=
 LDFLAGS := $(if $(MILO_SERVER_URL),-X github.com/milo-dev/milo/internal/server.builtinServerURL=$(MILO_SERVER_URL))
 
-.PHONY: build flowhub-build gateway-build vet web-install web-build web-dev mac-dmg clean
+.PHONY: build windows-build flowhub-build gateway-build vet web-install web-build web-dev mac-dmg clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/milo
+
+# 在 macOS/Linux 上交叉编译 Windows 版后端；Windows 桌面安装包用 scripts/package-windows.ps1 在 Windows 上打。
+WINDOWS_ARCH ?= amd64
+windows-build:
+	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) go build -ldflags "$(LDFLAGS)" -o $(BINARY).exe ./cmd/milo
 
 flowhub-build:
 	go build -o $(FLOWHUB_BINARY) ./cmd/flowhub
@@ -34,4 +39,4 @@ mac-dmg:
 	./scripts/package-mac.sh
 
 clean:
-	rm -rf $(BINARY) $(FLOWHUB_BINARY) $(GATEWAY_BINARY) web/dist build internal/webui/dist desktop/src-tauri/target desktop/src-tauri/binaries
+	rm -rf $(BINARY) $(BINARY).exe $(FLOWHUB_BINARY) $(GATEWAY_BINARY) web/dist build internal/webui/dist desktop/src-tauri/target desktop/src-tauri/binaries
