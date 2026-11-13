@@ -15,9 +15,12 @@ import (
 	"github.com/milo-dev/milo/internal/runner"
 )
 
-// builtinServerURL 是打包时内置的团队 Milo 服务地址，由打包脚本通过 -ldflags -X 注入（MILO_SERVER_URL）。
-// 设置了它，用户必须先用 Google 账号登录才能使用 Milo，推理服务也固定用这个账号连到这里、不能在设置里修改；
-// 为空时（开发或自行构建）不需要登录，推理服务在设置里自行连接。
+// builtinServerURL 是打包时内置的默认推理服务地址，由打包脚本通过 -ldflags -X 注入（MILO_SERVER_URL）。
+// 它只是连接推理服务时预先填好的地址，用户可以改。
+//
+// 不登录也能使用 Milo 的本机功能；只有连接推理服务时才要认证。用什么方式认证（Google 登录 / 管理员分配的令牌）
+// 由推理服务决定：连接前读它的 /api/auth/methods，客户端照着显示，本机不决定要不要登录。
+// 这里的「账号」就是推理服务的 Google 登录：登录换来的令牌保存在推理服务设置里，退出登录就是断开推理服务。
 var builtinServerURL string
 
 const (
@@ -31,11 +34,8 @@ const (
 // ActivateWindowLine 是登录完成后后端写给桌面外壳的一行：外壳读到后把 Milo 窗口切到前台。
 const ActivateWindowLine = "Milo: bring the window to the front"
 
-func accountServer() string { return strings.TrimSuffix(strings.TrimSpace(builtinServerURL), "/") }
-func accountRequired() bool { return accountServer() != "" }
-func accountPath(path string) bool {
-	return path == accountPrefix || strings.HasPrefix(path, accountPrefix+"/")
-}
+// defaultServiceURL 是连接推理服务时预先填好的地址。
+func defaultServiceURL() string { return strings.TrimSuffix(strings.TrimSpace(builtinServerURL), "/") }
 
 // accountLogin 是进行中的 Google 登录；同一时间只保留最近一次，新的登录替换旧的。
 type accountLogin struct {
@@ -48,6 +48,8 @@ type accountLogin struct {
 	account string
 	// redirect 表示登录在界面所在的标签页里进行：完成后把这个标签页带回 Milo，而不是显示结果页。
 	redirect bool
+	// previous 是发起登录时的推理服务地址：登录到另一个服务后，原来的令牌请原服务收回。
+	previous runner.InferenceService
 }
 
 type accountState struct {
@@ -58,8 +60,8 @@ type accountState struct {
 	notice string
 }
 
+// accountView 是推理服务的 Google 登录状态：SignedIn 表示用 Google 账号连着推理服务（填写令牌连接时为 false）。
 type accountView struct {
-	Required bool   `json:"required"`
 	SignedIn bool   `json:"signed_in"`
 	Account  string `json:"account,omitempty"`
 	Name     string `json:"name,omitempty"`
@@ -78,26 +80,10 @@ func (s *Service) registerAccount(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/account/logout", s.logoutAccount)
 }
 
-// session 返回登录后的连接：推理服务设置里保存着内置服务地址和登录换来的令牌。
+// session 返回推理服务的连接：服务地址和令牌（Google 登录换来的，或填写的）。
 func (s *Service) session() (runner.InferenceService, bool) {
 	service, err := (runner.ModelSettingsStore{Root: s.DataDir}).LoadInferenceService()
-	return service, err == nil && service.Token != "" && service.URL == accountServer()
-}
-
-// requireAccount 在内置了团队服务地址时，没登录就只开放登录相关的接口。界面资源照常提供，由界面显示登录页。
-func (s *Service) requireAccount(next http.Handler) http.Handler {
-	if !accountRequired() {
-		return next
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if path := r.URL.Path; strings.HasPrefix(path, "/api/") && !accountPath(path) && path != "/api/health" {
-			if _, ok := s.session(); !ok {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "请先登录 Milo", "login_required": true})
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
+	return service, err == nil && service.Token != "" && service.URL != ""
 }
 
 func (s *Service) getAccount(w http.ResponseWriter, r *http.Request) {
@@ -106,13 +92,13 @@ func (s *Service) getAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 // accountView 返回登录状态；距上次核对超过 accountCheckInterval 时先向服务端核对令牌。
-// 服务端明确拒绝时退出登录；连不上服务端（离线）时保持登录，本机任务照常可用。
+// 服务端明确拒绝时断开推理服务（本机功能照常可用），下次连接时重新认证；连不上服务端（离线）时保持连接。
 func (s *Service) accountView(ctx context.Context) accountView {
-	if !accountRequired() {
-		return accountView{}
-	}
-	view := accountView{Required: true, Server: accountServer(), Desktop: s.Desktop}
+	view := accountView{Server: defaultServiceURL(), Desktop: s.Desktop}
 	service, ok := s.session()
+	if ok {
+		view.Server = service.URL
+	}
 	s.account.mu.Lock()
 	stale := ok && s.Now().Sub(s.account.checked) >= accountCheckInterval
 	if stale {
@@ -135,7 +121,7 @@ func (s *Service) accountView(ctx context.Context) accountView {
 			}
 		}
 	}
-	if ok {
+	if ok && service.Account != "" {
 		view.SignedIn, view.Account, view.Name, view.Picture = true, service.Account, service.AccountName, service.AccountPicture
 		return view
 	}
@@ -157,7 +143,7 @@ func (s *Service) signOut(notice string) error {
 	return nil
 }
 
-// startAccountLogin 在团队服务登记一次 Google 注册或登录，返回浏览器要打开的登录地址。
+// startAccountLogin 在推理服务登记一次 Google 注册或登录，返回浏览器要打开的登录地址。
 // 回调地址用界面所在的本机地址（开发时是 Vite，它把 /api 转给后端），授权码只回到这台电脑。
 func (s *Service) startAccountLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -166,6 +152,8 @@ func (s *Service) startAccountLogin(w http.ResponseWriter, r *http.Request) {
 		Register bool `json:"register"`
 		// Redirect 为 true 时登录在界面所在的标签页里进行，完成后回到 Milo。
 		Redirect bool `json:"redirect"`
+		// URL 是要登录的推理服务地址；留空时用当前连接的服务，再没有就用内置的默认地址。
+		URL string `json:"url"`
 	}
 	if r.ContentLength != 0 {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
@@ -175,22 +163,27 @@ func (s *Service) startAccountLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !accountRequired() {
-		writeError(w, http.StatusNotFound, errors.New("这个 Milo 版本不需要登录"))
-		return
+	store := runner.ModelSettingsStore{Root: s.DataDir}
+	previous, _ := store.LoadInferenceService()
+	target := strings.TrimSuffix(strings.TrimSpace(input.URL), "/")
+	if target == "" {
+		target = previous.URL
 	}
-	if !runner.ValidInferenceServiceURL(accountServer()) {
-		writeError(w, http.StatusInternalServerError, errors.New("这个 Milo 版本内置的服务地址无效，请联系管理员"))
+	if target == "" {
+		target = defaultServiceURL()
+	}
+	if !runner.ValidInferenceServiceURL(target) {
+		writeError(w, http.StatusBadRequest, errors.New("请填写有效的推理服务地址"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	login, err := remoteturn.StartGoogleLogin(ctx, accountServer(), "http://"+r.Host+accountLoginCallback, input.Register)
+	login, err := remoteturn.StartGoogleLogin(ctx, target, "http://"+r.Host+accountLoginCallback, input.Register)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	current := &accountLogin{id: s.NewID(), login: login, expires: s.Now().Add(accountLoginTTL), status: "pending", redirect: input.Redirect}
+	current := &accountLogin{id: s.NewID(), login: login, expires: s.Now().Add(accountLoginTTL), status: "pending", redirect: input.Redirect, previous: previous}
 	s.account.mu.Lock()
 	s.account.login = current
 	s.account.mu.Unlock()
@@ -236,7 +229,7 @@ func (s *Service) finishAccountLogin(w http.ResponseWriter, r *http.Request) {
 		remoteturn.WriteLoginPage(w, http.StatusBadRequest, "登录链接已失效", "请回到 Milo，重新点击「使用 Google 账号登录」。")
 		return
 	}
-	result, err := s.completeAccountLogin(r.Context(), current.login, query.Get("code"), query.Get("error"))
+	result, err := s.completeAccountLogin(r.Context(), current, query.Get("code"), query.Get("error"))
 	s.account.mu.Lock()
 	if err != nil {
 		current.status, current.message = "failed", err.Error()
@@ -265,10 +258,11 @@ func (s *Service) finishAccountLogin(w http.ResponseWriter, r *http.Request) {
 	if s.Activate != nil {
 		message = fmt.Sprintf("账号 %s 已登录，已切回 Milo 窗口。这个页面可以关闭。", result.Email)
 	}
-	remoteturn.WriteLoginPage(w, http.StatusOK, "已登录 Milo", message)
+	remoteturn.WriteLoginPage(w, http.StatusOK, "已登录推理服务", message)
 }
 
-func (s *Service) completeAccountLogin(ctx context.Context, login *remoteturn.GoogleLogin, code, failure string) (remoteturn.LoginResult, error) {
+func (s *Service) completeAccountLogin(ctx context.Context, current *accountLogin, code, failure string) (remoteturn.LoginResult, error) {
+	login := current.login
 	if failure != "" {
 		return remoteturn.LoginResult{}, errors.New(strings.TrimRight(clipRunes(strings.TrimSpace(failure), 200), "。"))
 	}
@@ -280,6 +274,9 @@ func (s *Service) completeAccountLogin(ctx context.Context, login *remoteturn.Go
 	}
 	store := runner.ModelSettingsStore{Root: s.DataDir}
 	old, _ := store.LoadInferenceService()
+	if old.Token == "" {
+		old = current.previous
+	}
 	if _, err = store.SaveInferenceLogin(login.ServiceURL, result.Token, runner.ServiceAccount{Email: result.Email, Name: result.Name, Picture: result.Picture}); err != nil {
 		return remoteturn.LoginResult{}, errors.New("保存登录失败")
 	}
@@ -291,13 +288,9 @@ func (s *Service) completeAccountLogin(ctx context.Context, login *remoteturn.Go
 	return result, nil
 }
 
-// logoutAccount 退出登录：清除本机令牌，并请服务端收回它。
+// logoutAccount 退出登录：断开推理服务、清除本机令牌，并请服务端收回它。本机功能照常可用。
 func (s *Service) logoutAccount(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !accountRequired() {
-		writeError(w, http.StatusNotFound, errors.New("这个 Milo 版本不需要登录"))
-		return
-	}
 	old, _ := (runner.ModelSettingsStore{Root: s.DataDir}).LoadInferenceService()
 	if err := s.signOut(""); err != nil {
 		writeError(w, http.StatusInternalServerError, err)

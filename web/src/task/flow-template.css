@@ -67,7 +67,7 @@
 .flow-panel-tip{margin-top:auto !important}
 @media(max-width:900px){.flow-template-workbench{flex-direction:column}.flow-template-stage{min-height:360px}.flow-template-panel{width:auto;border-left:0;border-top:1px solid var(--milo-line)}}
 
-/* FlowHub 只读预览沿用卡片式分段。 */
+/* MiloHub 只读预览沿用卡片式分段。 */
 .flow-template-body{flex:1;min-height:0;overflow:auto;padding:var(--milo-space-6) max(var(--milo-space-6),calc((100% - 760px)/2)) var(--milo-space-12);display:flex;flex-direction:column;gap:var(--milo-space-4)}
 .flow-template-body.is-preview{overflow:visible;padding:0}
 .flow-template-section{border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised);box-shadow:var(--milo-shadow-raised);padding:var(--milo-space-5);display:flex;flex-direction:column;gap:var(--milo-space-4);color:var(--milo-text)}

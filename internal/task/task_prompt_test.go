@@ -4,36 +4,132 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/milo-dev/milo/internal/prompt"
 )
 
-// 这些 Prompt 从代码移到 Prompt 目录后，默认渲染结果应与原先硬编码的文本一致。
-func TestBuiltinPromptsKeepText(t *testing.T) {
+func TestAutomationRunNote(t *testing.T) {
 	at := time.Date(2026, 11, 10, 9, 30, 0, 0, time.Local)
 	origin := &EventOrigin{Title: "日报", Trigger: "missed", Quiet: true}
-	want := "（这是 Milo 自动化「日报」的无人值守运行，触发时间 2026-11-10 09:30（周二）。没有人实时查看这一轮，不要提出计划等待确认，也不要提问后等待回答。直接完成本次请求；需要用户授权或无法完成的事项在回复中说清楚。）\n本次是补跑：计划时间到达时 Milo 没有运行。\n如果本次检查没有值得告知的新情况，回复以「【无更新】」开头，再用一句话说明检查了什么；有新情况时正常汇报，不要使用这个标记。"
-	if got := automationRunNote(nil, origin, at, "zh-CN"); got != want {
-		t.Fatalf("automation zh:\n%s", got)
+	if got := automationRunNote(nil, origin, at); got != "（自动化运行：「日报」，触发时间 2026-11-10 09:30（周二）；这是补跑，计划时间到达时 Milo 没有运行；开启了「无更新不提醒」。）" {
+		t.Fatalf("missed and quiet:\n%s", got)
 	}
-	if got := automationRunNote(nil, origin, at, "en"); !strings.HasPrefix(got, "(Unattended run of Milo automation “日报”, triggered at 2026-11-10 09:30 Tue.") || !strings.Contains(got, "`[NO UPDATE]`") {
-		t.Fatalf("automation en:\n%s", got)
+	if got := automationRunNote(nil, &EventOrigin{Title: "日报"}, at); got != "（自动化运行：「日报」，触发时间 2026-11-10 09:30（周二）。）" {
+		t.Fatalf("plain run:\n%s", got)
 	}
+}
+
+func TestChatFilesNote(t *testing.T) {
 	files := []ChatFile{{Path: "a.txt", Size: 12}, {Path: "b.png", Size: 2048}}
-	if got := chatFilesNote(nil, files, "zh-CN"); got != "（用户随消息上传了附件，已保存在工作目录中，需要时直接读取：\n- `a.txt` (12 B)\n- `b.png` (2.0 KiB)）" {
+	if got := chatFilesNote(nil, files); got != "（用户随消息上传了附件，已保存在工作目录中，需要时直接读取：\n- `a.txt` (12 B)\n- `b.png` (2.0 KiB)）" {
 		t.Fatalf("files:\n%s", got)
 	}
-	blocked := &Task{Plan: []MilestoneUpdate{{ID: "a", Name: "导出报表", Status: NodeBlocked}}}
-	if got := TaskPlanStateBrief(nil, blocked); got != "成果「导出报表」在等待用户：用户的回复解决了阻塞时，把节点改回 pending 并写 `\"execute\": true`；用户决定不做时标为 not_applicable 并说明原因。" {
-		t.Fatalf("blocked:\n%s", got)
+}
+
+func TestResumeBriefOnlyWhenPlanChanged(t *testing.T) {
+	task := &Task{Session: "s1", Plan: []MilestoneUpdate{{ID: "a", Name: "导出报表", Status: NodeBlocked}}}
+	got := taskResumeBrief(nil, task)
+	if got != "# 本轮任务状态\n\n计划状态：成果「导出报表」在等待用户。\n\n当前计划：\n- `a` 导出报表：blocked" {
+		t.Fatalf("changed plan:\n%s", got)
 	}
-	reference := &TaskFlowReference{Name: "需求", Summary: "交付需求", Nodes: []TaskReferenceNode{{ID: "a", Title: "评审"}, {ID: "b", Title: "编码", DependsOn: []string{"a"}}}}
-	want = "## 参考 Flow（推荐的拆解方式）\n\n名称：需求\n流程目标：交付需求\n\n节点（一般一个节点对应一个成果；无关的跳过，过细的合并；每个节点的完整文档见 reference-flow.json 的 nodes[].objective）：\n- `a` 评审\n- `b` 编码；建议在「评审」之后\n\n连线只是推荐顺序，没有实际依赖的可以并行；合并、部署、发布等环节执行前先征得用户授权。\n"
-	if got := TaskReferenceBrief(nil, reference); got != want {
-		t.Fatalf("reference:\n%s", got)
+	task.ContextDelivery = &TaskContextDelivery{Session: "s1", Sent: map[string]string{"plan": taskPlanKey(task)}}
+	if got := taskResumeBrief(nil, task); got != "" {
+		t.Fatalf("unchanged plan should send nothing:\n%s", got)
 	}
-	contract := taskToolsContract(nil)
-	if !strings.HasPrefix(contract["task_plan"], "## 判断这一轮做什么") || contract["task_outputs"] != prompt.TaskOutputs {
-		t.Fatalf("tools contract: %v", contract)
+	task.NodeApprovals = map[string]bool{"a": true}
+	if got := taskResumeBrief(nil, task); !strings.HasSuffix(got, "- `a` 导出报表：blocked（用户已授权执行）") {
+		t.Fatalf("an approval changes the plan the agent should know about:\n%s", got)
+	}
+	if got := taskResumeBrief(nil, &Task{Session: "s1"}); got != "" {
+		t.Fatalf("no plan should send nothing:\n%s", got)
+	}
+}
+
+func TestGatesAreObservedNotEnforced(t *testing.T) {
+	store := NewStore(t.TempDir())
+	task := &Task{
+		FlowReference: &TaskFlowReference{FlowID: "f", Version: "1", Nodes: []TaskReferenceNode{{ID: "write", Title: "写稿"}, {ID: "send", Title: "群发", RequiresApproval: true}, {ID: "sign", Title: "签字", Owner: "user"}}},
+		Plan: []MilestoneUpdate{
+			{ID: "write", ReferenceNodeID: "write", Name: "稿子写好", Status: NodeCompleted},
+			{ID: "send", ReferenceNodeID: "send", Name: "群发出去", Status: NodeBlocked, Gate: "stale"},
+			{ID: "sign", ReferenceNodeID: "sign", Name: "领导签字", Status: NodeBlocked},
+		},
+	}
+	gates := func() map[string]MilestoneUpdate {
+		nodes := map[string]MilestoneUpdate{}
+		for _, node := range TaskProjection(task).Plan {
+			nodes[node.ID] = node
+		}
+		return nodes
+	}
+	// Agent 停在关卡前：界面按参考 Flow 给出处理按钮，不采信文档里写的 gate。
+	if got := gates(); got["write"].Gate != "" || got["send"].Gate != GateApproval || got["sign"].Gate != GateUser {
+		t.Fatalf("gates = %+v", got)
+	}
+	if _, err := store.AnswerTaskGate(task, "send", GateDone, true); err != ErrNoGate {
+		t.Fatalf("an approval gate is not completed by the user: %v", err)
+	}
+	if _, err := store.AnswerTaskGate(task, "write", GateApprove, true); err != ErrNoGate {
+		t.Fatalf("finished outcomes have no gate: %v", err)
+	}
+	// 用户的决定只记下授权并转达给 Agent，成果状态由 Agent 自己改。
+	text, err := store.AnswerTaskGate(task, "send", GateApprove, true)
+	if err != nil || text != "我授权执行「群发出去」。" || !task.NodeApprovals["send"] || task.Plan[1].Status != NodeBlocked {
+		t.Fatalf("approve = %q, %v, %+v", text, err, task.Plan[1])
+	}
+	if text, _ = store.AnswerTaskGate(task, "sign", GateDone, false); text != "I have completed \u201c领导签字\u201d myself." {
+		t.Fatalf("done = %q", text)
+	}
+	// 没等授权就开始的成果只标出来，不拦。
+	task.NodeApprovals = nil
+	task.Plan[1].Status = NodeInProgress
+	if got := gates(); !got["send"].Unapproved || got["send"].Gate != "" || got["write"].Unapproved {
+		t.Fatalf("unapproved = %+v", got)
+	}
+}
+
+func TestInstructionBlocks(t *testing.T) {
+	task := &Task{ID: "11111111-1111-4111-8111-111111111111", Workspace: &TaskWorkspace{Path: "/repo"}}
+	reference := &TaskFlowReference{FlowID: "f", Version: "1", Name: "需求", Nodes: []TaskReferenceNode{{ID: "a", Title: "评审"}}}
+	blocks := taskInstructionBlocks(nil, task, "/repo", reference, "# 已连接的平台\n\n- 飞书", "zh-CN")
+	names := []string{}
+	for _, block := range blocks {
+		names = append(names, block.name)
+	}
+	if strings.Join(names, ",") != "contract,reference,connectors" {
+		t.Fatalf("blocks = %v", names)
+	}
+	rules := blocks[0].text
+	namespace := ".milo/tasks/" + task.ID + "/"
+	for _, want := range []string{"# Milo 会话规则", "任务工作目录：/repo。", "应用语言是 简体中文", "`" + namespace + "task.json`", "## 回复", "## 计划与执行", "「【无更新】」", "## 成果", "## task.json", namespace + "deliverables/", "## 运行环境"} {
+		if !strings.Contains(rules, want) {
+			t.Fatalf("session rules are missing %q", want)
+		}
+	}
+	// 子 Agent 不能碰的是整个 .milo 目录，不只是本任务的目录；Codex 那一节只给 Codex。
+	if !strings.Contains(rules, "子 Agent 不碰 `.milo` 目录") || strings.Contains(rules, "{{") || strings.Contains(rules, "codex-file-citation") {
+		t.Fatal("session rules left placeholders or carry the Codex section")
+	}
+	if !strings.Contains(blocks[1].text, "`"+namespace+"reference-flow.json`") {
+		t.Fatal("reference block should point at this task's directory")
+	}
+	plain := taskInstructionBlocks(nil, &Task{ID: task.ID}, "/w", nil, "", "en")
+	if len(plain) != 1 || !strings.Contains(plain[0].text, "`.milo/task.json`") || !strings.Contains(plain[0].text, "「[NO UPDATE]」") {
+		t.Fatalf("plain task blocks = %+v", plain)
+	}
+	codex := taskInstructionBlocks(nil, &Task{ID: task.ID, Runtime: "codex"}, "/w", nil, "", "")
+	if len(codex) != 1 || !strings.Contains(codex[0].text, ":codex-file-citation") || !strings.Contains(codex[0].text, "交付目录") || strings.Contains(codex[0].text, "应用语言是") {
+		t.Fatalf("codex rules = %s", codex[0].text)
+	}
+}
+
+func TestTaskReferenceBrief(t *testing.T) {
+	reference := &TaskFlowReference{FlowID: "f", Version: "1", Name: "需求", Summary: "交付需求", Nodes: []TaskReferenceNode{{ID: "a", Title: "评审"}, {ID: "b", Title: "编码", DependsOn: []string{"a"}}}}
+	brief := TaskReferenceBrief(nil, reference, ".milo/")
+	if !strings.HasPrefix(brief, "## 参考 Flow\n\n名称：需求\n流程目标：交付需求\n\n环节（") || !strings.Contains(brief, "- `b` 编码；建议在「评审」之后") || !strings.Contains(brief, "不合并环节") {
+		t.Fatalf("reference:\n%s", brief)
+	}
+	changed := *reference
+	changed.Nodes = append(append([]TaskReferenceNode(nil), reference.Nodes...), TaskReferenceNode{ID: "c", Title: "部署"})
+	if taskReferenceKey(reference) == taskReferenceKey(&changed) {
+		t.Fatal("a changed reference needs a new key")
 	}
 }

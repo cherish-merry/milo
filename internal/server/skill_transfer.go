@@ -63,7 +63,7 @@ func (s *Service) importSkill(w http.ResponseWriter, r *http.Request) {
 	if writeSkillInstallError(w, err, id, zh) {
 		return
 	}
-	// 本地文件覆盖后不再是 FlowHub 上的那个版本。
+	// 本地文件覆盖后不再是 MiloHub 上的那个版本。
 	s.setSkillSource(id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"skill": skill})
 }
@@ -296,7 +296,7 @@ func findSkill(id, source string) (installedSkill, bool) {
 	return installedSkill{}, false
 }
 
-// skillArchive 把技能目录打成以技能 ID 为顶层目录的 zip，导出和发布到 FlowHub 共用。
+// skillArchive 把技能目录打成以技能 ID 为顶层目录的 zip，导出和发布到 MiloHub 共用。
 func skillArchive(dir, id string) ([]byte, error) {
 	var buffer bytes.Buffer
 	archive := zip.NewWriter(&buffer)

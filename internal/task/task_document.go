@@ -255,16 +255,8 @@ func (f *Store) PrepareTaskFiles(t *Task) error {
 	if err != nil {
 		return err
 	}
-	if err = doc.ex.WriteFile(ctx, filepath.Join(dir, "reference-flow.json"), reference, 0600); err != nil {
-		return err
-	}
-	toolsDoc := taskToolsContract(f.Prompts)
-	toolsDoc["note"] = "Use the tools available in your agent runtime. Tool permissions are controlled by that runtime; this file grants no permissions."
-	tools, err := json.Marshal(toolsDoc)
-	if err != nil {
-		return err
-	}
-	return doc.ex.WriteFile(ctx, filepath.Join(dir, "tools.json"), tools, 0600)
+	// 规则随会话级说明给出，对话压缩后由 CLI 重建，不再另存 tools.json 供恢复。
+	return doc.ex.WriteFile(ctx, filepath.Join(dir, "reference-flow.json"), reference, 0600)
 }
 
 // SaveTaskDocument 直接保存任意 JSON 对象，不执行 Agent，也不要求计划或完成字段。

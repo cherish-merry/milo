@@ -72,6 +72,15 @@ func configuredModelRunner(store *ModelSettingsStore, runtime, fallback string, 
 	return model, modelConfiguredRunner{runner: runner, env: env, prefix: prefix, secret: config.APIKey}, nil
 }
 
+// tomlString 把文本写成 TOML 基本字符串，供 codex -c key=value 使用：JSON 的转义（\n、\"、\uXXXX）在 TOML 里同样有效。
+func tomlString(value string) string {
+	var buf strings.Builder
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
 func openAIResponsesBaseURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Path != "" && u.Path != "/") {
@@ -89,7 +98,36 @@ type modelConfiguredRunner struct {
 }
 
 func (r modelConfiguredRunner) context(ctx context.Context) context.Context {
-	return context.WithValue(ctx, modelProcessEnvironmentKey{}, r.env)
+	return withProcessEnvironment(ctx, r.env)
+}
+
+// withProcessEnvironment 给本次调用的子进程追加环境变量，与已有的覆盖合并，同名以 env 为准。
+func withProcessEnvironment(ctx context.Context, env modelProcessEnvironment) context.Context {
+	if len(env) == 0 {
+		return ctx
+	}
+	merged := modelProcessEnvironment{}
+	if existing, ok := ctx.Value(modelProcessEnvironmentKey{}).(modelProcessEnvironment); ok {
+		for key, value := range existing {
+			merged[key] = value
+		}
+	}
+	for key, value := range env {
+		merged[key] = value
+	}
+	return context.WithValue(ctx, modelProcessEnvironmentKey{}, merged)
+}
+
+// claudeCacheEnvironment 让 Claude Code 主对话的提示词缓存保留 1 小时（默认 5 分钟，订阅用户除外）：
+// 任务经常要等用户确认计划或回复，间隔超过 5 分钟时整段对话要按写入价重新进缓存。
+// 用户自己设置了缓存行为时不覆盖；FORCE_PROMPT_CACHING_5M 在 Claude Code 里本来就优先于它。
+func claudeCacheEnvironment() modelProcessEnvironment {
+	for _, key := range []string{"CLAUDE_CODE_PROMPT_CACHE_TTL", "FORCE_PROMPT_CACHING_5M", "ENABLE_PROMPT_CACHING_1H", "DISABLE_PROMPT_CACHING"} {
+		if os.Getenv(key) != "" {
+			return nil
+		}
+	}
+	return modelProcessEnvironment{"CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}
 }
 func (r modelConfiguredRunner) args(args []string) []string {
 	return append(append([]string{}, r.prefix...), args...)

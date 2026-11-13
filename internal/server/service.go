@@ -71,16 +71,22 @@ type Service struct {
 	DiscoverRuntimes func(context.Context) task.TaskProviders
 	modelSettings    *runner.ModelSettingsStore
 	DataDir          string
-	ProjectRoot      string
-	Agent            runner.Agent
-	Store            *task.Store
-	Now              func() time.Time
-	NewID            func() string
+	// BaseDir 是默认数据目录，自定义目录的指向记在这里（见 internal/datadir）；为空时与 DataDir 相同。
+	BaseDir string
+	// DataDirWarning 说明启动时自定义数据目录为何没能使用。
+	DataDirWarning string
+	ProjectRoot    string
+	Agent          runner.Agent
+	Store          *task.Store
+	Now            func() time.Time
+	NewID          func() string
 
-	mu              sync.Mutex
-	active          map[string]bool
-	queued          map[string][]queuedMessage
-	closing         map[string]bool
+	mu      sync.Mutex
+	active  map[string]bool
+	queued  map[string][]queuedMessage
+	closing map[string]bool
+	// inboxes 是执行中的任务把用户消息送进正在进行的那一轮的入口（见 task.TaskInbox）。
+	inboxes         map[string]*task.TaskInbox
 	turns           *turnRegistry
 	permissions     *permissionRegistry
 	auth            *authRegistry
@@ -89,7 +95,9 @@ type Service struct {
 	// automationMu 串行化自动化文件的读改写；automationJobs 是进程内仍在执行前置检查或脚本的运行。
 	automationMu   sync.Mutex
 	automationJobs map[string]bool
-	feishu         *feishuConnector
+	// dataDirMu 串行化数据目录设置的读改写。
+	dataDirMu sync.Mutex
+	feishu    *feishuConnector
 	// skillSync 把技能同步到推理服务，只在设置了推理服务后工作。
 	skillSync *skillsync.Engine
 	// account 是 Google 登录的状态；只在内置了团队服务地址时启用。
@@ -173,12 +181,13 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /api/flows/{id}", s.getFlow)
 	mux.HandleFunc("PATCH /api/flows/{id}", s.editFlow)
 	s.registerFlowTransfer(mux)
-	s.registerFlowHub(mux)
+	s.registerMiloHub(mux)
 	s.registerSkills(mux)
+	s.registerDataDirSettings(mux)
 	s.registerSkillTransfer(mux)
-	s.registerFlowHubAssets(mux)
+	s.registerMiloHubAssets(mux)
 	s.registerFlowHistory(mux)
-	return localOnly(s.requireAccount(mux))
+	return localOnly(mux)
 }
 
 // localOnly 对全部接口执行与工作空间相同的本机同源校验：Host 必须是回环地址（防 DNS 重绑定），
@@ -208,7 +217,7 @@ func (s *Service) health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func projectFlow(spec flow.FlowSpec) appFlow {
-	// 界面只认环节：FlowHub 预览、安装、导入等来源的早期模板在这里统一转换。
+	// 界面只认环节：MiloHub 预览、安装、导入等来源的早期模板在这里统一转换。
 	spec = spec.Normalized()
 	nodes := make([]appFlowNode, 0, len(spec.Steps))
 	edges := []appFlowEdge{}

@@ -21,6 +21,8 @@ func (s *Service) registerTasks(mux *http.ServeMux) {
 	s.registerWorkspaces(mux)
 	mux.HandleFunc("GET /api/runtimes", s.listRuntimes)
 	mux.HandleFunc("GET /api/tasks/{id}/artifacts/{artifactID}", s.taskArtifact)
+	mux.HandleFunc("POST /api/tasks/{id}/artifacts/{artifactID}/open", s.openTaskArtifact)
+	mux.HandleFunc("GET /api/tasks/{id}/diff", s.taskChangeDiff)
 	mux.HandleFunc("POST /api/tasks/{id}/manage", s.manageTask)
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
@@ -186,6 +188,7 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Runtime        *string `json:"runtime,omitempty"`
 		Model          string  `json:"model,omitempty"`
+		Effort         string  `json:"effort,omitempty"`
 		PermissionMode string  `json:"permission_mode,omitempty"`
 		WorkspaceID    string  `json:"workspace_id,omitempty"`
 		// Device 是执行位置：空值在 Milo 服务所在的机器上执行，否则在该设备上执行（推理仍在服务端）。
@@ -208,6 +211,10 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(input.Goal) == "" {
 		writeError(w, 400, errors.New("task goal is required"))
+		return
+	}
+	if !runner.ValidEffort(input.Effort) {
+		writeError(w, 400, errors.New("invalid effort level"))
 		return
 	}
 	if input.PermissionMode == "" {
@@ -285,6 +292,7 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t.PermissionMode = input.PermissionMode
 	t.Model = strings.TrimSpace(input.Model)
+	t.Effort = input.Effort
 	t.FlowReference = reference
 	if err = s.Store.InitializeTaskChecks(t); err != nil {
 		writeError(w, 500, err)
@@ -361,8 +369,8 @@ func (s *Service) taskMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// 执行中插话先排队，当前轮结束后、调度下一个成果前交给 Agent。
-	// 附件在排队前就移入任务目录；任务恰好结束时沿用已移入的附件开新一轮。
+	// 执行中插话直接送进正在进行的这一轮；送不进去（运行器不支持、这一轮刚好结束）就排队到这一轮结束。
+	// 附件在送出前就移入任务目录；任务恰好结束时沿用已移入的附件开新一轮。
 	var attached []task.ChatFile
 	if len(input.Files) > 0 && s.taskActive(r.PathValue("id")) {
 		t, err := s.Store.LoadTask(r.PathValue("id"))
@@ -379,6 +387,10 @@ func (s *Service) taskMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		input.Files = nil
 	}
+	if s.taskActive(r.PathValue("id")) && s.steerTask(r.PathValue("id"), task.AutonomousEvent{Kind: "user", Text: input.Message, Images: input.Images, Files: attached, Origin: input.Origin}, nil) == nil {
+		writeJSON(w, 202, map[string]bool{"started": false, "steered": true})
+		return
+	}
 	if s.queueTaskMessage(r.PathValue("id"), input.Message, input.Images, attached, input.Origin) {
 		writeJSON(w, 202, map[string]bool{"started": false, "queued": true})
 		return
@@ -386,7 +398,7 @@ func (s *Service) taskMessage(w http.ResponseWriter, r *http.Request) {
 	// 新的用户轮次可以恢复会话。
 	// 历史拒绝保留为审计证据，而不是永久封禁；实际授权仍由运行时决定。
 	event := &task.AutonomousEvent{Kind: "user", Text: input.Message, Images: input.Images, Files: attached, Origin: input.Origin}
-	if err := s.startTaskRun(r, r.PathValue("id"), event, runConversation, s.attachFiles(event, input.Files, nil)); err != nil {
+	if err := s.startTaskRun(r, r.PathValue("id"), event, s.attachFiles(event, input.Files, nil)); err != nil {
 		writeError(w, startErrorStatus(err), err)
 		return
 	}
@@ -431,11 +443,11 @@ func (s *Service) startScheduledTask(r *http.Request, id string, prepare func(*t
 	return s.startTaskWithEvent(r, id, "", nil, nil, "scheduled", prepare)
 }
 
-// startTaskWithEvent 记录用户或定时消息并开始一次执行：先跑对话轮，Agent 请求执行时再逐个调度成果。
+// startTaskWithEvent 记录用户或定时消息并开始一轮执行。
 // prepare 在执行租约内生成定时消息，与回合开始一起落盘。
 func (s *Service) startTaskWithEvent(r *http.Request, id, message string, images []runner.ChatImage, files []task.ChatFile, eventKind string, prepare func(*task.Task) (string, error)) error {
 	event := &task.AutonomousEvent{Kind: eventKind, Text: message, Images: images}
-	return s.startTaskRun(r, id, event, runConversation, s.attachFiles(event, files, func(t *task.Task) error {
+	return s.startTaskRun(r, id, event, s.attachFiles(event, files, func(t *task.Task) error {
 		if prepare == nil {
 			return nil
 		}
@@ -506,11 +518,15 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		NodeIDs        []string `json:"node_ids,omitempty"`
 		PermissionMode string   `json:"permission_mode,omitempty"`
 		Model          *string  `json:"model,omitempty"`
-		CheckID        string   `json:"check_id,omitempty"`
-		Status         string   `json:"status,omitempty"`
-		Note           string   `json:"note,omitempty"`
-		NodeID         string   `json:"node_id,omitempty"`
-		Decision       string   `json:"decision,omitempty"`
+		// Effort 随 set_effort 设置思考强度，也可以随 set_model 一起改（新模型不支持原来的强度时清空）。
+		Effort   *string `json:"effort,omitempty"`
+		CheckID  string  `json:"check_id,omitempty"`
+		Status   string  `json:"status,omitempty"`
+		Note     string  `json:"note,omitempty"`
+		NodeID   string  `json:"node_id,omitempty"`
+		Decision string  `json:"decision,omitempty"`
+		// Update 随 draft_flow：true 时更新任务挂的参考 Flow，否则另存为新 Flow。
+		Update bool `json:"update,omitempty"`
 	}
 	if err := decodeChatJSON(r, &input); err != nil {
 		writeError(w, 400, err)
@@ -518,8 +534,16 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	// 确认计划与继续执行需要和执行登记原子衔接，由执行入口自己取得租约。
-	if input.Action == "approve_plan" || input.Action == "resume" {
-		s.executeTask(w, r, id, input.Action == "approve_plan")
+	if input.Action == "approve_plan" {
+		s.confirmPlan(w, r, id)
+		return
+	}
+	if input.Action == "resume" {
+		s.resumeTask(w, r, id)
+		return
+	}
+	if input.Action == "draft_flow" {
+		s.draftTaskFlow(w, r, id, input.Update)
 		return
 	}
 	if input.Action == "answer_gate" {
@@ -644,6 +668,19 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		t.Model = strings.TrimSpace(*input.Model)
+		if input.Effort != nil {
+			if !runner.ValidEffort(*input.Effort) {
+				writeError(w, http.StatusBadRequest, errors.New("invalid effort level"))
+				return
+			}
+			t.Effort = *input.Effort
+		}
+	case "set_effort":
+		if input.Effort == nil || !runner.ValidEffort(*input.Effort) {
+			writeError(w, http.StatusBadRequest, errors.New("invalid effort level"))
+			return
+		}
+		t.Effort = *input.Effort
 	case "set_permission_mode":
 		if !task.ValidTaskPermissionMode(input.PermissionMode) {
 			writeError(w, http.StatusBadRequest, errors.New("invalid task permission mode"))

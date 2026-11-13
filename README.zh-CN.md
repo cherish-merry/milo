@@ -25,7 +25,7 @@ Milo 运行在你自己的电脑上，驱动你已经在用的 Agent 命令行�
 - **结果可核对**：每个成果只说三件事：你得到了什么、需要你做什么、有什么限制。技术细节、交付物和 Milo 观察到的 git 改动默认折叠在下面。
 - **交付检查**：单测、评审、合并、自测等作为检查项跟踪，需要你授权或确认的检查会停下来等你。
 - **可复用的 Flow**：把已交付的任务保存为 Flow（环节 + 连线），下次同类需求直接引用。Flow 只是推荐做法，不授予任何权限。
-- **FlowHub**：可选的自部署服务，用来在团队内分享 Flow 和技能。
+- **MiloHub**：可选的自部署服务，用来在团队内分享 Flow 和技能。
 - **飞书连接器**：用你自己的飞书账号连接一次，所有任务都能通过飞书官方命令行 `lark-cli` 以你的身份操作飞书；缺权限时对话里会出现授权卡片。
 - **自动化**：按计划定时运行任务，支持没事不打扰、前置检查和 Webhook 通知。
 - **真实的权限审批**：每次审批只对应运行器实际发出的这一次工具请求，只能"仅允许这次"或"拒绝"，不会授予整个会话或长期权限。
@@ -98,7 +98,7 @@ Milo 会绕过它们的 `.cmd` 包装脚本，直接启动背后的程序。
 | 运行器 | `internal/runner/` | Claude Code 与 Codex 适配、工具审批、模型设置 |
 | 自动化 | `internal/automation/` | 定时自动化 |
 | 命令行 | `cmd/milo/` | 开发用 `milo serve`，桌面客户端用 `milo app` |
-| FlowHub | `cmd/flowhub/`、`internal/flowhub/` | 可选的 Flow 与技能分享服务 |
+| MiloHub | `cmd/milohub/`、`internal/milohub/` | 可选的 Flow 与技能分享服务 |
 | 桌面客户端 | `desktop/` | Tauri 外壳，把 Go 后端作为 sidecar 启动 |
 
 完整设计见 [技术设计](docs/architecture.md)。
@@ -109,7 +109,7 @@ Milo 处于 **alpha** 阶段，接口和数据格式在版本之间可能变化�
 
 - [x] 成果驱动的任务：计划确认、逐成果调度
 - [x] Claude Code 与 Codex 运行器、工具审批、交付检查
-- [x] Flow 库、FlowHub、自动化、macOS 桌面客户端
+- [x] Flow 库、MiloHub、自动化、macOS 桌面客户端
 - [x] 飞书连接器
 - [ ] **远程模式**：云端推理 + 本地执行，本机不装 Agent 命令行也能用
 - [ ] 更丰富的模型选择，按任务统计 token 用量和费用
@@ -125,7 +125,7 @@ Milo 处于 **alpha** 阶段，接口和数据格式在版本之间可能变化�
 - [技术设计](docs/architecture.md)：任务文档、调度、运行器、权限
 - [远程推理](docs/remote-inference.md)：Agent 在团队共用的推理服务器上运行，读写文件和执行命令在本机
 - [前端开发说明](web/README.md)：界面契约、本地 HTTP 接口、设计变量
-- [FlowHub](docs/flowhub.md)：自部署的 Flow 与技能分享服务
+- [MiloHub](docs/milohub.md)：自部署的 Flow 与技能分享服务
 - [macOS 桌面客户端](docs/desktop-macos.md)：打包、签名、分发
 
 ## 安全

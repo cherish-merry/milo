@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, ExternalLink, Lightbulb, Link2, MessageSquareText, Plus, Search, Unlink, X } from 'lucide-react'
 import { useConfirmation } from '../Confirmation'
-import { missingRoute } from './flowhubErrors'
+import { missingRoute } from './milohubErrors'
 import { connectConnector, connectorCatalog, disconnectConnector, installConnector, refreshConnectors, storeConnector, useConnectors, type ConnectorDefinition, type ConnectorState } from './connectors'
 import './connectors.css'
 

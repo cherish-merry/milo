@@ -24,17 +24,40 @@ type CodexAgent struct {
 	Runner   ProcessRunner
 }
 
+// codexConnection 是一轮调用用的连接。
+type codexConnection struct {
+	// model 是设置里的模型：自定义连接配置的模型，或原生连接的默认模型。
+	model  string
+	runner ProcessRunner
+	// alternative 是走原生连接时可以改用的自定义连接模型；没有自定义连接时为空。
+	alternative string
+}
+
 // 自定义连接只属于它配置的模型。显式选择其他模型时沿用 Codex 原生连接，
-// 避免本地目录发现的模型误用自定义 provider 的地址和凭据。
-func (a CodexAgent) configuredRunner(model string, runner ProcessRunner) (string, ProcessRunner, error) {
+// 避免本地目录发现的模型误用自定义 provider 的地址和凭据；原生连接要求的变量先补齐（见 codex_credentials.go）。
+func (a CodexAgent) connection(ctx context.Context, model string, runner ProcessRunner) (codexConnection, error) {
 	configuredModel, configuredRunner, err := configuredModelRunner(a.Settings, "codex", "", runner)
 	if err != nil {
-		return "", nil, err
+		return codexConnection{}, err
 	}
-	if model != "" && model != configuredModel {
-		return configuredModel, runner, nil
+	_, custom := configuredRunner.(modelConfiguredRunner)
+	if custom && (model == "" || model == configuredModel) {
+		return codexConnection{model: configuredModel, runner: configuredRunner}, nil
 	}
-	return configuredModel, configuredRunner, nil
+	connection := codexConnection{model: configuredModel, runner: runner}
+	if custom {
+		connection.alternative = configuredModel
+	}
+	native, err := withCodexNativeEnvironment(ctx, runner)
+	if missing, ok := err.(*MissingEnvironmentError); ok {
+		missing.Alternative = connection.alternative
+		return connection, missing
+	}
+	if err != nil {
+		return connection, err
+	}
+	connection.runner = native
+	return connection, nil
 }
 
 func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentResponse, invokeErr error) {
@@ -46,6 +69,14 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 	}()
 	var stderr []byte
 	defer func() { result.SessionMissing = sessionMissing(r, result, invokeErr, stderr) }()
+	// Codex 运行时报告缺少变量时，换成只说明缺什么的错误，不再附带进程日志和退出信号。
+	alternative := ""
+	defer func() {
+		var missing *MissingEnvironmentError
+		if errors.As(invokeErr, &missing) && !missing.Checked {
+			invokeErr = codexMissingEnvironment(missing.Name, alternative, false)
+		}
+	}()
 	if (r.Reporting || r.RequirementReadiness) && (!r.Task || r.OutputSchema == "") {
 		return AgentResponse{}, errors.New("task stage requires an output schema")
 	}
@@ -82,13 +113,13 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 	if runner == nil {
 		runner = OSProcessRunner{}
 	}
-	model, configuredRunner, settingsErr := a.configuredRunner(r.Model, runner)
-	if settingsErr != nil {
-		return AgentResponse{}, settingsErr
+	connection, connectionErr := a.connection(ctx, r.Model, runner)
+	if connectionErr != nil {
+		return AgentResponse{}, connectionErr
 	}
-	runner = configuredRunner
+	runner, alternative = connection.runner, connection.alternative
 	if r.Model == "" {
-		r.Model = model
+		r.Model = connection.model
 	}
 	// Task 必须维护工作区内的 task.json 与交付文件；显式限定为工作区可写，
 	// 仍保留 Codex 的审批策略，不授予工作区外写权限。
@@ -132,21 +163,28 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 	if r.Model != "" {
 		args = append(args, "--model", r.Model)
 	}
+	if r.Effort != "" {
+		args = append([]string{"-c", "model_reasoning_effort=" + tomlString(r.Effort)}, args...)
+	}
 	for _, path := range imagePaths {
 		args = append(args, "--image", path)
 	}
 	args = append(args, "-")
 	prompt := r.Prompt
-	if r.Task && !r.Resume {
-		guidance := taskGuidance(r.Prompts, r)
-		prompt = guidance + "\n" + prompt
+	if !ValidEffort(r.Effort) {
+		return AgentResponse{}, errors.New("invalid effort level")
+	}
+	if r.Task {
+		// 会话级说明作为 Codex 的开发者说明：新会话时记录一次，续聊时 Codex 沿用记录、不会重复注入，
+		// 传入不同内容也会被忽略（中途变化由调用方用消息补发）。
+		runner = modelConfiguredRunner{runner: runner, prefix: []string{"-c", "developer_instructions=" + tomlString(taskGuidance(r))}}
 	}
 	if r.PermissionHandler != nil {
 		duplex, ok := runner.(DuplexProcessRunner)
 		if !ok {
 			return AgentResponse{}, errors.New("codex interactive approval requires a duplex process runner")
 		}
-		response, processStderr, err := invokeCodexPermission(ctx, duplex, binary, r.Workspace, r.SessionID, prompt, r.Model, r.OutputSchema, r.PermissionMode, r.Resume, imagePaths, r.Observe, r.PermissionHandler)
+		response, processStderr, err := invokeCodexPermission(ctx, duplex, binary, r.Workspace, r.SessionID, prompt, r.Model, r.Effort, r.OutputSchema, r.PermissionMode, r.Resume, imagePaths, r.Observe, r.PermissionHandler, r.Inbox)
 		stderr = processStderr
 		if err != nil {
 			var paused *MaxTurnsError
@@ -179,12 +217,11 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 		return response, parseErr
 	}
 	if err != nil {
-		message := processError(nil, stderr)
 		// 在通用错误格式化折叠换行之前识别，避免把其他诊断内容带入提示。
-		if codexMissingEnvironmentPattern.Match(stderr) {
-			message = codexEnvironmentGuidance(string(stderr))
+		if name := codexMissingVariable(string(stderr)); name != "" {
+			return response, &MissingEnvironmentError{Name: name}
 		}
-		return response, fmt.Errorf("codex exec: %w: %s", err, message)
+		return response, fmt.Errorf("codex exec: %w: %s", err, processError(nil, stderr))
 	}
 	if parseErr != nil {
 		return response, parseErr
@@ -272,12 +309,12 @@ type codexEvent struct {
 // 仅提取 CLI 报告的变量名，不读取配置或凭据，也不回显伴随错误的内容。
 var codexMissingEnvironmentPattern = regexp.MustCompile("(?m)^\\s*(?:Error: )?Missing environment variable: `?([A-Za-z_][A-Za-z0-9_]*)`?\\.?\\s*$")
 
-func codexEnvironmentGuidance(message string) string {
-	match := codexMissingEnvironmentPattern.FindStringSubmatch(message)
-	if match == nil {
-		return message
+// codexMissingVariable 返回 Codex 报告缺少的环境变量名；不是这类错误时返回空。
+func codexMissingVariable(message string) string {
+	if match := codexMissingEnvironmentPattern.FindStringSubmatch(message); match != nil {
+		return match[1]
 	}
-	return fmt.Sprintf("Missing environment variable: %s. Milo 的 Codex 子进程继承后端服务环境，不会加载交互终端的 shell 配置。请由服务所有者在启动环境中提供该 provider 配置要求的变量，并在确认后重启后端；仅在另一个终端 export 不会更新已运行的服务。不要在任务、日志或配置快照中粘贴凭据。", match[1])
+	return ""
 }
 
 func codexError(raw json.RawMessage) string {
@@ -409,7 +446,11 @@ func (d *codexStreamDecoder) consume(line []byte) {
 		if msg == "" {
 			msg = codexError(e.Item.Error)
 		}
-		d.err = errors.New("codex: " + codexEnvironmentGuidance(msg))
+		if name := codexMissingVariable(msg); name != "" {
+			d.err = &MissingEnvironmentError{Name: name}
+			return
+		}
+		d.err = errors.New("codex: " + msg)
 		return
 	}
 	if d.response.SessionID == "" {

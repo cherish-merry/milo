@@ -33,7 +33,9 @@ export const taskAPI = {
   setFlow: (id: string, flowId: string | undefined, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_flow', flow_id: flowId || '' }),
   deleteWorkflow: (id: string, nodeIDs: string[], locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'delete_workflow', node_ids: nodeIDs }),
   setPermissionMode: (id: string, permissionMode: TaskPermissionMode, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_permission_mode', permission_mode: permissionMode }),
-  setModel: (id: string, model: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_model', model }),
+  // 换模型时一并带上思考强度：新模型不支持原来的档位就清空，一次请求完成，不留中间状态。
+  setModel: (id: string, model: string, locale: string, effort?: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_model', model, ...(effort !== undefined ? { effort } : {}) }),
+  setEffort: (id: string, effort: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_effort', effort }),
   // 确认计划与继续执行会启动执行，工作空间任务需要本机同源标记。
   approvePlan: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'approve_plan' }, undefined, true),
   skipStep: (id: string, nodeID: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'skip_step', node_id: nodeID }),
@@ -42,6 +44,8 @@ export const taskAPI = {
   setCheck: (id: string, checkID: string, status: string, note: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_check', check_id: checkID, status, note }),
   dismissNewTask: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'dismiss_new_task' }),
   startNewTask: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'start_new_task' }, undefined, true),
+  // 沉淀为 Flow 会发起一轮执行（Agent 起草），工作空间任务需要本机同源标记。
+  draftFlow: (id: string, update: boolean, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'draft_flow', update }, undefined, true),
   saveAsFlow: (id: string, locale: string) => request<{ flow: import('../model').FlowDetail }>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'save_as_flow' }),
   // 侧栏只需要摘要；旧版后端忽略该参数并返回完整列表。
   list: (locale: string, signal?: AbortSignal) => request<Task[]>('?view=summary', locale, undefined, signal),
@@ -50,8 +54,12 @@ export const taskAPI = {
     const query = sinceSeq > 0 && planRevision ? `?since_seq=${sinceSeq}&plan_revision=${encodeURIComponent(planRevision)}` : ''
     return request<TaskSnapshot>(`/${encodeURIComponent(id)}${query}`, locale, undefined, signal)
   },
-  create: (goal: string, images: ChatImage[], locale: string, flowId?: string, runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string) => request<TaskSnapshot>('', locale, { goal, images, ...(files.length ? { files } : {}), permission_mode: permissionMode, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(device ? { device } : {}), ...(runtime ? { runtime } : {}), ...(model ? { model } : {}), ...(flowId ? { flow_id: flowId } : {}) }),
+  create: (goal: string, images: ChatImage[], locale: string, flowId?: string, runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string, effort?: string) => request<TaskSnapshot>('', locale, { goal, images, ...(files.length ? { files } : {}), permission_mode: permissionMode, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(device ? { device } : {}), ...(runtime ? { runtime } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(flowId ? { flow_id: flowId } : {}) }),
   // origin 标记 Milo 代用户发出的续跑指令，界面显示成系统提示。
-  message: (id: string, message: string, images: ChatImage[], locale: string, workspace = false, origin?: EventOrigin, files: ChatFile[] = []) => request<{ started: boolean; queued?: boolean }>(`/${encodeURIComponent(id)}/messages`, locale, { message, images, ...(files.length ? { files } : {}), ...(origin ? { origin } : {}) }, undefined, workspace),
+  message: (id: string, message: string, images: ChatImage[], locale: string, workspace = false, origin?: EventOrigin, files: ChatFile[] = []) => request<{ started: boolean; queued?: boolean; steered?: boolean }>(`/${encodeURIComponent(id)}/messages`, locale, { message, images, ...(files.length ? { files } : {}), ...(origin ? { origin } : {}) }, undefined, workspace),
+  // 在本机用默认应用打开产出文件，reveal 时显示所在文件夹；可执行类型只在访达/资源管理器里选中。
+  openArtifact: (id: string, artifactID: string, locale: string, reveal = false) => request<{ path: string; revealed: boolean }>(`/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(artifactID)}/open`, locale, { reveal }, undefined, true),
+  // 某段已记录改动里一个文件的逐行对比。
+  diff: (id: string, target: { from: string; to: string; path: string }, locale: string, signal?: AbortSignal) => request<{ diff: string; truncated?: boolean }>(`/${encodeURIComponent(id)}/diff?${new URLSearchParams(target)}`, locale, undefined, signal),
   stop: (id: string, locale: string) => request<unknown>(`/${encodeURIComponent(id)}/stop`, locale, {}),
 }

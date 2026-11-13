@@ -54,22 +54,25 @@ export function useTasks(locale: string) {
   }, [id, locale])
   async function send(message: string, images: ChatImage[] = [], flowId?: string, runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string) {
     if (!id && !message.trim() && images.length && !files.length) { setError(locale === 'zh-CN' ? '新任务需要先写一句目标描述，图片可以一起发送。' : 'Describe the goal in a sentence to start a new task; images can be sent with it.'); return { ok: false, restoreDraft: true } }
-    // 执行中也可以发：服务端把消息排队，当前成果结束后处理。
+    // 执行中也可以发：服务端把消息送进正在执行的这一轮，送不进去时排队到这一轮结束。
     if (operation.current || (!id && !message.trim() && !files.length)) return { ok: false, restoreDraft: true }
     operation.current = true; const revision = ++generation.current, target = selected.current; setBusy(true); setError('')
     let accepted = false
     try {
       if (target) {
         const result = await (snapshot?.task.workspace ? taskAPI.message(target, message, images, locale, true, undefined, files) : taskAPI.message(target, message, images, locale, false, undefined, files)); accepted = true
-        // 执行中的插话由服务端排队，当前成果结束后处理。
+        // 送进这一轮的插话直接出现在对话里；排队的显示在末尾，这一轮结束后转达。
         if (mounted.current && revision === generation.current) setSnapshot(old => old && (result.queued
           ? { ...old, queued: [...(old.queued || []), { text: message, images, files, time: new Date().toISOString() }] }
-          : { ...old, active: true, task: { ...old.task, status: 'running', events: [...old.task.events, { seq: (old.task.events.at(-1)?.seq || 0) + 1, time: new Date().toISOString(), kind: 'user', text: message, images, files }] } }))
+          : { ...old, active: true, task: { ...old.task, status: 'running', events: [...old.task.events, { seq: (old.task.events.at(-1)?.seq || 0) + 1, time: new Date().toISOString(), kind: 'user', text: message, images, files, ...(result.steered ? { steered: true } : {}) }] } }))
       } else {
         if (model === undefined && runtime) { try { model = localStorage.getItem(`milo.task.draft.model.${runtime}`) || undefined } catch { /* Storage may be unavailable. */ } }
+        // 思考强度草稿由模型选择器维护：换到不支持的模型时已清空。
+        let effort: string | undefined
+        if (runtime) { try { effort = localStorage.getItem(`milo.task.draft.effort.${runtime}`) || undefined } catch { /* Storage may be unavailable. */ } }
         const value = model === undefined
-          ? await taskAPI.create(message, images, locale, flowId, runtime, workspaceId, permissionMode, undefined, files, device)
-          : await taskAPI.create(message, images, locale, flowId, runtime, workspaceId, permissionMode, model, files, device)
+          ? await taskAPI.create(message, images, locale, flowId, runtime, workspaceId, permissionMode, undefined, files, device, effort)
+          : await taskAPI.create(message, images, locale, flowId, runtime, workspaceId, permissionMode, model, files, device, effort)
         accepted = true
         if (mounted.current && revision === generation.current) { select(value.task.id); accept(value) }
       }
@@ -133,10 +136,17 @@ export function useTasks(locale: string) {
     catch (e) { if (mounted.current && revision === generation.current) setError((e as Error).message) }
     finally { operation.current = false; if (mounted.current) setBusy(false) }
   }
-  async function setModel(model: string) {
+  async function setModel(model: string, effort?: string) {
     if (!id || operation.current || snapshot?.active) return
     operation.current = true; const revision = ++generation.current; setBusy(true); setError('')
-    try { const value = await taskAPI.setModel(id, model, locale); if (mounted.current && revision === generation.current) accept(value) }
+    try { const value = await taskAPI.setModel(id, model, locale, effort); if (mounted.current && revision === generation.current) accept(value) }
+    catch (e) { if (mounted.current && revision === generation.current) setError((e as Error).message) }
+    finally { operation.current = false; if (mounted.current) setBusy(false) }
+  }
+  async function setEffort(effort: string) {
+    if (!id || operation.current || snapshot?.active) return
+    operation.current = true; const revision = ++generation.current; setBusy(true); setError('')
+    try { const value = await taskAPI.setEffort(id, effort, locale); if (mounted.current && revision === generation.current) accept(value) }
     catch (e) { if (mounted.current && revision === generation.current) setError((e as Error).message) }
     finally { operation.current = false; if (mounted.current) setBusy(false) }
   }
@@ -154,6 +164,7 @@ export function useTasks(locale: string) {
   const answerGate = (nodeID: string, decision: GateDecision) => act(target => taskAPI.answerGate(target, nodeID, decision, locale))
   const setCheck = (checkID: string, status: string, note = '') => act(target => taskAPI.setCheck(target, checkID, status, note, locale))
   const dismissNewTask = () => act(target => taskAPI.dismissNewTask(target, locale))
+  const draftFlow = (update: boolean) => act(target => taskAPI.draftFlow(target, update, locale))
   async function startNewTask() {
     if (!id || operation.current) return
     operation.current = true; ++generation.current; setBusy(true); setError('')
@@ -168,5 +179,5 @@ export function useTasks(locale: string) {
     catch (e) { if (mounted.current) setError((e as Error).message); return undefined }
     finally { operation.current = false; if (mounted.current) setBusy(false) }
   }
-  return { tasks, id, snapshot, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setFlow, setPermissionMode, setModel, deleteWorkflow, approvePlan, resume, answerGate, skipStep, setCheck, dismissNewTask, startNewTask, saveAsFlow }
+  return { tasks, id, snapshot, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setFlow, setPermissionMode, setModel, setEffort, deleteWorkflow, approvePlan, resume, answerGate, skipStep, setCheck, dismissNewTask, startNewTask, saveAsFlow, draftFlow }
 }

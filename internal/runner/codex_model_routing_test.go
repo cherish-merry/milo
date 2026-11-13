@@ -56,23 +56,23 @@ func TestCodexConfiguredRunnerOnlyAppliesToConfiguredModel(t *testing.T) {
 	base := &modelRoutingRunner{}
 	agent := configuredCodexAgent(t, base)
 
-	model, selected, err := agent.configuredRunner("ark/gpt-6-astra", base)
+	connection, err := agent.connection(context.Background(), "ark/gpt-6-astra", base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model != "ark/gpt-6-astra" {
-		t.Fatalf("configured model = %q", model)
+	if connection.model != "ark/gpt-6-astra" || connection.alternative != "" {
+		t.Fatalf("configured connection = %+v", connection)
 	}
-	if _, ok := selected.(modelConfiguredRunner); !ok {
-		t.Fatalf("configured model runner = %T, want modelConfiguredRunner", selected)
+	if _, ok := connection.runner.(modelConfiguredRunner); !ok {
+		t.Fatalf("configured model runner = %T, want modelConfiguredRunner", connection.runner)
 	}
 
-	_, selected, err = agent.configuredRunner("gpt-5.6-sol", base)
+	connection, err = agent.connection(context.Background(), "gpt-5.6-sol", base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selected != base {
-		t.Fatalf("discovered model runner = %T, want native runner", selected)
+	if connection.runner != base || connection.alternative != "ark/gpt-6-astra" {
+		t.Fatalf("discovered model connection = %T %q, want native runner", connection.runner, connection.alternative)
 	}
 }
 
@@ -94,8 +94,8 @@ func TestCodexDiscoveryDoesNotUseCustomConnection(t *testing.T) {
 		t.Fatalf("default model = %q", models.DefaultModel)
 	}
 	want := []RuntimeModel{
-		{Value: "gpt-5.6-sol", DisplayName: "GPT-5.6-Sol"},
-		{Value: "ark/gpt-6-astra", DisplayName: "ark/gpt-6-astra"},
+		{Value: "gpt-5.6-sol", DisplayName: "GPT-5.6-Sol", Connection: ConnectionNative},
+		{Value: "ark/gpt-6-astra", DisplayName: "ark/gpt-6-astra", Connection: ConnectionCustom},
 	}
 	if !reflect.DeepEqual(models.Models, want) {
 		t.Fatalf("models = %#v, want %#v", models.Models, want)

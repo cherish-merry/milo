@@ -56,35 +56,35 @@ curl -fsS http://localhost:1421/api/health
 
 两者应返回 Milo 健康状态 JSON。后端正常而前端失败时检查代理；`404` 也可能是连到了其他服务。
 
-### 可选：启动 FlowHub
+### 可选：启动 MiloHub
 
-FlowHub 是可独立部署的 Flow 和技能分享与下载服务，不依赖 Docker：
+MiloHub 是可独立部署的 Flow 和技能分享与下载服务，不依赖 Docker：
 
 ```bash
-make flowhub-build
-FLOWHUB_PUBLISH_TOKEN=change-me ./flowhub-server -data "$HOME/.local/share/flowhub" -port 8770
+make milohub-build
+MILOHUB_PUBLISH_TOKEN=change-me ./milohub-server -data "$HOME/.local/share/milohub" -port 8770
 ```
 
-启动 Milo 时连接 FlowHub：
+启动 Milo 时连接 MiloHub：
 
 ```bash
-FLOWHUB_URL=http://127.0.0.1:8770 FLOWHUB_TOKEN=change-me \
+MILOHUB_URL=http://127.0.0.1:8770 MILOHUB_TOKEN=change-me \
   ./milo serve -data "$HOME/.local/share/milo" -project . -port 8766
 ```
 
-Flow 库会出现“本地 / FlowHub”两个来源。远端版本不可覆盖；下载和更新必须由用户明确触发，已经创建的任务继续使用原 Flow 快照。技能页同样分“本地 / FlowHub”：可以从 FlowHub 预览并安装技能（安装到通用、仅 Claude Code 或仅 Codex，同名时确认后覆盖），也可以把本地技能发布到 FlowHub。详见 [FlowHub 文档](flowhub.md)。
+Flow 库会出现“本地 / MiloHub”两个来源。远端版本不可覆盖；下载和更新必须由用户明确触发，已经创建的任务继续使用原 Flow 快照。技能页同样分“本地 / MiloHub”：可以从 MiloHub 预览并安装技能（安装到通用、仅 Claude Code 或仅 Codex，同名时确认后覆盖），也可以把本地技能发布到 MiloHub。详见 [MiloHub 文档](milohub.md)。
 
 ### 可选：连接飞书
 
 “插件 → 连接器”里目前提供飞书一个连接器，基于飞书官方命令行工具 `lark-cli`。连接后所有任务都会被告知可以用 `lark-cli` 以你的身份操作飞书，输入框底部显示飞书图标；连接器里的示例用法会新建任务并填好文字，确认后再发送。
 
 - **安装**：本机找不到 `lark-cli` 时飞书显示“安装并连接”。点击后 Milo 从飞书官方 GitHub 发布页（失败时用 npmmirror 镜像）下载固定版本，按代码里登记的 SHA-256 校验后放进 `<数据目录>/connectors/feishu/bin/`，只需一次。开发时可以用 `MILO_LARK_CLI` 指定路径，或直接使用 PATH 里已有的 `lark-cli`。
-- **应用**：本机终端（`~/.lark-cli`，或启动后端时的 `LARKSUITE_CLI_CONFIG_DIR`）已经注册过飞书应用就直接复用，只复制它的 `config.json`；终端已登录时点“连接”即连上。本机也没有时，Milo 在后台运行 `lark-cli config init --new`，弹窗里显示注册二维码，在浏览器创建一个你自己的应用后自动进入扫码授权。自行打包或部署时，也可以在启动后端的环境里设置 `MILO_FEISHU_APP_ID` / `MILO_FEISHU_APP_SECRET` 使用固定的应用，用户只需扫码授权。代码仓库里不包含任何应用凭据。
+- **应用**：本机终端（`~/.lark-cli`，或启动后端时的 `LARKSUITE_CLI_CONFIG_DIR`）已经注册过飞书应用就直接复用，只复制它的 `config.json`；终端已登录时点“连接”即连上。本机也没有时，Milo 在后台运行 `lark-cli config init --new`，弹窗里显示注册二维码，在浏览器创建一个你自己的应用后自动进入扫码授权。应用的 App ID / App Secret 是你自己的本地数据，只保存在本机 lark-cli 配置里，代码和安装包里都没有。
 - **凭据**：应用密钥和用户 token 由 `lark-cli` 存放在系统钥匙串（macOS 为 `~/Library/Application Support/lark-cli/`），按“应用 ID + 用户”区分；Milo 只调用 `lark-cli`，不保存凭据。连接配置在 `<数据目录>/connectors/feishu/`，任务里的 Claude/Codex 调用 `lark-cli` 时也使用这份配置。
 - **授权卡片**：任务里飞书报未登录或缺权限时，Agent 会在任务文档里请求授权，对话里出现飞书授权卡片；扫码授权后任务自动继续。应用没有开通所需权限时，卡片会给出开通链接，也可以跳过，让 Agent 用现有权限换个方式完成。
 - **解绑**：“解绑”退出 Milo 里的飞书账号，重新连接只需再扫码一次。和终端共用同一个应用时，解绑只移除 Milo 这份配置，不会退出终端和其他 Agent 的登录。
 
-`-project .` 指定项目上下文目录，不是安全沙箱。任务还可选择已登记的工作目录。**重启必须使用同一个 `-data` 路径才能读取原有记录**；换项目建议用独立数据目录。同一数据目录同时只能运行一个后端，第二个会直接报错退出。两个终端分别按 `Ctrl+C` 停止，不会删除数据；后端在退出前会先停止正在执行的任务（结束其 Agent 进程并记录为已停止）。有任务在执行时 `SIGTERM` 会被忽略，需先停止任务或使用 `Ctrl+C`。
+`-project .` 指定项目上下文目录，不是安全沙箱。任务还可选择已登记的工作目录。**重启必须使用同一个 `-data` 路径才能读取原有记录**；换项目建议用独立数据目录。同一数据目录同时只能运行一个后端，第二个会直接报错退出。任务、上传文件、自动化、工作空间登记和系统配置（模型设置、连接器、Prompt、Flow 模板、日志）都放在同一个数据目录，默认 `~/.milo`，`-data` 用于开发时换一个隔离目录。可以在「设置 → 通用 → 数据目录」用文件夹选择器换到别处，选择记在默认目录的 `data-dir.json`，重新打开 Milo 后生效；不迁移旧数据，恢复默认就能看到原来的内容。启动时选定的目录不存在（例如移动硬盘没接上）会暂时改用默认目录，并在设置页提示。不能选某个工作空间里的 `.milo` 目录，它和任务说明文件冲突。两个终端分别按 `Ctrl+C` 停止，不会删除数据；后端在退出前会先停止正在执行的任务（结束其 Agent 进程并记录为已停止）。有任务在执行时 `SIGTERM` 会被忽略，需先停止任务或使用 `Ctrl+C`。
 
 ## 完成第一个任务
 

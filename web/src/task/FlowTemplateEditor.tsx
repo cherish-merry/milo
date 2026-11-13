@@ -233,7 +233,7 @@ export function FlowTemplateEditor({ flow, saved, back, onDirty, zh }: { flow: F
   </section>
 }
 
-// 只读预览（FlowHub）：流程目标 + 节点文档。
+// 只读预览（MiloHub）：流程目标 + 节点文档。
 export function FlowTemplatePreview({ flow, zh }: { flow: FlowDetail; zh: boolean }) {
   const text = (cn: string, en: string) => zh ? cn : en
   return <div className="flow-template-body is-preview">

@@ -91,6 +91,8 @@
   --milo-danger-soft: rgb(220 38 38 / .08);
   --milo-danger-line: rgb(220 38 38 / .3);
   --milo-info: #0369a1;
+  /* 信息色底上的文字：白字对 #0369a1 约 5.9:1 */
+  --milo-on-info: #ffffff;
 
   /* ── 间距：8pt 网格 ── */
   --milo-space-1: 4px;
@@ -231,6 +233,8 @@
   --milo-danger-soft: rgb(239 68 68 / .14);
   --milo-danger-line: rgb(239 68 68 / .4);
   --milo-info: #38bdf8;
+  /* 暗色下信息色较亮，用深色字：#131317 对 #38bdf8 约 9.4:1 */
+  --milo-on-info: var(--milo-ink-100);
 
   --milo-shadow-raised: 0 1px 2px rgb(0 0 0 / .32), 0 2px 8px rgb(0 0 0 / .24);
   --milo-shadow-hover: 0 4px 6px -2px rgb(0 0 0 / .3), 0 12px 24px -6px rgb(0 0 0 / .45);

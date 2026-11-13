@@ -28,22 +28,18 @@ const (
 	AutomationQuietMarkerEN = "[NO UPDATE]"
 )
 
-// automationRunNote 是定时运行时附在消息前、只给 Agent 看的说明；界面展示用户写的 Prompt。
+// automationRunNote 是定时运行时附在消息前、只给 Agent 看的事实：哪个自动化、什么时候触发、是否补跑、
+// 是否开启了「无更新不提醒」。无人值守的规则在会话级说明里（automation_rules）。界面展示用户写的 Prompt。
 // 带上触发时间，「过去 24 小时」这类请求才有明确的时间基准。
-func automationRunNote(store *prompt.PromptStore, origin *EventOrigin, at time.Time, locale string) string {
+func automationRunNote(store *prompt.PromptStore, origin *EventOrigin, at time.Time) string {
 	at = at.Local()
-	suffix, marker, when := "", AutomationQuietMarker, at.Format("2006-01-02 15:04")
-	if locale == "en" {
-		suffix, marker, when = "_en", AutomationQuietMarkerEN, at.Format("2006-01-02 15:04 Mon")
-	} else {
-		when += "（周" + []string{"日", "一", "二", "三", "四", "五", "六"}[at.Weekday()] + "）"
-	}
-	note := prompt.Text(store, "automation_run"+suffix, "title", origin.Title, "time", when)
+	when := at.Format("2006-01-02 15:04") + "（周" + []string{"日", "一", "二", "三", "四", "五", "六"}[at.Weekday()] + "）"
+	missed, quiet := "", ""
 	if origin.Trigger == "missed" {
-		note += "\n" + prompt.Text(store, "automation_run_missed"+suffix)
+		missed = "true"
 	}
 	if origin.Quiet {
-		note += "\n" + prompt.Text(store, "automation_run_quiet"+suffix, "marker", marker)
+		quiet = "true"
 	}
-	return note
+	return prompt.Text(store, "turn_notes", "automation", "true", "title", origin.Title, "time", when, "missed", missed, "quiet", quiet)
 }

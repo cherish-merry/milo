@@ -25,7 +25,7 @@ import (
 // 连接器是 Milo 内置的三方平台认证，首版只有飞书，基于飞书官方命令行 lark-cli（见 lark_cli.go）。
 // lark-cli 不随客户端打包，本机没有时从官方发布页下载固定版本并校验（见 connector_install.go）。
 // 应用和本机其他 Agent 一样：复用本机 lark-cli 已注册的应用；本机也没有时用 `lark-cli config init --new`
-// 在浏览器注册一个自己的应用，之后长期复用。自行打包时可以注入一个内置应用（见 builtinFeishuApp），用户只需扫码授权。
+// 在浏览器注册一个自己的应用，之后长期复用。应用凭据只在本机 lark-cli 配置里，不内置在代码或安装包中。
 // 应用密钥和用户 token 始终由 lark-cli 存在系统钥匙串里，Milo 只是调用方，不持有凭据。
 //
 // 飞书状态：not_installed 找不到 lark-cli，需要先安装；login_required 需要连接；registering 等待在浏览器注册应用；
@@ -55,21 +55,6 @@ type feishuConnector struct {
 	status    larkStatusOutput
 	statusErr error
 	statusAt  time.Time
-}
-
-// 可选的内置飞书应用：自行打包时用 -ldflags -X 注入，或在启动后端的环境里设置 MILO_FEISHU_APP_ID / MILO_FEISHU_APP_SECRET。
-// 代码仓库里不放任何应用凭据；都没有时复用本机应用或引导用户注册自己的应用。
-var (
-	builtinFeishuAppID     string
-	builtinFeishuAppSecret string
-)
-
-func builtinFeishuApp() (string, string, bool) {
-	id, secret := builtinFeishuAppID, builtinFeishuAppSecret
-	if value := strings.TrimSpace(os.Getenv("MILO_FEISHU_APP_ID")); value != "" {
-		id, secret = value, strings.TrimSpace(os.Getenv("MILO_FEISHU_APP_SECRET"))
-	}
-	return id, secret, id != "" && secret != ""
 }
 
 const feishuQRCodeURL = "/api/connectors/feishu/qrcode"
@@ -186,14 +171,12 @@ func (s *Service) feishuConnectorState(ctx context.Context) connectorState {
 	if record, ok := s.feishuInstalled(); ok {
 		state.Version = record.Version
 	}
-	appID, _, builtin := builtinFeishuApp()
 	value, err := s.cachedLarkStatus(ctx)
 	if err != nil {
 		state.Status, state.Message = "error", err.Error()
 		return state
 	}
-	// 有内置应用时只认内置应用下的授权；配置成其他应用时按未连接处理，连接时会切回内置应用。
-	if value.Identities.User.Available && (!builtin || value.AppID == appID) {
+	if value.Identities.User.Available {
 		state.Status, state.Account = "connected", strings.TrimSpace(value.Identities.User.UserName)
 		return state
 	}
@@ -220,7 +203,8 @@ func (s *Service) feishuConnectorState(ctx context.Context) connectorState {
 }
 
 // connectFeishu 先确保内置 lark-cli 有可用的应用，再发起用户扫码授权。
-// 有内置应用时切到内置应用；没有时复用本机已注册的应用，本机也没有就先在浏览器注册。
+// 飞书应用的 App ID / App Secret 是用户自己的本地数据，只保存在本机 lark-cli 配置里，代码和安装包里都没有：
+// 复用本机已注册的应用，本机也没有就先在浏览器注册。
 func (s *Service) connectFeishu(w http.ResponseWriter, r *http.Request) {
 	s.feishu.forgetStatus()
 	state := s.feishuConnectorState(r.Context())
@@ -229,14 +213,7 @@ func (s *Service) connectFeishu(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, err := s.readLarkStatus(r.Context())
-	if appID, secret, builtin := builtinFeishuApp(); builtin {
-		if err != nil || value.AppID != appID {
-			if _, err := configureLarkCredentials(r.Context(), appID, secret); err != nil {
-				writeError(w, http.StatusBadGateway, errors.New("unable to configure the built-in Feishu app"))
-				return
-			}
-		}
-	} else if err == nil && value.AppID == "" {
+	if err == nil && value.AppID == "" {
 		if !importLocalLarkApp() {
 			if err := s.startFeishuRegistration(); err != nil {
 				writeError(w, http.StatusBadGateway, err)
@@ -446,13 +423,7 @@ func (s *Service) connectorBrief(ctx context.Context) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return prompt.Text(store, "connectors", "connectors", strings.Join(lines, "\n"))
-}
-
-func configureLarkCredentials(ctx context.Context, appID, appSecret string) ([]byte, error) {
-	cmd := platform.CommandContext(ctx, "lark-cli", "config", "init", "--app-id", appID, "--app-secret-stdin", "--brand", "feishu")
-	cmd.Stdin = strings.NewReader(appSecret + "\n")
-	return cmd.CombinedOutput()
+	return "# 已连接的平台\n\n" + strings.Join(lines, "\n")
 }
 
 func validHTTPSURL(raw string) bool {

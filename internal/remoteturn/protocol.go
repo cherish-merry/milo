@@ -40,7 +40,32 @@ const (
 	msgDecision = "decision"
 	msgDone     = "done"
 	msgCancel   = "cancel"
+	// 执行中插话：推理服务器开始执行时发 steerable 表示支持，客户端随后可以发 steer，推理服务器逐条回 steer_reply；
+	// Agent 读到某条时发 steer_read。旧版推理服务器不发 steerable，客户端就把插话排到这一轮结束。
+	msgSteerable  = "steerable"
+	msgSteer      = "steer"
+	msgSteerReply = "steer_reply"
+	msgSteerRead  = "steer_read"
 )
+
+// Steer 是客户端追加给正在执行的这一轮的用户消息；ID 是客户端生成的 TurnInput.ID。
+type Steer struct {
+	ID     string             `json:"id"`
+	Text   string             `json:"text"`
+	Images []runner.ChatImage `json:"images,omitempty"`
+}
+
+// SteerReply 是推理服务器对一条插话的答复：NotSteerable 表示这一轮已经不能接收（客户端改为排队）。
+type SteerReply struct {
+	ID           string `json:"id"`
+	NotSteerable bool   `json:"not_steerable,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+// SteerRead 表示 Agent 已在这一轮里读到这条插话。
+type SteerRead struct {
+	ID string `json:"id"`
+}
 
 type envelope struct {
 	Ch   string          `json:"ch"`
@@ -50,10 +75,14 @@ type envelope struct {
 
 // Start 是客户端发起一轮执行的请求；Workspace 是客户端上的任务工作目录。
 type Start struct {
-	SessionID            string             `json:"session_id"`
-	Resume               bool               `json:"resume"`
-	Model                string             `json:"model"`
-	Prompt               string             `json:"prompt"`
+	SessionID string `json:"session_id"`
+	Resume    bool   `json:"resume"`
+	Model     string `json:"model"`
+	// Effort 是思考强度；为空时沿用推理服务器上 CLI 的设置。
+	Effort string `json:"effort,omitempty"`
+	Prompt string `json:"prompt"`
+	// Instructions 是会话级说明（任务规则等），推理服务器上的运行器把它放进系统提示。
+	Instructions         string             `json:"instructions,omitempty"`
 	Images               []runner.ChatImage `json:"images,omitempty"`
 	PermissionMode       string             `json:"permission_mode,omitempty"`
 	Locale               string             `json:"locale,omitempty"`
@@ -84,8 +113,10 @@ type Done struct {
 	Response           runner.AgentResponse `json:"response"`
 	SessionMissing     bool                 `json:"session_missing,omitempty"`
 	SessionUnconfirmed bool                 `json:"session_unconfirmed,omitempty"`
-	Error              string               `json:"error,omitempty"`
-	MaxTurns           *MaxTurns            `json:"max_turns,omitempty"`
+	// Unconsumed 是送进这一轮、但结束前 Agent 没读到的插话 ID（AgentResponse 里同名字段不参与序列化）。
+	Unconsumed []string  `json:"unconsumed,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	MaxTurns   *MaxTurns `json:"max_turns,omitempty"`
 	// Usage 由推理服务器计量；调度服务转发结果时据此按用户记账。客户端发来的同名字段不被采信。
 	Usage *TurnUsage `json:"usage,omitempty"`
 }

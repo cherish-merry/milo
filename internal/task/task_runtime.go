@@ -24,6 +24,8 @@ type TaskRuntime struct {
 	// 否则用 Milo 转发到工作目录所在设备的工具。release 在本轮结束时调用。
 	Tools  func(ctx context.Context, t *Task, workspace string) (tools *runner.ProxiedTools, release func(), err error)
 	Locale string
+	// Inbox 非空时，执行中用户发来的消息经它送进正在进行的这一轮（见 TaskInbox）。
+	Inbox *TaskInbox
 }
 
 var TaskSchema = strings.Replace(strings.Replace(taskProposalBaseSchema, `"reported","blocked","not_applicable"`, `"pending","in_progress","reported","blocked","not_applicable"`, 1), `"evidence":{"type":"array","items":{"type":"string"}}`, `"evidence":{"description":"Exact tool_use IDs observed in this task, including saved prior invocations, never descriptions, paths or invented IDs. Use [] when IDs are unavailable. reported requires successful results; blocked may reference failed results. Describe blockers in summary/text.","type":"array","items":{"type":"string"}}`, 1)

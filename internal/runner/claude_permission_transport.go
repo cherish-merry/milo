@@ -95,6 +95,10 @@ func (OSProcessRunner) RunDuplex(ctx context.Context, name string, args []string
 	if completed && protocolErr == nil {
 		return stderr.bytes(), nil
 	}
+	// 协议出错时是 Milo 自己结束了进程，退出信号（signal: killed）只是结果，不再报告。
+	if protocolErr != nil {
+		waitErr = nil
+	}
 	return stderr.bytes(), errors.Join(protocolErr, readErr, waitErr)
 }
 
@@ -119,7 +123,7 @@ type ProviderPermissionHandler func(context.Context, ProviderPermissionRequest) 
 
 // invokeClaudePermission 使用官方 Agent SDK 的 control_request/control_response 协议。
 // 不应用 permission_suggestions，也不写入任何持久权限规则。
-func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, binary string, args []string, workspace, session, prompt, permissionMode string, images []ChatImage, observe func(AgentProgress), approve ProviderPermissionHandler) (AgentResponse, []byte, error) {
+func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, binary string, args []string, workspace, session, prompt, permissionMode string, images []ChatImage, observe func(AgentProgress), approve ProviderPermissionHandler, inbox *TurnInbox) (AgentResponse, []byte, error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	if approve == nil {
@@ -144,17 +148,53 @@ func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, bin
 			args[i+1] = "host"
 		}
 	}
-	args = append(args, "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
-	blocks := make([]any, 0, len(images)+1)
-	for _, image := range images {
-		blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": image.MediaType, "data": image.Data}})
+	// 回显用户消息：CLI 读到一条输入时把它原样输出，Milo 据此知道追加的消息是否已被读到。
+	args = append(args, "--input-format", "stream-json", "--replay-user-messages", "--permission-prompt-tool", "stdio")
+	userMessage := func(text string, images []ChatImage) (map[string]any, error) {
+		blocks := make([]any, 0, len(images)+1)
+		for _, image := range images {
+			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": image.MediaType, "data": image.Data}})
+		}
+		blocks = append(blocks, map[string]string{"type": "text", "text": text})
+		message := map[string]any{"type": "user", "session_id": session, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": blocks}}
+		if encoded, err := json.Marshal(message); err != nil {
+			return nil, err
+		} else if len(encoded) > MaxChatRequestBytes {
+			return nil, errors.New("conversation input exceeds 9 MiB")
+		}
+		return message, nil
 	}
-	blocks = append(blocks, map[string]string{"type": "text", "text": prompt})
-	user := map[string]any{"type": "user", "session_id": session, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": blocks}}
-	if encoded, err := json.Marshal(user); err != nil {
+	user, err := userMessage(prompt, images)
+	if err != nil {
 		return AgentResponse{}, nil, err
-	} else if len(encoded) > MaxChatRequestBytes {
-		return AgentResponse{}, nil, errors.New("conversation input exceeds 9 MiB")
+	}
+	// 追加消息：sent 是写给 CLI 的用户消息数（含开头这条），replayed 是 CLI 回显、即已经读到的条数，
+	// unread 是还没读到的追加消息。CLI 在下一次工具调用后读到追加消息；如果这一轮已经给出结果才读到，
+	// 它会接着处理并再给一个结果，所以全部读到之后的那个结果才算这一轮结束。
+	var steerMu sync.Mutex
+	var sendInput func(any) error
+	sent, replayed, closed := 0, 0, false
+	var unread []string
+	defer inbox.Close()
+	steer := func(input TurnInput) error {
+		if err := validateReplayImages(input.Images); err != nil {
+			return err
+		}
+		message, err := userMessage(input.Text, input.Images)
+		if err != nil {
+			return err
+		}
+		steerMu.Lock()
+		defer steerMu.Unlock()
+		if closed || sendInput == nil {
+			return ErrTurnNotSteerable
+		}
+		if err = sendInput(message); err != nil {
+			return err
+		}
+		sent++
+		unread = append(unread, input.ID)
+		return nil
 	}
 	decoder := newClaudeStreamDecoder(observe)
 	var mu sync.Mutex
@@ -183,10 +223,14 @@ func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, bin
 			handoff = nil
 		}
 		if line == nil {
+			steerMu.Lock()
+			sendInput = send
+			steerMu.Unlock()
 			return send(map[string]any{"type": "control_request", "request_id": initializeID, "request": map[string]any{"subtype": "initialize", "hooks": map[string]any{}}})
 		}
 		var message struct {
 			Type      string `json:"type"`
+			IsReplay  bool   `json:"isReplay"`
 			RequestID string `json:"request_id"`
 			Request   struct {
 				Subtype   string          `json:"subtype"`
@@ -213,7 +257,32 @@ func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, bin
 				return errors.New("provider initialization rejected")
 			}
 			initialized = true
-			return send(user)
+			steerMu.Lock()
+			err := send(user)
+			if err == nil {
+				sent = 1
+			}
+			steerMu.Unlock()
+			if err == nil {
+				inbox.Open(steer)
+			}
+			return err
+		case "user":
+			if !message.IsReplay {
+				decoder.consume(line)
+				return nil
+			}
+			steerMu.Lock()
+			replayed++
+			read := ""
+			if replayed > 1 && len(unread) > 0 {
+				read, unread = unread[0], unread[1:]
+			}
+			steerMu.Unlock()
+			if read != "" {
+				inbox.Read(read)
+			}
+			return nil
 		case "control_cancel_request":
 			mu.Lock()
 			if cancel := pending[message.RequestID]; cancel != nil {
@@ -276,6 +345,15 @@ func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, bin
 					return nil
 				}
 			}
+			steerMu.Lock()
+			// 不回显的 CLI（replayed 为 0）无从判断，按这个结果收尾。
+			if replayed > 0 && replayed < sent {
+				steerMu.Unlock()
+				return nil
+			}
+			closed = true
+			steerMu.Unlock()
+			inbox.Close()
 			mu.Lock()
 			for _, cancel := range pending {
 				cancel()
@@ -300,5 +378,9 @@ func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, bin
 	mu.Unlock()
 	workers.Wait()
 	response, decodeErr := decoder.response()
+	steerMu.Lock()
+	closed = true
+	response.Unconsumed = append([]string(nil), unread...)
+	steerMu.Unlock()
 	return response, stderr, errors.Join(err, decodeErr)
 }

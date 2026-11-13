@@ -37,15 +37,23 @@ type AgentProgress struct {
 	InputEvidence string `json:",omitempty"`
 	// ParentToolUseID 非空表示这一步由子 Agent 执行，值为派出它的 Agent 调用。
 	ParentToolUseID string `json:",omitempty"`
+	// Kind 为 context 时：最近一次模型调用的上下文 token 数，以及模型的上下文窗口（未知时为 0）。
+	ContextUsed   int `json:",omitempty"`
+	ContextWindow int `json:",omitempty"`
 }
 
 type AgentRequest struct {
 	// Model 为空时继承 CLI 的默认选择；请求值优先于适配器配置。
-	Model          string
-	Prompts        *prompt.PromptStore
-	Images         []ChatImage
-	Task           bool
-	Locale         string
+	Model string
+	// Effort 是思考强度（low、high、xhigh 等，见模型目录的 efforts）；为空时沿用 CLI 自己的设置。
+	Effort  string
+	Prompts *prompt.PromptStore
+	Images  []ChatImage
+	Task    bool
+	Locale  string
+	// Instructions 是会话级说明（任务规则等），和语言、技能说明一起放进系统提示（Claude Code）或开发者说明（Codex）。
+	// CLI 在会话开始时记录一次，续聊沿用，对话压缩后按当时传入的内容重建；中途变化由调用方用消息补发。
+	Instructions   string
 	Prompt         string
 	Workspace      string
 	PermissionMode string
@@ -64,6 +72,8 @@ type AgentRequest struct {
 	Tools *ProxiedTools
 	// Gateway 非空时模型调用经推理服务器的模型网关发出（推理服务器上使用）。
 	Gateway *ModelGateway
+	// Inbox 非空时，支持的运行器在这一轮执行期间接收用户追加的消息（见 TurnInbox）。
+	Inbox *TurnInbox
 }
 
 // ProxiedTools 描述本轮由 Milo 提供的工具：运行器在推理服务器的会话目录里启动，
@@ -133,6 +143,8 @@ type AgentResponse struct {
 	SessionID        string          `json:"session_id"`
 	Result           string          `json:"result"`
 	CostUSD          float64         `json:"total_cost_usd"`
+	// Unconsumed 是送进这一轮、但这一轮结束前 Agent 没有读到的追加消息（TurnInput.ID），调用方下一轮再发。
+	Unconsumed []string `json:"-"`
 }
 
 type MaxTurnsError struct {
@@ -262,7 +274,10 @@ func (b *byteBuffer) bytes() []byte {
 }
 
 type claudeStreamDecoder struct {
-	observe      func(AgentProgress)
+	observe func(AgentProgress)
+	// contextModel、contextUsed 是主 Agent 最近一次模型调用的模型和上下文大小。
+	contextModel string
+	contextUsed  int
 	tools        map[string]string
 	emittedTools map[string]bool
 	toolErrors   map[string]string
@@ -348,6 +363,21 @@ type claudeStreamEvent struct {
 	RetryDelay   float64           `json:"retry_delay_ms"`
 	Error        json.RawMessage   `json:"error"`
 	Errors       []json.RawMessage `json:"errors"`
+	// ModelUsage 在 result 里按模型给出用量和上下文窗口。
+	ModelUsage map[string]struct {
+		ContextWindow int `json:"contextWindow"`
+	} `json:"modelUsage"`
+}
+
+// claudeCallUsage 是一次模型调用的用量：输入（含缓存读写）加输出，就是这次调用之后的上下文大小。
+type claudeCallUsage struct {
+	Model string `json:"model"`
+	Usage struct {
+		InputTokens              int `json:"input_tokens"`
+		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		OutputTokens             int `json:"output_tokens"`
+	} `json:"usage"`
 }
 
 type claudeMessage struct {
@@ -380,6 +410,22 @@ func (event claudeStreamEvent) messageContent() []struct {
 		return nil
 	}
 	return message.Content
+}
+
+// claudeContextWindows 记住各模型最近一次在 result 里报告的上下文窗口（进程内有效）。
+var claudeContextWindows sync.Map
+
+func rememberClaudeContextWindow(model string, window int) {
+	if model != "" && window > 0 {
+		claudeContextWindows.Store(model, window)
+	}
+}
+
+func knownClaudeContextWindow(model string) int {
+	if window, ok := claudeContextWindows.Load(model); ok {
+		return window.(int)
+	}
+	return 0
 }
 
 func newClaudeStreamDecoder(observe func(AgentProgress)) *claudeStreamDecoder {
@@ -451,6 +497,18 @@ func (d *claudeStreamDecoder) consume(line []byte) {
 		if !sub {
 			// 主 Agent 在子 Agent 完成后又开口，说明结果已交到它手上。
 			d.undelivered = false
+			var call claudeCallUsage
+			if json.Unmarshal(event.Message, &call) == nil {
+				used := call.Usage.InputTokens + call.Usage.CacheCreationInputTokens + call.Usage.CacheReadInputTokens + call.Usage.OutputTokens
+				if call.Model != "" {
+					d.contextModel = call.Model
+				}
+				if used > 0 && used != d.contextUsed {
+					d.contextUsed = used
+					// CLI 只在本轮结束的 result 里报告窗口；之前先用这个模型上次报告过的窗口，让用量从第一次调用起就能显示。
+					emit(AgentProgress{Kind: "context", ContextUsed: used, ContextWindow: knownClaudeContextWindow(d.contextModel)})
+				}
+			}
 		}
 		for _, block := range event.messageContent() {
 			if sub && block.Type != "tool_use" {
@@ -550,6 +608,19 @@ func (d *claudeStreamDecoder) consume(line []byte) {
 		d.noop = event.NumTurns != nil && *event.NumTurns == 0 && !event.IsError && strings.TrimSpace(event.Result) == "" && len(event.StructuredOutput) == 0
 		d.result = AgentResponse{SessionID: session, Result: event.Result, CostUSD: event.CostUSD, StructuredOutput: event.StructuredOutput}
 		d.got = true
+		// 上下文窗口按主 Agent 的模型取；对不上时取最大的那个（辅助模型的窗口通常更小）。
+		window := event.ModelUsage[d.contextModel].ContextWindow
+		if window == 0 {
+			for _, usage := range event.ModelUsage {
+				window = max(window, usage.ContextWindow)
+			}
+		}
+		if window > 0 {
+			rememberClaudeContextWindow(d.contextModel, window)
+		}
+		if window > 0 && d.contextUsed > 0 {
+			emit(AgentProgress{Kind: "context", ContextUsed: d.contextUsed, ContextWindow: window})
+		}
 		for _, denial := range event.PermissionDenials {
 			denial.ToolName = ToolDisplayName(denial.ToolName)
 			// CLI 最终拒绝没有可靠的原因码。关联原始错误便于诊断，
@@ -674,16 +745,13 @@ func truncateProgress(value string, limit int) string {
 
 var UUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
 
-// taskGuidance 是每轮随系统提示词下发的说明：应用语言、技能使用边界，以及任务轮次的过程说明。
-// 使用 CLI 原有配置发现已安装技能，不另建目录扫描器或覆盖设置来源；Skill 仅增加技能入口，不预先批准技能、依赖工具或业务写操作。
-// 过程说明让执行过程可见：界面把工具之间的文字作为阶段性说明显示在过程区。
-// 文本来自 Prompt 目录，Debug 模式下可在设置页修改。
-func taskGuidance(store *prompt.PromptStore, r AgentRequest) string {
-	guidance := LocaleGuidance(store, r.Locale) + "\n" + prompt.Text(store, "agent_skills") + "\n"
-	if r.Task && r.OutputSchema == "" {
-		guidance += "\n" + prompt.Text(store, "agent_progress") + "\n"
+// taskGuidance 是会话级说明：任务运行时按任务情况拼好的会话规则（见 AgentRequest.Instructions），
+// Claude Code 放进系统提示，Codex 作为开发者说明。使用 CLI 原有配置发现已安装技能，不另建目录扫描器或覆盖设置来源。
+func taskGuidance(r AgentRequest) string {
+	if instructions := strings.TrimSpace(r.Instructions); instructions != "" {
+		return "\n" + instructions + "\n"
 	}
-	return guidance
+	return ""
 }
 
 // claudeThinkingDisplay 记录各 CLI 是否支持 --thinking-display。CLI 默认只回传思考的 token 估计，
@@ -736,6 +804,7 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 	if r.Workspace == "" || !UUIDPattern.MatchString(r.SessionID) {
 		return AgentResponse{}, errors.New("workspace and valid UUID session are required")
 	}
+	ctx = withProcessEnvironment(ctx, claudeCacheEnvironment())
 	binary := a.Binary
 	if binary == "" {
 		binary = "claude"
@@ -749,12 +818,15 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 		return AgentResponse{}, err
 	}
 	args := append([]string{"-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-mode", "auto", "--permission-prompts", "none", "--strict-mcp-config"}, toolArgs...)
-	// 系统提示词不随会话保存，续聊也要带上，否则语言和过程说明的要求只在第一轮有效。
-	guidance := taskGuidance(a.Prompts, r)
+	// Claude Code 在会话第一次请求时记录系统提示，续聊沿用这份记录；对话压缩后按这次传入的内容重建，
+	// 所以每次都传当前完整的说明。会话中途变化的部分由调用方用消息补发。
+	guidance := taskGuidance(r)
 	if r.Tools != nil {
 		guidance += r.Tools.Brief
 	}
-	args = append(args, "--append-system-prompt", guidance)
+	if guidance != "" {
+		args = append(args, "--append-system-prompt", guidance)
+	}
 	if claudeSupportsThinkingDisplay(ctx, binary) {
 		args = append(args, "--thinking-display", "summarized")
 	}
@@ -774,12 +846,18 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 		runner = gatewayRunner
 		args = append(args, "--model", r.Model)
 	} else {
-		model, configuredRunner, settingsErr := configuredModelRunner(a.Settings, "claude-code", a.Model, runner)
+		connection, settingsErr := a.connection(r.Model, runner)
 		if settingsErr != nil {
 			return AgentResponse{}, settingsErr
 		}
-		runner = configuredRunner
-		args = appendModel(args, r.Model, model)
+		runner = connection.runner
+		args = appendModel(args, "", connection.model)
+	}
+	if r.Effort != "" {
+		if !ValidEffort(r.Effort) {
+			return AgentResponse{}, errors.New("invalid effort level")
+		}
+		args = append(args, "--effort", r.Effort)
 	}
 	if r.MaxBudgetUSD > 0 {
 		args = append(args, "--max-budget-usd", fmt.Sprintf("%.2f", r.MaxBudgetUSD))
@@ -794,7 +872,7 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 	}
 	if r.PermissionHandler != nil {
 		if duplex, ok := runner.(DuplexProcessRunner); ok {
-			response, stderr, err := invokeClaudePermission(ctx, duplex, binary, args, cwd, r.SessionID, r.Prompt, r.PermissionMode, r.Images, r.Observe, r.PermissionHandler)
+			response, stderr, err := invokeClaudePermission(ctx, duplex, binary, args, cwd, r.SessionID, r.Prompt, r.PermissionMode, r.Images, r.Observe, r.PermissionHandler, r.Inbox)
 			if response.SessionID != "" && response.SessionID != r.SessionID {
 				return AgentResponse{}, errors.New("claude returned unexpected session")
 			}
@@ -943,13 +1021,34 @@ func processError(out, stderr []byte) string {
 			return fmt.Sprintf("API error status %d", response.APIErrorStatus)
 		}
 	}
-	if len(stderr) > 0 {
-		return truncateProgress(string(stderr), 2000)
+	if text := diagnosticText(stderr); text != "" {
+		return truncateProgress(text, 2000)
 	}
-	if len(out) > 0 {
-		return truncateProgress(string(out), 2000)
+	if text := diagnosticText(out); text != "" {
+		return truncateProgress(text, 2000)
 	}
 	return "no diagnostic output"
+}
+
+// ansiEscape 匹配终端控制序列：CLI 的日志写进管道时也可能带颜色，原样显示是一串 [2m…[0m。
+var ansiEscape = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`)
+
+// logTimestamp 是日志行开头的时间戳（例如 2026-11-10T06:18:26.060034Z），诊断里用不上，还会让重复的行看起来不同。
+var logTimestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s+`)
+
+// diagnosticText 把进程输出整理成可读的诊断：去掉控制序列和行首时间戳，重复的行只保留第一次。
+func diagnosticText(data []byte) string {
+	seen := map[string]bool{}
+	var lines []string
+	for _, line := range strings.Split(ansiEscape.ReplaceAllString(string(data), ""), "\n") {
+		line = strings.TrimSpace(logTimestamp.ReplaceAllString(strings.TrimSpace(line), ""))
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func invokeClaudeInput(ctx context.Context, runner ProcessRunner, binary string, args []string, workspace, session, prompt string, images []ChatImage, observe func(AgentProgress)) (AgentResponse, []byte, error) {

@@ -5,7 +5,7 @@ import (
 )
 
 // Normalized 把仍按分字段写入的环节说明合成一篇文档，把结构化依赖写进使用说明的“## 依赖”小节。
-// 只用于读取与保存；FlowHub 包摘要按原始内容计算，不经过这里。
+// 只用于读取与保存；MiloHub 包摘要按原始内容计算，不经过这里。
 func (s FlowSpec) Normalized() FlowSpec {
 	return s.withStepDocuments().withDependencyNotes()
 }

@@ -183,11 +183,17 @@ func powershellEncoded(script string) string {
 
 // folderPickerCommand 返回在工作目录所在系统上弹出原生目录选择器的命令；没有可用的选择器时 ok 为假。
 func folderPickerCommand(goos, home string) (executor.Command, bool) {
+	return folderPickerCommandTitled(goos, home, "选择 Milo 工作空间")
+}
+
+// folderPickerCommandTitled 同 folderPickerCommand，对话框标题由调用方给出（固定文案，不含用户输入）。
+func folderPickerCommandTitled(goos, home, title string) (executor.Command, bool) {
 	switch goos {
 	case "darwin":
-		return executor.Command{Name: "/usr/bin/osascript", Args: []string{"-e", `POSIX path of (choose folder with prompt "选择 Milo 工作空间")`}, Dir: home}, true
+		return executor.Command{Name: "/usr/bin/osascript", Args: []string{"-e", `POSIX path of (choose folder with prompt "` + title + `")`}, Dir: home}, true
 	case "windows":
-		return executor.Command{Name: "powershell.exe", Args: []string{"-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", powershellEncoded(windowsFolderPicker)}, Dir: home}, true
+		script := strings.Replace(windowsFolderPicker, "'选择 Milo 工作空间'", "'"+title+"'", 1)
+		return executor.Command{Name: "powershell.exe", Args: []string{"-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", powershellEncoded(script)}, Dir: home}, true
 	}
 	return executor.Command{}, false
 }

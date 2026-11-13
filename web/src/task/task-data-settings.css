@@ -1,0 +1,52 @@
+/* 设置 → 通用 → 数据目录。取值全部来自 theme.css 的 --milo-* 变量；动效时长在 prefers-reduced-motion 下由主题自动降为 0.01ms。 */
+.task-data-card { display: flex; flex-direction: column; }
+.task-data-main { display: flex; align-items: center; gap: var(--milo-space-4); padding: var(--milo-space-5); min-width: 0; }
+.task-data-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--milo-r-sm); background: var(--milo-accent-soft); color: var(--milo-accent-text); }
+.task-data-text { display: flex; flex-direction: column; gap: var(--milo-space-1); flex: 1; min-width: 0; }
+.task-data-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--milo-font-mono); font-size: var(--milo-fs-sm); line-height: 1.5; color: var(--milo-text); }
+.task-data-meta { display: flex; align-items: center; gap: var(--milo-space-2); font-size: var(--milo-fs-xs); line-height: 1.5; color: var(--milo-text-3); }
+.task-data-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 var(--milo-space-2); border-radius: var(--milo-r-pill); background: var(--milo-fill-strong); color: var(--milo-text-2); font-weight: 500; }
+.task-data-badge.is-custom { background: var(--milo-accent-soft); color: var(--milo-accent-text); }
+.task-data-skeleton { display: block; width: min(320px, 100%); height: 20px; border-radius: var(--milo-r-xs); background: var(--milo-fill); }
+
+.task-data-actions { display: flex; align-items: center; gap: var(--milo-space-2); flex: none; }
+.task-data-card button { display: inline-flex; align-items: center; justify-content: center; gap: var(--milo-space-2); min-height: 36px; padding: 0 var(--milo-space-4); border-radius: var(--milo-r-sm); font: inherit; font-size: var(--milo-fs-sm); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--milo-motion-fast) ease-out, border-color var(--milo-motion-fast) ease-out, color var(--milo-motion-fast) ease-out, transform var(--milo-motion-instant) var(--milo-ease-move); }
+.task-data-card button:active:not(:disabled) { transform: scale(.98); }
+.task-data-card button:focus-visible { outline: none; box-shadow: var(--milo-ring); }
+.task-data-card button:disabled { opacity: .5; cursor: not-allowed; }
+.task-data-primary { border: 1px solid var(--milo-line-strong); background: var(--milo-raised); color: var(--milo-text); }
+.task-data-primary:hover:not(:disabled) { border-color: var(--milo-line-focus); background: var(--milo-page); }
+.task-data-ghost { border: 1px solid transparent; background: transparent; color: var(--milo-text-2); }
+.task-data-ghost:hover:not(:disabled) { background: var(--milo-fill); color: var(--milo-text); }
+.task-data-card button.task-data-link { min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--milo-accent-text); font-size: var(--milo-fs-xs); font-weight: 400; }
+.task-data-card button.task-data-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+
+.task-data-manual { display: flex; align-items: center; gap: var(--milo-space-2); padding: var(--milo-space-4) var(--milo-space-5); border-top: 1px solid var(--milo-line); }
+.task-data-manual input { flex: 1; min-width: 0; height: 36px; padding: 0 var(--milo-space-3); border: 1px solid var(--milo-line-strong); border-radius: var(--milo-r-sm); background: var(--milo-raised); color: inherit; font-family: var(--milo-font-mono); font-size: var(--milo-fs-sm);
+  transition: border-color var(--milo-motion-fast) ease-out, box-shadow var(--milo-motion-fast) ease-out; }
+.task-data-manual input:focus-visible { outline: none; border-color: var(--milo-accent); box-shadow: var(--milo-ring); }
+.runtime-settings .task-data-card .task-data-manual input[aria-invalid], .runtime-settings .task-data-card .task-data-manual input[aria-invalid]:focus { border-color: var(--milo-danger); box-shadow: 0 0 0 3px var(--milo-danger-soft); }
+
+.runtime-settings .task-data-hint, .runtime-settings .task-data-status, .runtime-settings .task-data-footnote { margin: 0; }
+.runtime-settings .task-data-hint { padding: 0 var(--milo-space-5) var(--milo-space-4); color: var(--milo-text-2); }
+.runtime-settings .task-data-status { display: flex; align-items: flex-start; gap: var(--milo-space-2); margin: 0 var(--milo-space-5) var(--milo-space-4); padding: var(--milo-space-3); border-radius: var(--milo-r-sm); font-size: var(--milo-fs-xs); line-height: 1.6; overflow-wrap: anywhere; }
+.task-data-status svg { flex: none; margin-top: 2px; }
+.runtime-settings .task-data-status.is-success { background: var(--milo-success-soft); color: var(--milo-success); }
+.runtime-settings .task-data-status.is-error { background: var(--milo-danger-soft); color: var(--milo-danger); }
+.runtime-settings .task-data-status.is-warning { background: var(--milo-warning-soft); color: var(--milo-warning); }
+.runtime-settings .task-data-footnote { padding: var(--milo-space-3) var(--milo-space-5); border-top: 1px solid var(--milo-line); background: var(--milo-page); color: var(--milo-text-3); font-size: var(--milo-fs-xs); line-height: 1.6; overflow-wrap: anywhere; }
+
+@media (max-width: 600px) {
+  .task-data-main { flex-wrap: wrap; padding: var(--milo-space-4); }
+  .task-data-text { flex-basis: calc(100% - 40px - var(--milo-space-4)); }
+  .task-data-actions { width: 100%; }
+  .task-data-actions button { flex: 1; min-height: 44px; }
+  .task-data-manual { flex-wrap: wrap; padding: var(--milo-space-4); }
+  .task-data-manual input { flex-basis: 100%; height: 44px; }
+  .task-data-manual button { flex: 1; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-data-card button, .task-data-manual input { transition: none; }
+  .task-data-card button:active:not(:disabled) { transform: none; }
+}

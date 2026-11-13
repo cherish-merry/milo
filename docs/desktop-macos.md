@@ -21,7 +21,7 @@ Milo.app
 
 - 链接与下载：`target=_blank` 链接和 `window.open` 不在应用内开窗口，http(s) 地址交给系统默认浏览器，其他协议一律拒绝；下载（产出物下载、Flow 导出等 blob 下载）存到"下载"文件夹，重名时追加 ` (n)`，不覆盖已有文件，完成后在访达中选中该文件。应用内导航到后端地址的行为不变。
 - 单实例：Tauri 侧用 `single-instance` 插件聚焦已有窗口，Go 侧用数据目录上的文件锁兜底，两层都不会起第二个服务。
-- 数据与日志：`~/Library/Application Support/Milo`，启动日志在该目录的 `client.log`，可用 `MILO_DATA_DIR` 覆盖目录。任务默认在数据目录下的私有工作目录执行，使用者可在界面里另选工作空间。
+- 数据与日志：系统配置固定在 `~/.milo`，启动日志在该目录的 `client.log`（开发时可用 `MILO_DATA_DIR` 换目录）。任务数据默认也在这里，可在「设置 → 通用 → 数据目录」另选。任务默认在数据目录下的私有工作目录执行，使用者可在界面里另选工作空间。
 - PATH：Finder 启动的应用只有最小 PATH，sidecar 会执行一次登录 shell 取 `PATH` 并与常见目录合并，否则 `claude`、`codex` 这类 CLI 会被判定为未安装。`lark-cli` 不随应用打包：用户首次连接飞书时从飞书官方发布页下载并校验，放进数据目录的 `connectors/feishu/bin/`，后端把这个目录放在 PATH 最前面。
 - 后端启动失败时，窗口的加载页会显示后端最后一行输出，便于定位。
 
@@ -48,9 +48,10 @@ make mac-dmg
 | `MILO_SIGN_IDENTITY` | Developer ID 签名身份，默认 ad-hoc 签名 |
 | `MILO_NOTARY_PROFILE` | `notarytool` 钥匙串配置名，设置后提交公证并装订 |
 | `MILO_OUT_DIR` | 输出目录，默认 `build/` |
-| `MILO_FEISHU_APP_ID` / `MILO_FEISHU_APP_SECRET` | 可选。内置你自己的飞书应用，用户只需扫码授权；不设置时复用本机应用或引导用户注册。凭据不进代码仓库 |
-| `MILO_FLOWHUB_URL` | 内置 FlowHub 地址。设置后用户不用配置就能安装 FlowHub 上的技能；不设置时需先在“设置 → 通用 → FlowHub”里填写 |
-| `MILO_SERVER_URL` | 内置的团队 Milo 服务地址（调度服务，需开启 Google 登录）。设置后用户必须先用 Google 账号登录才能使用 Milo，推理服务也固定用这个账号连接、不能修改；不设置时不需要登录。见 [远程推理 · 登录](remote-inference.md#登录-milo) |
+| `MILO_MILOHUB_URL` | 内置 MiloHub 地址。设置后用户不用配置就能安装 MiloHub 上的技能；不设置时需先在“设置 → 通用 → MiloHub”里填写 |
+| `MILO_SERVER_URL` | 默认的团队推理服务地址（调度服务）。只是连接推理服务时预先填好的地址，用户可以修改；不登录也能使用 Milo 的本机功能，连接推理服务时怎么认证（Google 登录 / 管理员分配的令牌）由服务端决定。见 [远程推理 · 登录](remote-inference.md#登录-milo) |
+
+飞书应用的 App ID / App Secret 是用户自己的本地数据：在「连接器 → 飞书」里复用本机 lark-cli 已注册的应用或扫码注册一个，只保存在本机 lark-cli 配置里，不打进安装包。
 
 流程：构建前端 → 复制 `web/dist` 到 `internal/webui/dist` → 用 `-tags miloui` 编译 arm64 / x86_64 两份 sidecar 并 `lipo` 出 universal（Tauri 分架构编译时三份都要在）→ `tauri build --target universal-apple-darwin` → 签名 sidecar 与 bundle → `hdiutil` 生成 dmg。
 

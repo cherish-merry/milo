@@ -1,30 +1,28 @@
-/* 登录页：内置了团队服务的版本在进入应用前显示。 */
-.account-splash{min-height:100dvh;background:var(--milo-page)}
-.account-login{min-height:100dvh;display:grid;place-items:center;padding:var(--milo-space-6);background:var(--milo-page);color:var(--milo-text)}
-.account-login section{width:min(400px,100%);display:flex;flex-direction:column;align-items:center;gap:var(--milo-space-4);padding:var(--milo-space-10) var(--milo-space-8) var(--milo-space-8);border:1px solid var(--milo-line);border-radius:var(--milo-r-xl);background:var(--milo-raised);box-shadow:var(--milo-shadow-raised);text-align:center;animation:milo-rise-in var(--milo-motion-enter) var(--milo-ease-out)}
-.account-logo{width:48px;height:48px;margin-bottom:var(--milo-space-2);border-radius:var(--milo-r-md);background:var(--milo-logo) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M12 33L18.5 16L24 29L29.5 16L36 33' fill='none' stroke='%23f4f4f2' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;box-shadow:var(--milo-shadow-hover)}
-.account-login h1{margin:0;color:var(--milo-text-strong);font-size:var(--milo-fs-2xl);font-weight:650;line-height:1.2;letter-spacing:-.01em}
-.account-login section>p{margin:0;color:var(--milo-text-3);font-size:var(--milo-fs-md);line-height:1.6}
-.account-login .account-google{display:flex;align-items:center;justify-content:center;gap:var(--milo-space-3);width:100%;min-height:44px;margin-top:var(--milo-space-4);padding:0 var(--milo-space-4);border:1px solid var(--milo-line-strong);border-radius:var(--milo-r-sm);background:var(--milo-raised);color:var(--milo-text-strong);font:inherit;font-size:var(--milo-fs-md);font-weight:500;cursor:pointer;transition:background-color var(--milo-motion-fast) ease-out,border-color var(--milo-motion-fast) ease-out,scale var(--milo-motion-instant) var(--milo-ease-in)}
-.account-login .account-google:hover:not(:disabled){background:var(--milo-page);border-color:var(--milo-line-focus)}
-.account-login .account-google:active:not(:disabled){scale:.98}
-.account-login .account-google:disabled{opacity:.5;cursor:not-allowed}
-.account-login .account-google[aria-busy=true]{opacity:1;cursor:progress}
+/* 连接推理服务时的 Google 登录 */
+.account-signin{display:flex;flex-direction:column;align-items:stretch;gap:var(--milo-space-3);margin-top:var(--milo-space-4)}
+.account-signin .account-google{display:flex;align-items:center;justify-content:center;gap:var(--milo-space-3);width:100%;min-height:44px;padding:0 var(--milo-space-4);border:1px solid var(--milo-line-strong);border-radius:var(--milo-r-sm);background:var(--milo-raised);color:var(--milo-text-strong);font:inherit;font-size:var(--milo-fs-md);font-weight:500;cursor:pointer;transition:background-color var(--milo-motion-fast) ease-out,border-color var(--milo-motion-fast) ease-out,scale var(--milo-motion-instant) var(--milo-ease-in)}
+.account-signin .account-google:hover:not(:disabled){background:var(--milo-page);border-color:var(--milo-line-focus)}
+.account-signin .account-google:active:not(:disabled){scale:.98}
+.account-signin .account-google:disabled{opacity:.5;cursor:not-allowed}
+.account-signin .account-google[aria-busy=true]{opacity:1;cursor:progress}
 .account-google-mark{width:18px;height:18px;flex:none}
 .account-spin{flex:none;color:var(--milo-accent);animation:milo-spin var(--milo-motion-spin) linear infinite}
-.account-login .account-hint{margin:0;color:var(--milo-text-2);font-size:var(--milo-fs-sm);line-height:1.6}
-.account-login .account-hint a{display:inline-flex;align-items:center;gap:var(--milo-space-1);color:var(--milo-accent-text);font-weight:500;text-decoration:none}
-.account-login .account-hint a:hover{text-decoration:underline}
-.account-login .account-link-button{min-height:24px;padding:0 var(--milo-space-1);border:0;background:transparent;color:var(--milo-text-2);font:inherit;text-decoration:underline;cursor:pointer;transition:color var(--milo-motion-fast) ease-out}
-.account-login .account-link-button:hover{color:var(--milo-text-strong)}
-.account-login .account-message{display:flex;align-items:flex-start;gap:var(--milo-space-2);width:100%;margin:0;padding:var(--milo-space-3);border-radius:var(--milo-r-sm);font-size:var(--milo-fs-sm);line-height:1.6;text-align:left}
-.account-login .account-message svg{flex:none;margin-top:3px}
-.account-login .account-notice{background:var(--milo-fill);color:var(--milo-text)}
-.account-login .account-error{border:1px solid var(--milo-danger-line);background:var(--milo-danger-soft);color:var(--milo-danger)}
-.account-login .account-server{margin-top:var(--milo-space-2);color:var(--milo-text-3);font-size:var(--milo-fs-xs)}
-.account-login :focus-visible{outline:2px solid var(--milo-accent);outline-offset:2px}
-@media(max-width:600px){.account-login{padding:var(--milo-space-4)}.account-login section{padding:var(--milo-space-8) var(--milo-space-5) var(--milo-space-6)}}
-@media(prefers-reduced-motion:reduce){.account-login section,.account-spin{animation:none}.account-login .account-google,.account-login .account-link-button{transition:none}.account-login .account-google:active:not(:disabled){scale:none}}
+.account-signin p{margin:0}
+.account-signin .account-hint{color:var(--milo-text-2);font-size:var(--milo-fs-sm);line-height:1.6}
+.account-signin .account-hint a{display:inline-flex;align-items:center;gap:var(--milo-space-1);color:var(--milo-accent-text);font-weight:500;text-decoration:none}
+.account-signin .account-hint a:hover{text-decoration:underline}
+.account-signin .account-link-button{min-height:24px;padding:0 var(--milo-space-1);border:0;background:transparent;color:var(--milo-text-2);font:inherit;text-decoration:underline;cursor:pointer;transition:color var(--milo-motion-fast) ease-out}
+.account-signin .account-link-button:hover{color:var(--milo-text-strong)}
+.account-signin .account-link-button:disabled{opacity:.5;cursor:not-allowed}
+.account-signin .account-message{display:flex;align-items:flex-start;gap:var(--milo-space-2);padding:var(--milo-space-3);border-radius:var(--milo-r-sm);font-size:var(--milo-fs-sm);line-height:1.6;text-align:left}
+.account-signin .account-message svg{flex:none;margin-top:3px}
+.account-signin .account-notice{background:var(--milo-fill);color:var(--milo-text)}
+.account-signin .account-error{border:1px solid var(--milo-danger-line);background:var(--milo-danger-soft);color:var(--milo-danger)}
+.account-signin .account-register{color:var(--milo-text-3);font-size:var(--milo-fs-sm);text-align:center}
+.account-signin .account-register .account-link-button{color:var(--milo-accent-text);font-weight:500;text-decoration:none}
+.account-signin .account-register .account-link-button:hover:not(:disabled){color:var(--milo-accent-hover);text-decoration:underline}
+.account-signin :focus-visible{outline:2px solid var(--milo-accent);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.account-spin{animation:none}.account-signin .account-google,.account-signin .account-link-button{transition:none}.account-signin .account-google:active:not(:disabled){scale:none}}
 
 /* 设置 → 账号 */
 .account-settings-email{color:var(--milo-text-strong);font-weight:500;overflow-wrap:anywhere}
@@ -35,9 +33,3 @@
 .account-avatar{flex:none;display:inline-block;border-radius:50%;object-fit:cover;background:var(--milo-fill-strong)}
 .account-avatar-initial{display:inline-grid;place-items:center;color:var(--milo-text-2);font-weight:600;line-height:1}
 .task-account-entry span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-
-/* 登录页：注册入口 */
-.account-login .account-register{margin:0;color:var(--milo-text-3);font-size:var(--milo-fs-sm)}
-.account-login .account-register .account-link-button{color:var(--milo-accent-text);font-weight:500;text-decoration:none}
-.account-login .account-register .account-link-button:hover:not(:disabled){color:var(--milo-accent-hover);text-decoration:underline}
-.account-login .account-link-button:disabled{opacity:.5;cursor:not-allowed}

@@ -60,6 +60,8 @@ func TaskProjection(t *Task) Task {
 			}
 		}
 	}
+	projected.Plan = append([]MilestoneUpdate(nil), projected.Plan...)
+	t.projectGates(projected.Plan)
 	// 仅通过明确且经过验证的里程碑证据关联操作。
 	// 工具名称、时间窗口或活跃阶段都不能作为归属声明。
 	// 增量刷新可能没有新记录；保持空数组，界面不必区分 null 与 []。

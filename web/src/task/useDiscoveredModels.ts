@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
 import { request } from '../api'
 
-export type DiscoveredModel = { value: string; display_name: string; resolved_model?: string }
-type ModelList = { models: DiscoveredModel[]; default_model: string }
+// connection：native 走 CLI 自己的配置和登录，custom 走 Milo 设置里的自定义连接。
+// efforts 是模型支持的思考强度（由低到高），default_effort 是 CLI 目录标注的默认档。
+export type DiscoveredModel = { value: string; display_name: string; resolved_model?: string; connection?: 'native' | 'custom'; efforts?: string[]; default_effort?: string }
+// missing_env：CLI 自身配置要求、但后端环境和登录 shell 里都没有的环境变量，这时走 native 连接的模型无法运行。
+type ModelList = { models: DiscoveredModel[]; default_model: string; missing_env?: string }
 
 // Claude Code 与 Codex 都从本机 CLI 读取模型目录。
 export const discoversModels = (runtime: string) => runtime === 'claude-code' || runtime === 'codex'
@@ -24,5 +27,5 @@ export function useDiscoveredModels(runtime: string, taskID?: string, workspaceI
     return () => abort.abort()
   }, [runtime, url, key, enabled])
   const current = state.key === key ? state : undefined
-  return { models: current?.data?.models || [], defaultModel: current?.data?.default_model || '', loading: enabled && discoversModels(runtime) && !current, failed: !!current?.failed, refresh: () => setRevision(value => value + 1) }
+  return { models: current?.data?.models || [], defaultModel: current?.data?.default_model || '', missingEnv: current?.data?.missing_env || '', loading: enabled && discoversModels(runtime) && !current, failed: !!current?.failed, refresh: () => setRevision(value => value + 1) }
 }

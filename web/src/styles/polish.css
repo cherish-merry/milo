@@ -122,6 +122,9 @@ code, pre, kbd, samp { font-family: var(--milo-font-mono); }
 /* 发送键：不可发送时是浅色方块，可发送时变成靛蓝并轻弹到位。 */
 .task-app .send-button { width: 34px; height: 34px; border-radius: var(--milo-r-sm); background: var(--milo-accent); color: var(--milo-on-accent); box-shadow: 0 2px 8px var(--milo-accent-glow); transition: background-color var(--milo-motion-fast), box-shadow var(--milo-motion-fast), scale var(--milo-motion-enter) var(--milo-ease-spring); }
 .task-app .send-button:not(:disabled):hover { background: var(--milo-accent-hover); }
+.task-app .send-button.is-steer { background: var(--milo-info); color: var(--milo-on-info); box-shadow: 0 2px 8px color-mix(in srgb, var(--milo-info) 26%, transparent); }
+.task-app .send-button.is-steer:not(:disabled):hover { background: color-mix(in srgb, var(--milo-info) 88%, var(--milo-text-strong)); }
+.task-app .send-button.is-steer:focus-visible { outline: 2px solid var(--milo-info); outline-offset: 2px; }
 .task-app .send-button:disabled { background: var(--milo-fill-strong); color: var(--milo-raised); box-shadow: none; scale: .92; }
 .task-app .composer-flow-chip { border-radius: var(--milo-r-sm); background: var(--milo-accent-softer); color: var(--milo-accent-text); border: 1px solid var(--milo-accent-soft); }
 .task-app .composer-toolbar { padding: 8px 4px 0; }
@@ -155,13 +158,13 @@ code, pre, kbd, samp { font-family: var(--milo-font-mono); }
 
 /* ---------- 按钮 ---------- */
 .flow-card-action, .flow-library-actions button, .flow-import-action, .skill-import-button, .task-artifact-actions a,
-.settings-form-actions button, .flowhub-settings button, .connector-secondary, .skill-secondary, .confirmation-actions button:not(.confirmation-accept), .model-settings-dialog footer button:not([type=submit]) {
+.settings-form-actions button, .milohub-settings button, .connector-secondary, .skill-secondary, .confirmation-actions button:not(.confirmation-accept), .model-settings-dialog footer button:not([type=submit]) {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 0 12px;
   border: 1px solid var(--milo-line-strong) !important; border-radius: var(--milo-r-sm) !important; background: var(--milo-raised) !important;
   color: var(--milo-text) !important; font: inherit; font-size: var(--milo-fs-sm) !important; font-weight: 500; cursor: pointer; text-decoration: none;
 }
 .flow-card-action:hover:not(:disabled), .flow-library-actions button:hover:not(:disabled), .flow-import-action:hover, .skill-import-button:hover, .task-artifact-actions a:hover,
-.settings-form-actions button:hover:not(:disabled), .flowhub-settings button:hover:not(:disabled), .connector-secondary:hover:not(:disabled), .skill-secondary:hover:not(:disabled), .confirmation-actions button:not(.confirmation-accept):hover {
+.settings-form-actions button:hover:not(:disabled), .milohub-settings button:hover:not(:disabled), .connector-secondary:hover:not(:disabled), .skill-secondary:hover:not(:disabled), .confirmation-actions button:not(.confirmation-accept):hover {
   background: var(--milo-page) !important; border-color: var(--milo-line-focus) !important;
 }
 .flow-card-action:disabled, .skill-secondary:disabled { opacity: .5; cursor: not-allowed; }
@@ -191,14 +194,14 @@ code, pre, kbd, samp { font-family: var(--milo-font-mono); }
 .task-skill-filters button small { color: var(--milo-text-4); }
 
 /* ---------- 搜索框 ---------- */
-.task-skill-search, .flow-hub-search {
+.task-skill-search, .milo-hub-search {
   height: 36px; padding: 0 12px !important; border: 1px solid var(--milo-line-strong) !important; border-radius: var(--milo-r-sm) !important;
   background: var(--milo-raised) !important; transition: border-color var(--milo-motion-fast), box-shadow var(--milo-motion-fast);
 }
-.task-skill-search:focus-within, .flow-hub-search:focus-within { border-color: var(--milo-line-focus) !important; }
-.flow-hub-search { display: flex !important; align-items: center; gap: 8px; width: 100%; max-width: 360px; margin: 16px 0 0; }
-.flow-hub-search > svg { flex: none; color: var(--milo-text-3); }
-.flow-hub-search input { flex: 1; min-width: 0; height: 100%; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important; font: inherit; font-size: var(--milo-fs-md); }
+.task-skill-search:focus-within, .milo-hub-search:focus-within { border-color: var(--milo-line-focus) !important; }
+.milo-hub-search { display: flex !important; align-items: center; gap: 8px; width: 100%; max-width: 360px; margin: 16px 0 0; }
+.milo-hub-search > svg { flex: none; color: var(--milo-text-3); }
+.milo-hub-search input { flex: 1; min-width: 0; height: 100%; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important; font: inherit; font-size: var(--milo-fs-md); }
 .flow-library-error { display: flex; flex-direction: column; gap: 8px; max-width: 640px; margin-top: 16px; padding: 16px 20px; border: 1px solid var(--milo-line); border-radius: var(--milo-r-md); background: var(--milo-raised); box-shadow: var(--milo-shadow-raised); animation: milo-rise-in var(--milo-motion-base) var(--milo-ease-out); }
 .flow-library-error p { margin: 0; color: var(--milo-text); font-size: var(--milo-fs-md); line-height: 1.6; }
 .flow-library-error details { color: var(--milo-text-3); font-size: var(--milo-fs-xs); }
@@ -207,8 +210,8 @@ code, pre, kbd, samp { font-family: var(--milo-font-mono); }
 .flow-library-error > div { display: flex; gap: 8px; }
 .flow-library-error button { min-height: 32px; padding: 0 16px !important; border: 1px solid var(--milo-line-strong) !important; border-radius: var(--milo-r-sm) !important; background: var(--milo-raised) !important; color: var(--milo-text) !important; font-size: var(--milo-fs-sm); font-weight: 500; cursor: pointer; }
 .flow-library-error button:hover { background: var(--milo-page) !important; }
-.task-skill-search input, .flow-hub-search input { color: var(--milo-text-strong); }
-.task-skill-search input::placeholder, .flow-hub-search input::placeholder { color: var(--milo-text-4); }
+.task-skill-search input, .milo-hub-search input { color: var(--milo-text-strong); }
+.task-skill-search input::placeholder, .milo-hub-search input::placeholder { color: var(--milo-text-4); }
 
 /* ---------- 插件页 ---------- */
 .task-app .task-plugin-body { background: var(--milo-page); }
@@ -226,7 +229,7 @@ code, pre, kbd, samp { font-family: var(--milo-font-mono); }
 .task-skill-bar { margin: 20px 0 12px !important; }
 .task-skill-heading { font-size: var(--milo-fs-md) !important; font-weight: 600; color: var(--milo-text-strong); }
 .task-skill-heading span { color: var(--milo-text-3) !important; }
-.flow-hub-notice { margin: 12px 0 0; padding: 8px 12px; border-radius: var(--milo-r-sm); background: var(--milo-accent-softer); color: var(--milo-accent-text); font-size: var(--milo-fs-sm); animation: milo-rise-in var(--milo-motion-base) var(--milo-ease-out); }
+.milo-hub-notice { margin: 12px 0 0; padding: 8px 12px; border-radius: var(--milo-r-sm); background: var(--milo-accent-softer); color: var(--milo-accent-text); font-size: var(--milo-fs-sm); animation: milo-rise-in var(--milo-motion-base) var(--milo-ease-out); }
 
 /* 卡片：纸面浮起，悬停时更高一点；首屏依次浮入。 */
 .task-flow-grid { gap: 12px !important; }

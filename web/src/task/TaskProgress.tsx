@@ -4,6 +4,7 @@ import { FlowGraph, type GraphNode } from '../FlowGraph'
 import { MarkdownContent } from '../MarkdownContent'
 import { executionGraph, workflowComponents, workflowTitle } from './executionGraph'
 import { LegacyArtifacts, TaskOutputList } from './TaskArtifacts'
+import { DiffViewer, type DiffTarget } from './TaskDiff'
 import type { GateDecision } from './api'
 import { type Milestone, type Task, type TaskChanges, type TaskCheck, type TaskOutput } from './model'
 import './outcomes.css'
@@ -41,10 +42,24 @@ const statusLabel = (status: NodeStatus, zh: boolean) => (zh
   ? { proposed: '待确认', pending: '待执行', in_progress: '进行中', completed: '已完成', blocked: '需要你', not_applicable: '不适用', failed: '失败' }
   : { proposed: 'Proposed', pending: 'Pending', in_progress: 'In progress', completed: 'Done', blocked: 'Needs you', not_applicable: 'Not needed', failed: 'Failed' })[status]
 
+// 用户负责的交付检查都确认过后，成果里写的「需要你」视为已经处理。
+function userConfirmed(task: Task) {
+  const checks = (task.checks || []).filter(check => check.owner === 'user')
+  return checks.length > 0 && checks.every(check => check.status === 'passed' || check.status === 'skipped')
+}
+
+// 已完成但用户还要动手才能看到效果，且还没确认过。
+export function awaitingUser(task: Task, m: Milestone) {
+  return nodeStatus(m) === 'completed' && !!nodeResult(m.result).needsYou && !userConfirmed(task)
+}
+
 // 已完成但用户还要动手才能看到效果时，不显示成纯绿色的已完成。
-function StatusBadge({ m, status, zh }: { m: Milestone; status: NodeStatus; zh: boolean }) {
-  const waiting = status === 'completed' && !!nodeResult(m.result).needsYou
-  return <i className={`task-outcome-status is-${waiting ? 'waiting' : status}`}>{statusLabel(status, zh)}{waiting && (zh ? ' · 待你操作' : ' · needs you')}</i>
+// 需要授权的成果没等授权就开始或完成了：Milo 只标出来，不干预执行。
+function StatusBadge({ m, status, zh, waiting }: { m: Milestone; status: NodeStatus; zh: boolean; waiting: boolean }) {
+  return <>
+    <i className={`task-outcome-status is-${waiting ? 'waiting' : status}`}>{statusLabel(status, zh)}{waiting && (zh ? ' · 待你操作' : ' · needs you')}</i>
+    {m.unapproved && <i className="task-outcome-status is-unapproved" title={zh ? '这个环节需要你授权，但 Agent 没等授权就执行了' : 'This step needs your approval, but the agent ran it without waiting'}>{zh ? '未经授权执行' : 'Ran without approval'}</i>}
+  </>
 }
 
 function StatusIcon({ status }: { status: NodeStatus }) {
@@ -72,29 +87,35 @@ export function mergeChanges(items: TaskChanges[]): TaskChanges | undefined {
     for (const commit of item.commits || []) if (!commits.some(existing => existing.sha === commit.sha)) commits.push(commit)
     truncated ||= !!item.truncated
   }
-  return { branch: items.at(-1)?.branch, files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)), commits, truncated }
+  // 每段都有快照时才能对比：从第一段之前看到最后一段之后。
+  const from = items.every(item => item.from_tree && item.to_tree) ? items[0].from_tree : undefined
+  return { branch: items.at(-1)?.branch, ...(from ? { from_tree: from, to_tree: items.at(-1)!.to_tree } : {}), files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)), commits, truncated }
 }
 
 export function nodeChanges(task: Task, nodeID: string) {
   return mergeChanges(task.events.filter(event => event.kind === 'changes' && event.node_id === nodeID && event.changes).map(event => event.changes!))
 }
 
-export function ChangesSummary({ changes, zh, compact }: { changes: TaskChanges; zh: boolean; compact?: boolean }) {
+export function ChangesSummary({ taskID, changes, zh, compact }: { taskID: string; changes: TaskChanges; zh: boolean; compact?: boolean }) {
   const files = changes.files || [], commits = changes.commits || []
+  const [diff, setDiff] = useState<DiffTarget>()
+  const from = changes.from_tree, to = changes.to_tree
   const added = files.reduce((sum, file) => sum + (file.added || 0), 0), removed = files.reduce((sum, file) => sum + (file.removed || 0), 0)
   const label = (zh ? `${files.length} 个文件` : `${files.length} file${files.length === 1 ? '' : 's'}`) + (commits.length ? (zh ? ` · ${commits.length} 个提交` : ` · ${commits.length} commit${commits.length === 1 ? '' : 's'}`) : '')
   const status = (value: string) => (zh ? { added: '新增', deleted: '删除', renamed: '重命名', modified: '修改', committed: '已提交', reverted: '已还原' } : { added: 'added', deleted: 'deleted', renamed: 'renamed', modified: 'modified', committed: 'committed', reverted: 'reverted' } as Record<string, string>)[value as 'added'] || value
   return <details className={`task-changes ${compact ? 'is-compact' : ''}`}>
     <summary><GitCommitHorizontal size={15} aria-hidden="true" /><span>{zh ? '代码变更' : 'Code changes'}</span><b>{label}</b>{(added > 0 || removed > 0) && <span className="task-changes-lines"><i>+{added}</i> <s>−{removed}</s></span>}{changes.branch && <small>{changes.branch}</small>}</summary>
     {commits.length > 0 && <ul className="task-changes-commits">{commits.map(commit => <li key={commit.sha}><code>{commit.sha.slice(0, 7)}</code>{commit.subject}</li>)}</ul>}
-    <ul className="task-changes-files">{files.map(file => <li key={file.path}><span className={`task-change-status is-${file.status}`}>{status(file.status)}</span><code title={file.path}>{file.path}</code>{(file.added || file.removed) ? <span className="task-changes-lines"><i>+{file.added || 0}</i> <s>−{file.removed || 0}</s></span> : null}</li>)}</ul>
+    <ul className="task-changes-files">{files.map(file => <li key={file.path}><span className={`task-change-status is-${file.status}`}>{status(file.status)}</span>{from && to ? <button type="button" className="task-changes-file" title={zh ? `查看 ${file.path} 的改动` : `View changes in ${file.path}`} onClick={() => setDiff({ from, to, path: file.path })}><code>{file.path}</code></button> : <code title={file.path}>{file.path}</code>}{(file.added || file.removed) ? <span className="task-changes-lines"><i>+{file.added || 0}</i> <s>−{file.removed || 0}</s></span> : null}</li>)}</ul>
     {changes.truncated && <p className="muted">{zh ? '变更较多，只列出一部分。' : 'Only part of the changes is listed.'}</p>}
+    {!(from && to) && files.length > 0 && <p className="muted">{zh ? '这段改动记录于旧版本，没有保存快照，无法查看对比。' : 'Recorded by an older version without snapshots; the diff is not available.'}</p>}
+    {diff && <DiffViewer taskID={taskID} target={diff} zh={zh} close={() => setDiff(undefined)} />}
   </details>
 }
 
-export type PlanActions = { approve?: () => void; resume?: () => void; skipStep?: (nodeID: string) => void; addStep?: (title: string) => void; answerGate?: (nodeID: string, decision: GateDecision) => void; setCheck?: (id: string, status: string) => void; saveAsFlow?: () => void }
+export type PlanActions = { approve?: () => void; resume?: () => void; skipStep?: (nodeID: string) => void; addStep?: (title: string) => void; answerGate?: (nodeID: string, decision: GateDecision) => void; setCheck?: (id: string, status: string) => void; saveAsFlow?: () => void; draftFlow?: (update: boolean) => void; openFlow?: (id: string) => void; fixFlowDraft?: (error: string) => void }
 
-// 等用户处理的环节关卡：Milo 在调度前停下，由用户授权、选择不执行或确认已完成。
+// 等用户处理的环节关卡：Agent 停在这类成果前，用户授权、选择不执行或确认已完成后，Milo 把决定转达给 Agent。
 export function gatedNode(task: Task) {
   return (task.plan || []).find(m => nodeStatus(m) === 'blocked' && (m.gate === 'approval' || m.gate === 'user'))
 }
@@ -127,22 +148,54 @@ export function gateTitle(m: Milestone, zh: boolean) {
   return m.gate === 'user' ? (zh ? `由你来做：${name}` : `Your step: ${name}`) : (zh ? `等你授权：${name}` : `Needs your approval: ${name}`)
 }
 
+// 沉淀为 Flow 的进度说明：Agent 在等用户回答、草稿没通过校验，或已存成哪个 Flow。
+function flowDraftNote(task: Task, zh: boolean) {
+  const draft = task.flow_draft
+  if (!draft) return ''
+  if (draft.status === 'saved' && draft.saved) return zh ? `已沉淀为 Flow「${draft.saved.name}」（版本 ${draft.saved.revision}）。` : `Saved as Flow “${draft.saved.name}” (version ${draft.saved.revision}).`
+  if (draft.status === 'invalid') return zh ? `Flow 草稿没能保存：${draft.error || '格式不对'}` : `The Flow draft could not be saved: ${draft.error || 'invalid format'}`
+  return zh ? 'Agent 还没写出 Flow 草稿：回答它在对话里的问题后会继续；没反应可以直接按计划生成。' : 'No Flow draft yet: answer the agent’s questions in chat, or generate one from the plan.'
+}
+
+// 沉淀为 Flow：默认交给 Agent 按「沉淀为 Flow」的方法起草；任务挂了参考 Flow 时可以选更新它还是另存；
+// 草稿出问题或 Agent 不可用时，可以不经 Agent 直接按计划生成。
+function FlowDraftButtons({ task, actions, busy, zh }: { task: Task; actions: PlanActions; busy: boolean; zh: boolean }) {
+  const draft = task.flow_draft, reference = task.flow_reference
+  const fallback = actions.saveAsFlow && <button type="button" disabled={busy} onClick={actions.saveAsFlow}>{zh ? '按计划直接生成' : 'Generate from plan'}</button>
+  if (draft?.status === 'saved' && draft.saved) {
+    const saved = draft.saved
+    return <>
+      {actions.draftFlow && <button type="button" disabled={busy} onClick={() => actions.draftFlow!(!!draft.flow_id)}>{zh ? '重新沉淀' : 'Redo'}</button>}
+      {actions.openFlow && <button type="button" className="primary" disabled={busy} onClick={() => actions.openFlow!(saved.id)}>{zh ? '打开 Flow' : 'Open Flow'}</button>}
+    </>
+  }
+  if (draft?.status === 'invalid') return <>
+    {fallback}
+    {actions.fixFlowDraft && <button type="button" className="primary" disabled={busy} onClick={() => actions.fixFlowDraft!(draft.error || '')}>{zh ? '让 Agent 修正' : 'Ask agent to fix'}</button>}
+  </>
+  if (draft?.status === 'drafting') return <>{fallback}</>
+  if (!actions.draftFlow) return null
+  if (reference) return <>
+    <button type="button" disabled={busy} onClick={() => actions.draftFlow!(false)}>{zh ? '另存为新 Flow' : 'Save as new Flow'}</button>
+    <button type="button" disabled={busy} onClick={() => actions.draftFlow!(true)} title={zh ? `把这次学到的写回「${reference.name}」，旧版本可在历史里恢复` : `Write what this task learned back into “${reference.name}”; older versions stay in history`}>{zh ? `更新「${reference.name}」` : `Update “${reference.name}”`}</button>
+  </>
+  return <button type="button" disabled={busy} onClick={() => actions.draftFlow!(false)}>{zh ? '沉淀为 Flow' : 'Save as Flow'}</button>
+}
+
 function PlanBanner({ task, active, zh, actions, busy }: { task: Task; active: boolean; zh: boolean; actions: PlanActions; busy: boolean }) {
   const plan = task.plan || []
   const running = plan.find(m => nodeStatus(m) === 'in_progress')
-  // 当前这一轮由谁触发：Milo 调度的成果 / 交付检查，或者用户的消息。
-  const trigger = [...task.events].reverse().find(event => event.kind === 'step' || event.kind === 'user' || event.kind === 'scheduled')
   const remaining = plan.filter(m => ['pending', 'in_progress'].includes(nodeStatus(m))).length
   const blocked = plan.filter(m => nodeStatus(m) === 'blocked' || nodeStatus(m) === 'failed')
   const userChecks = (task.checks || []).filter(check => check.owner === 'user' && check.status === 'pending')
   const name = (m: Milestone) => m.name?.trim() || m.title?.trim() || m.id
   if (active) {
-    const label = trigger?.kind !== 'step' ? (zh ? '正在处理你的消息' : 'Handling your message') : trigger.node_id === 'checks' ? (zh ? '正在执行交付检查' : 'Running delivery checks') : running ? `${zh ? '正在做：' : 'Working on: '}${name(running)}` : (zh ? '正在处理' : 'Working')
+    const label = running ? `${zh ? '正在做：' : 'Working on: '}${name(running)}` : task.plan_state === 'checking' ? (zh ? '正在执行交付检查' : 'Running delivery checks') : (zh ? '正在处理你的消息' : 'Handling your message')
     return <div className="task-plan-banner is-running" role="status"><LoaderCircle size={16} className="spin" aria-hidden="true" /><span>{label}</span></div>
   }
   switch (task.plan_state) {
     case 'proposed':
-      return <div className="task-plan-banner is-proposed is-stacked"><div className="task-plan-banner-row"><div><b>{zh ? '计划待确认' : 'Plan awaiting confirmation'}</b><span>{zh ? `${plan.length} 个成果。确认后逐个执行，也可以在对话里提出修改。` : `${plan.length} outcomes. Confirm to run them one by one, or ask for changes in chat.`}</span></div>{actions.approve && <button type="button" className="primary" disabled={busy} onClick={actions.approve}><Play size={14} aria-hidden="true" />{zh ? '确认并开始' : 'Confirm and start'}</button>}</div><UncoveredSteps task={task} zh={zh} busy={busy} skip={actions.skipStep} add={actions.addStep} /></div>
+      return <div className="task-plan-banner is-proposed is-stacked"><div className="task-plan-banner-row"><div><b>{zh ? '计划待确认' : 'Plan awaiting confirmation'}</b><span>{zh ? `${plan.length} 个成果。确认后 Agent 按顺序做完，也可以在对话里提出修改。` : `${plan.length} outcomes. Once confirmed, the agent works through them in order. You can also ask for changes in chat.`}</span></div>{actions.approve && <button type="button" className="primary" disabled={busy} onClick={actions.approve}><Play size={14} aria-hidden="true" />{zh ? '确认并开始' : 'Confirm and start'}</button>}</div><UncoveredSteps task={task} zh={zh} busy={busy} skip={actions.skipStep} add={actions.addStep} /></div>
     case 'blocked': {
       const gate = gatedNode(task)
       if (gate) return <div className="task-plan-banner is-blocked" role="alert"><div><b>{gateTitle(gate, zh)}</b><span>{nodeResult(gate.result).needsYou}</span></div><GateButtons m={gate} zh={zh} busy={busy} answer={actions.answerGate} /></div>
@@ -160,9 +213,10 @@ function PlanBanner({ task, active, zh, actions, busy }: { task: Task; active: b
       return <div className="task-plan-banner is-blocked"><div><b>{zh ? '等你确认' : 'Waiting for you'}</b><span>{userChecks.map(check => check.title).join('、') || (zh ? '交付检查未全部通过。' : 'Some delivery checks have not passed.')}</span></div></div>
     }
     case 'done': {
-      const waiting = plan.filter(m => nodeStatus(m) === 'completed' && nodeResult(m.result).needsYou)
-      if (waiting.length) return <div className="task-plan-banner is-blocked"><div><b>{zh ? '已交付，还需要你：' : 'Delivered, needs you: '}{waiting.map(name).join('、')}</b><span>{nodeResult(waiting[0].result).needsYou}</span></div>{actions.saveAsFlow && <button type="button" disabled={busy} onClick={actions.saveAsFlow}>{zh ? '沉淀为 Flow' : 'Save as Flow'}</button>}</div>
-      return <div className="task-plan-banner is-done"><Check size={16} aria-hidden="true" /><div><b>{zh ? '已全部交付' : 'Delivered'}</b></div>{actions.saveAsFlow && <button type="button" disabled={busy} onClick={actions.saveAsFlow}>{zh ? '沉淀为 Flow' : 'Save as Flow'}</button>}</div>
+      const waiting = plan.filter(m => awaitingUser(task, m))
+      const note = flowDraftNote(task, zh)
+      if (waiting.length) return <div className="task-plan-banner is-blocked"><div><b>{zh ? '已交付，还需要你：' : 'Delivered, needs you: '}{waiting.map(name).join('、')}</b><span>{nodeResult(waiting[0].result).needsYou}</span>{note && <span>{note}</span>}</div><FlowDraftButtons task={task} actions={actions} busy={busy} zh={zh} /></div>
+      return <div className="task-plan-banner is-done"><Check size={16} aria-hidden="true" /><div><b>{zh ? '已全部交付' : 'Delivered'}</b>{note && <span>{note}</span>}</div><FlowDraftButtons task={task} actions={actions} busy={busy} zh={zh} /></div>
     }
   }
   return null
@@ -177,39 +231,39 @@ function OutcomeRow({ m, index, task, zh, selected, open, step, children }: { m:
     <button type="button" onClick={open} aria-expanded={selected} aria-label={`${m.name || m.title || m.id} · ${statusLabel(status, zh)}`}>
       <span className="task-outcome-mark"><StatusIcon status={status} /></span>
       <span className="task-outcome-body"><b><em>{index + 1}</em>{m.name?.trim() || m.title?.trim() || m.id}</b>{step && <small className="task-outcome-step">{zh ? `环节：${step}` : `Step: ${step}`}</small>}{line && !selected && <span>{line}</span>}</span>
-      <span className="task-outcome-meta">{outputs > 0 && <small>{zh ? `${outputs} 个产出` : `${outputs} outputs`}</small>}{changes && <small>{zh ? `${changes.files?.length || 0} 处改动` : `${changes.files?.length || 0} changed`}</small>}<StatusBadge m={m} status={status} zh={zh} /><ChevronRight size={15} className="task-outcome-chevron" aria-hidden="true" /></span>
+      <span className="task-outcome-meta">{outputs > 0 && <small>{zh ? `${outputs} 个产出` : `${outputs} outputs`}</small>}{changes && <small>{zh ? `${changes.files?.length || 0} 处改动` : `${changes.files?.length || 0} changed`}</small>}<StatusBadge m={m} status={status} zh={zh} waiting={awaitingUser(task, m)} /><ChevronRight size={15} className="task-outcome-chevron" aria-hidden="true" /></span>
     </button>
     {children}
   </li>
 }
 
-// 成果完成后先给结果和需要用户做的事，计划内容、改动和技术细节收进折叠；未完成时计划本身就是要看的内容。
+// 成果完成后只给结果、需要用户做的事和改动文件；实现过程不展示。未完成时计划本身就是要看的内容。
 function OutcomeDetail({ m, task, zh, close, inline, busy = false, answerGate }: { m: Milestone; task: Task; zh: boolean; close: () => void; inline?: boolean; busy?: boolean; answerGate?: PlanActions['answerGate'] }) {
   const status = nodeStatus(m), result = nodeResult(m.result)
   const outputs = (task.outputs || []).filter(output => output.node_id === m.id)
   const changes = nodeChanges(task, m.id)
-  const names = new Map((task.plan || []).map(node => [node.id, node.name || node.title || node.id]))
   const settled = ['completed', 'not_applicable', 'blocked', 'failed'].includes(status) && !!(result.delivered || result.needsYou)
   const plan = <>
     {m.outcome && <section><h4>{zh ? '预期成果' : 'Expected outcome'}</h4><p>{m.outcome}</p></section>}
     {!!m.acceptance?.length && <section><h4>{zh ? '验收标准' : 'Acceptance'}</h4><ul className="task-outcome-acceptance">{m.acceptance.map((item, index) => <li key={index}>{item}</li>)}</ul></section>}
   </>
+  const names = new Map((task.plan || []).map(node => [node.id, node.name || node.title || node.id]))
   const depends = !!m.depends_on?.length && <p className="task-outcome-depends">{zh ? '依赖：' : 'Depends on: '}{m.depends_on.map(id => names.get(id) || id).join('、')}</p>
-  const technical = result.details && <section><h4>{zh ? '技术细节' : 'Technical details'}</h4><div className="document-prose"><MarkdownContent>{result.details}</MarkdownContent></div></section>
+  // 用户确认过交付检查后，「需要你」已经处理，不再提示。
+  const needsYou = nodeStatus(m) === 'completed' && !awaitingUser(task, m) ? '' : result.needsYou
   return <section className="task-node-detail task-outcome-detail" aria-label={zh ? '成果详情' : 'Outcome details'}>
-    {!inline && <header><div><StatusBadge m={m} status={status} zh={zh} /><h3>{m.name?.trim() || m.title?.trim() || m.id}</h3></div><button type="button" className="task-node-detail-close" title={zh ? '关闭详情' : 'Close details'} aria-label={zh ? '关闭详情' : 'Close details'} onClick={close}><X size={16} /></button></header>}
+    {!inline && <header><div><StatusBadge m={m} status={status} zh={zh} waiting={awaitingUser(task, m)} /><h3>{m.name?.trim() || m.title?.trim() || m.id}</h3></div><button type="button" className="task-node-detail-close" title={zh ? '关闭详情' : 'Close details'} aria-label={zh ? '关闭详情' : 'Close details'} onClick={close}><X size={16} /></button></header>}
     {settled ? <>
       {result.delivered && <div className="task-outcome-result document-prose"><MarkdownContent>{result.delivered}</MarkdownContent></div>}
-      {result.needsYou && <section className="task-outcome-callout"><UserCheck size={16} aria-hidden="true" /><div><h4>{zh ? '需要你' : 'Needs you'}</h4><MarkdownContent>{result.needsYou}</MarkdownContent>{m.gate && <div className="task-gate-actions"><GateButtons m={m} zh={zh} busy={busy} answer={answerGate} /></div>}</div></section>}
+      {needsYou && <section className="task-outcome-callout"><UserCheck size={16} aria-hidden="true" /><div><h4>{zh ? '需要你' : 'Needs you'}</h4><MarkdownContent>{needsYou}</MarkdownContent>{m.gate && <div className="task-gate-actions"><GateButtons m={m} zh={zh} busy={busy} answer={answerGate} /></div>}</div></section>}
       {result.limits && <div className="task-outcome-limits"><b>{zh ? '注意：' : 'Note: '}</b><MarkdownContent>{result.limits}</MarkdownContent></div>}
       {outputs.length > 0 && <TaskOutputList task={task} outputs={outputs} zh={zh} />}
-      {(m.outcome || !!m.acceptance?.length || changes || result.details || depends) && <details className="task-outcome-more"><summary>{zh ? '详情' : 'Details'}</summary><div>{plan}{changes && <ChangesSummary changes={changes} zh={zh} />}{technical}{depends}</div></details>}
+      {changes && <ChangesSummary taskID={task.id} changes={changes} zh={zh} />}
     </> : <>
       {plan}
       {result.limits && <div className="task-outcome-limits"><b>{zh ? '注意：' : 'Note: '}</b><MarkdownContent>{result.limits}</MarkdownContent></div>}
       {outputs.length > 0 && <section><h4>{zh ? '产出' : 'Outputs'}</h4><TaskOutputList task={task} outputs={outputs} zh={zh} /></section>}
-      {changes && <ChangesSummary changes={changes} zh={zh} />}
-      {result.details && <details className="task-outcome-more"><summary>{zh ? '技术细节' : 'Technical details'}</summary><div className="document-prose"><MarkdownContent>{result.details}</MarkdownContent></div></details>}
+      {changes && <ChangesSummary taskID={task.id} changes={changes} zh={zh} />}
       {depends}
     </>}
   </section>
@@ -226,7 +280,9 @@ function DeliverablesSection({ task, zh, nodeIDs }: { task: Task; zh: boolean; n
   </section>
 }
 
-function ChecksSection({ checks, zh, busy, setCheck, active, ready }: { checks: TaskCheck[]; zh: boolean; busy: boolean; active: boolean; ready: boolean; setCheck?: (id: string, status: string) => void }) {
+// 只列需要用户参与的检查：用户确认的、要用户授权的，以及没通过的；Agent 自己跑完的不打扰用户。
+function ChecksSection({ checks: all, zh, busy, setCheck, active, ready }: { checks: TaskCheck[]; zh: boolean; busy: boolean; active: boolean; ready: boolean; setCheck?: (id: string, status: string) => void }) {
+  const checks = all.filter(check => check.owner === 'user' || check.status === 'failed' || (check.requires_approval && check.status === 'pending'))
   if (!checks.length) return null
   const label = (status: string) => (zh ? { passed: '通过', failed: '未通过', skipped: '跳过', pending: '待检查' } : { passed: 'Passed', failed: 'Failed', skipped: 'Skipped', pending: 'Pending' } as Record<string, string>)[status as 'passed'] || status
   return <section className="task-panel-section" aria-label={zh ? '交付检查' : 'Delivery checks'}>
@@ -294,7 +350,7 @@ export function TaskProgress({ task, zh, active = false, busy = false, actions =
       {shown === 'list'
         ? <ol className="task-outcome-list">{members.map((m, index) => <OutcomeRow key={m.id} m={m} index={index} task={task} zh={zh} step={stepOf(m)} selected={m.id === selected} open={() => setSelected(m.id === selected ? '' : m.id)}>{m.id === selected && <OutcomeDetail inline m={m} task={task} zh={zh} busy={busy || active} answerGate={actions.answerGate} close={() => setSelected('')} />}</OutcomeRow>)}</ol>
         : <div className="task-progress-canvas" role="tabpanel"><FlowGraph navigable showKey={false} inspectorOpen={!!selected} nodes={current.nodes} edges={current.edges} selectedId={selected} onSelect={setSelected} /></div>}
-    </article> : <p className="task-outcome-empty">{text('需要拆解的交付会先在这里列出成果计划，确认后逐个执行。', 'Larger deliveries list their outcome plan here first and run after you confirm.')}</p>}
+    </article> : <p className="task-outcome-empty">{text('需要拆解的交付会先在这里列出成果计划，确认后按顺序执行。', 'Larger deliveries list their outcome plan here first and run after you confirm.')}</p>}
     {detail && shown === 'graph' && <OutcomeDetail m={detail} task={task} zh={zh} busy={busy || active} answerGate={actions.answerGate} close={() => setSelected('')} />}
     {hasOutputs && <DeliverablesSection task={task} zh={zh} nodeIDs={ids} />}
     {/* 用户确认的检查要等成果全部完成后再确认，避免在交付前误点通过。 */}

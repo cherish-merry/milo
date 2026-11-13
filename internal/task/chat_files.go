@@ -248,7 +248,7 @@ func copyToWorkspace(ctx context.Context, ex executor.Executor, source, dir, nam
 }
 
 // chatFilesNote 告诉 Agent 本条消息附带的文件已保存在哪里；用户原文保持不变。
-func chatFilesNote(store *prompt.PromptStore, files []ChatFile, locale string) string {
+func chatFilesNote(store *prompt.PromptStore, files []ChatFile) string {
 	if len(files) == 0 {
 		return ""
 	}
@@ -256,11 +256,7 @@ func chatFilesNote(store *prompt.PromptStore, files []ChatFile, locale string) s
 	for _, file := range files {
 		lines = append(lines, fmt.Sprintf("- `%s` (%s)", file.Path, humanBytes(file.Size)))
 	}
-	key := "chat_files"
-	if strings.HasPrefix(strings.ToLower(locale), "en") {
-		key = "chat_files_en"
-	}
-	return prompt.Text(store, key, "files", strings.Join(lines, "\n"))
+	return prompt.Text(store, "turn_notes", "files", strings.Join(lines, "\n"))
 }
 
 func humanBytes(n int64) string {

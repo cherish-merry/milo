@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/runner"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -51,7 +52,35 @@ func (s *Service) startSuggestedTask(w http.ResponseWriter, r *http.Request, t *
 	writeJSON(w, http.StatusCreated, map[string]any{"task": task.TaskProjection(created), "active": s.taskActive(created.ID)})
 }
 
-// saveTaskAsFlow 从一次实际交付沉淀 Flow：任务的成果计划直接变成环节，模板由用户在编辑器里继续修改。
+// draftTaskFlow 处理「沉淀为 Flow」：把「沉淀为 Flow」Prompt 作为系统说明发进当前会话，由 Agent 结合本次
+// 对话从下次使用者的角度起草 Flow；草稿在每轮结束时由运行时校验并存成 Flow（见 task.CollectFlowDraft）。
+func (s *Service) draftTaskFlow(w http.ResponseWriter, r *http.Request, id string, update bool) {
+	if s.taskActive(id) {
+		writeError(w, http.StatusConflict, errors.New("任务正在执行，等这一轮结束后再沉淀为 Flow"))
+		return
+	}
+	title := "沉淀为 Flow"
+	if runner.ResolveLocale(r.Header.Get("Accept-Language")) == "en" {
+		title = "Save as Flow"
+	}
+	event := &task.AutonomousEvent{Kind: "user", Origin: &task.EventOrigin{Kind: "system", Title: title}}
+	err := s.startTaskRun(r, id, event, func(t *task.Task) error {
+		text, err := s.Store.RequestFlowDraft(t, update, s.runtimePrompts())
+		event.Text = text
+		return err
+	})
+	if err != nil {
+		status := startErrorStatus(err)
+		if errors.Is(err, task.ErrNoPlanToDraft) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err)
+		return
+	}
+	s.writeTaskSnapshot(w, id, nil)
+}
+
+// saveTaskAsFlow 不经 Agent，直接把任务的成果计划转成环节：Agent 不可用时的兜底，模板由用户在编辑器里继续修改。
 func (s *Service) saveTaskAsFlow(w http.ResponseWriter, t *task.Task) {
 	if len(t.Plan) == 0 {
 		writeError(w, http.StatusConflict, errors.New("任务还没有成果计划，无法沉淀为 Flow"))

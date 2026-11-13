@@ -78,7 +78,7 @@ func (f *Store) SaveFlow(spec FlowSpec) error {
 
 // expectedRevision 使目录编辑在所有不可变修订写入器共用的跨进程锁保护下进行比较并交换。
 func (f *Store) saveFlow(spec FlowSpec, expectedRevision *int) error {
-	// 本地库只存环节格式；早期模板（导入、FlowHub 安装）在这里一次转好。
+	// 本地库只存环节格式；早期模板（导入、MiloHub 安装）在这里一次转好。
 	spec = spec.Normalized()
 	if err := spec.Validate(); err != nil {
 		return err

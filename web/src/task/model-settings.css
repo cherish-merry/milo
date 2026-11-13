@@ -18,3 +18,10 @@
 .model-settings-dialog :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .model-settings-dialog .model-settings-error{color:var(--milo-danger);background:var(--milo-danger-soft);border:1px solid var(--milo-danger-line);border-radius:6px;padding:12px 12px}
 @media(max-width:600px){.model-settings-dialog{padding:20px}.model-settings-dialog input:not([type=checkbox]),.model-settings-dialog select,.model-settings-dialog button{min-height:44px}}
+
+/* 连接推理服务：地址 + 下一步，按服务端的认证方式显示 Google 登录或令牌 */
+.inference-url-row{display:flex;gap:var(--milo-space-2);align-items:stretch}
+.inference-url-row input{flex:1;min-width:0}
+.inference-url-row button{flex:none}
+.model-settings-dialog .account-signin p{margin:0}
+.model-settings-dialog p.inference-or{margin:var(--milo-space-5) 0 0;text-align:center;font-size:var(--milo-fs-sm)}
