@@ -33,7 +33,7 @@ jobs:
       - name: Build installer
         shell: pwsh
         env:
-          MILO_FLOWHUB_URL: ${{ vars.MILO_FLOWHUB_URL }}
+          MILO_MILOHUB_URL: ${{ vars.MILO_MILOHUB_URL }}
           MILO_SERVER_URL: ${{ vars.MILO_SERVER_URL }}
         run: ./scripts/package-windows.ps1 -Arch ${{ inputs.arch }}
       - uses: actions/upload-artifact@v4

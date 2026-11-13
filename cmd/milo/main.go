@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/milo-dev/milo/internal/datadir"
 	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/server"
 	"github.com/milo-dev/milo/internal/webui"
@@ -106,7 +107,7 @@ type serverOptions struct {
 func serve(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	debugPrompts := fs.Bool("debug-prompts", true, "enable local prompt viewing and live editing")
-	data := fs.String("data", ".milo-data", "data directory")
+	data := fs.String("data", defaultDataDir(), "data directory (development override), defaults to ~/.milo")
 	open := fs.Bool("open", false, "open the bundled interface in the default browser")
 	port := fs.Int("port", 8766, "listen port, 0 picks a free one")
 	project := fs.String("project", ".", "project root")
@@ -131,12 +132,17 @@ func serve(args []string, out io.Writer) error {
 }
 
 func runServer(opts serverOptions, out io.Writer) error {
-	dataDir, err := filepath.Abs(opts.dataDir)
+	baseDir, err := filepath.Abs(opts.dataDir)
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(dataDir, 0o700); err != nil {
+	if err = os.MkdirAll(baseDir, 0o700); err != nil {
 		return err
+	}
+	// opts.dataDir 是默认数据目录；在设置里换过目录时，这里按记下的指向改用新目录。
+	dataDir, dataDirWarning := datadir.Resolve(baseDir)
+	if dataDirWarning != "" {
+		fmt.Fprintf(out, "Milo: %s\n", dataDirWarning)
 	}
 	projectRoot, err := filepath.Abs(opts.projectRoot)
 	if err != nil {
@@ -164,6 +170,7 @@ func runServer(opts serverOptions, out io.Writer) error {
 	}
 	defer release()
 	service := server.New(dataDir, projectRoot)
+	service.BaseDir, service.DataDirWarning = baseDir, dataDirWarning
 	if opts.desktop {
 		service.Desktop = true
 		service.Activate = func() { fmt.Fprintln(out, server.ActivateWindowLine) }
@@ -270,4 +277,12 @@ func rootHandler(service *server.Service) http.Handler {
 	mux.Handle("/healthz", api)
 	mux.Handle("/", webui.Handler())
 	return mux
+}
+
+// defaultDataDir 是 serve 的默认数据目录 ~/.milo；取不到主目录时退回当前目录下的 .milo-data。
+func defaultDataDir() string {
+	if dir, err := datadir.Default(); err == nil {
+		return dir
+	}
+	return ".milo-data"
 }

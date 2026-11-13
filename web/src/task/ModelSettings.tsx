@@ -60,7 +60,8 @@ export function ModelSettingsDialog({ config, zh, close, saved }: { config: Mode
           <label htmlFor={`${id}-key`}>API key</label><input id={`${id}-key`} type="password" value={apiKey} onChange={event => { setApiKey(event.target.value); setClearKey(false) }} placeholder={config.has_api_key ? (zh ? '已保存；留空保留' : 'Saved; leave blank to keep') : (zh ? '输入 API key' : 'Enter API key')} autoComplete="new-password" spellCheck={false} aria-describedby={`${id}-key-help`} />
           <p id={`${id}-key-help`}>{zh ? '密钥仅写入服务端，不会回显或保存在浏览器中。' : 'Keys are write-only: never returned or saved in browser storage.'}</p>
         </>}
-        <label htmlFor={`${id}-model`}>{zh ? '模型（可选）' : 'Model (optional)'}</label><input id={`${id}-model`} value={model} onChange={event => setModel(event.target.value)} autoComplete="off" spellCheck={false} />
+        <label htmlFor={`${id}-model`}>{zh ? '模型（可选）' : 'Model (optional)'}</label><input id={`${id}-model`} value={model} onChange={event => setModel(event.target.value)} autoComplete="off" spellCheck={false} aria-describedby={native ? undefined : `${id}-model-help`} />
+        {!native && <p id={`${id}-model-help`}>{zh ? `自定义连接只用于这里填的模型${config.runtime === 'claude-code' ? '（留空时用于默认模型）' : ''}；模型菜单里的其他模型仍走本机 ${runtimeNames[config.runtime]} 配置。` : `The custom connection is used only for this model${config.runtime === 'claude-code' ? ' (or the default model when blank)' : ''}; other models in the menu keep using ${runtimeNames[config.runtime]}'s own config.`}</p>}
         {config.has_api_key && <label className="model-clear-key"><input type="checkbox" checked={native || clearKey} disabled={native} onChange={event => { setClearKey(event.target.checked); if (event.target.checked) setApiKey('') }} />{zh ? '清除已保存的 API key' : 'Clear stored API key'}</label>}
       </fieldset>
       {error && <p role="alert" className="model-settings-error">{error}</p>}

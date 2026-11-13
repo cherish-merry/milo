@@ -2,9 +2,13 @@ package runner
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -19,7 +23,7 @@ type codexRPCMessage struct {
 
 // invokeCodexPermission uses Codex app-server's bidirectional JSON-RPC protocol.
 // Approval answers are one-shot only; imagePaths 由调用方写在工作区外的临时目录。
-func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, binary, workspace, session, prompt, model, outputSchema, permissionMode string, resume bool, imagePaths []string, observe func(AgentProgress), approve ProviderPermissionHandler) (AgentResponse, []byte, error) {
+func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, binary, workspace, session, prompt, model, effort, outputSchema, permissionMode string, resume bool, imagePaths []string, observe func(AgentProgress), approve ProviderPermissionHandler, inbox *TurnInbox) (AgentResponse, []byte, error) {
 	if approve == nil {
 		return AgentResponse{}, nil, errors.New("permission handler is required")
 	}
@@ -47,13 +51,112 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 	sendRequest := func(send func(any) error, id int, method string, params any) error {
 		return send(map[string]any{"id": id, "method": method, "params": params})
 	}
+	// 追加消息经 turn/steer 送进正在执行的这一轮。请求 ID 从 steerBaseID 起编号，应答交给等待中的 steer；
+	// Codex 把消息插进这一轮时会发出带 clientId 的 userMessage 条目，unread 里留下的就是这一轮没读到的。
+	const steerBaseID = 100
+	var steerMu sync.Mutex
+	var sendInput func(any) error
+	var turnID, steerScratch string
+	steerID, steerOpen := steerBaseID, false
+	steerReplies := map[string]chan error{}
+	var unread []string
+	finished := make(chan struct{})
+	defer func() {
+		inbox.Close()
+		close(finished)
+		if steerScratch != "" {
+			_ = os.RemoveAll(steerScratch)
+		}
+	}()
+	markRead := func(clientID string) bool {
+		for i, id := range unread {
+			if id == clientID {
+				unread = append(unread[:i], unread[i+1:]...)
+				return true
+			}
+		}
+		return false
+	}
+	steer := func(input TurnInput) error {
+		if err := validateReplayImages(input.Images); err != nil {
+			return err
+		}
+		steerMu.Lock()
+		if !steerOpen {
+			steerMu.Unlock()
+			return ErrTurnNotSteerable
+		}
+		items := []any{map[string]any{"type": "text", "text": input.Text}}
+		for i, image := range input.Images {
+			if steerScratch == "" {
+				dir, err := os.MkdirTemp("", "milo-codex-steer-")
+				if err != nil {
+					steerMu.Unlock()
+					return err
+				}
+				steerScratch = dir
+			}
+			data, _ := base64.StdEncoding.Strict().DecodeString(image.Data) // 已完整校验。
+			extension := ".png"
+			if image.MediaType == "image/jpeg" {
+				extension = ".jpg"
+			}
+			path := filepath.Join(steerScratch, input.ID+"-"+strconv.Itoa(i+1)+extension)
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				steerMu.Unlock()
+				return err
+			}
+			items = append(items, map[string]any{"type": "localImage", "path": path})
+		}
+		steerID++
+		id := strconv.Itoa(steerID)
+		reply := make(chan error, 1)
+		steerReplies[id] = reply
+		unread = append(unread, input.ID)
+		err := sendRequest(sendInput, steerID, "turn/steer", map[string]any{"threadId": response.SessionID, "expectedTurnId": turnID, "clientUserMessageId": input.ID, "input": items})
+		steerMu.Unlock()
+		if err == nil {
+			select {
+			case err = <-reply:
+			case <-finished:
+				err = ErrTurnNotSteerable
+			case <-time.After(15 * time.Second):
+				err = errors.New("codex did not answer the steer request")
+			}
+		}
+		if err != nil {
+			steerMu.Lock()
+			delete(steerReplies, id)
+			markRead(input.ID)
+			steerMu.Unlock()
+		}
+		return err
+	}
 	receive := func(processCtx context.Context, send func(any) error, line []byte) error {
 		if line == nil {
+			steerMu.Lock()
+			sendInput = send
+			steerMu.Unlock()
 			return sendRequest(send, 1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "milo", "version": "1"}})
 		}
 		var message codexRPCMessage
 		if err := json.Unmarshal(line, &message); err != nil {
 			return fmt.Errorf("invalid codex app-server protocol: %w", err)
+		}
+		if len(message.ID) > 0 && message.Method == "" {
+			steerMu.Lock()
+			reply := steerReplies[requestID(message.ID)]
+			delete(steerReplies, requestID(message.ID))
+			steerMu.Unlock()
+			if reply != nil {
+				// 追加消息被拒（例如这一轮刚好结束）只影响这条消息，由调用方改为下一轮再发。
+				if len(message.Error) > 0 && string(message.Error) != "null" {
+					reply <- fmt.Errorf("codex turn/steer: %s", codexError(message.Error))
+				} else {
+					reply <- nil
+				}
+				return nil
+			}
 		}
 		if len(message.Error) > 0 && string(message.Error) != "null" {
 			return fmt.Errorf("codex app-server: %s", codexError(message.Error))
@@ -94,6 +197,10 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 					observe(AgentProgress{Kind: "session", SessionID: value.Thread.ID, Summary: "Codex session started"})
 				}
 				params := map[string]any{"threadId": value.Thread.ID, "input": inputs, "approvalPolicy": approvalPolicy, "approvalsReviewer": reviewer}
+				// 思考强度按轮次生效，优先于 Codex 配置里的 model_reasoning_effort。
+				if effort != "" {
+					params["effort"] = effort
+				}
 				if outputSchema != "" {
 					var schema any
 					if err := json.Unmarshal([]byte(outputSchema), &schema); err != nil {
@@ -107,6 +214,17 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 					return errors.New("codex turn started before thread")
 				}
 				turnStarted = true
+				var value struct {
+					Turn struct {
+						ID string `json:"id"`
+					} `json:"turn"`
+				}
+				if json.Unmarshal(message.Result, &value) == nil && value.Turn.ID != "" {
+					steerMu.Lock()
+					turnID, steerOpen = value.Turn.ID, true
+					steerMu.Unlock()
+					inbox.Open(steer)
+				}
 			}
 			return nil
 		}
@@ -174,6 +292,37 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 			// 其余服务端请求必须立即应答，否则 app-server 会一直等到整轮超时。
 			return send(codexServerRequestReply(message.ID, message.Method))
 		}
+		if message.Method == "thread/tokenUsage/updated" && observe != nil {
+			var p struct {
+				TokenUsage struct {
+					Last struct {
+						InputTokens  int `json:"inputTokens"`
+						OutputTokens int `json:"outputTokens"`
+					} `json:"last"`
+					ModelContextWindow int `json:"modelContextWindow"`
+				} `json:"tokenUsage"`
+			}
+			// last 是最近一次模型调用：输入（已含缓存）加输出，就是这次调用之后的上下文大小。
+			if json.Unmarshal(message.Params, &p) == nil && p.TokenUsage.Last.InputTokens > 0 {
+				observe(AgentProgress{Kind: "context", ContextUsed: p.TokenUsage.Last.InputTokens + p.TokenUsage.Last.OutputTokens, ContextWindow: p.TokenUsage.ModelContextWindow})
+			}
+		}
+		if message.Method == "item/started" || message.Method == "item/completed" {
+			var p struct {
+				Item struct {
+					Type     string
+					ClientID string `json:"clientId"`
+				} `json:"item"`
+			}
+			if json.Unmarshal(message.Params, &p) == nil && p.Item.Type == "userMessage" && p.Item.ClientID != "" {
+				steerMu.Lock()
+				read := markRead(p.Item.ClientID)
+				steerMu.Unlock()
+				if read {
+					inbox.Read(p.Item.ClientID)
+				}
+			}
+		}
 		if message.Method == "item/completed" {
 			var p struct {
 				Item struct {
@@ -202,6 +351,10 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 			if err := json.Unmarshal(message.Params, &p); err != nil || p.Turn.Status == "" {
 				return errors.New("codex app-server returned an incomplete turn completion event")
 			}
+			steerMu.Lock()
+			steerOpen = false
+			steerMu.Unlock()
+			inbox.Close()
 			mu.Lock()
 			for _, cancel := range pending {
 				cancel()
@@ -212,7 +365,10 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 				if detail == "" {
 					detail = p.Turn.Status
 				}
-				return fmt.Errorf("codex turn %s: %s", p.Turn.Status, codexEnvironmentGuidance(detail))
+				if name := codexMissingVariable(detail); name != "" {
+					return &MissingEnvironmentError{Name: name}
+				}
+				return fmt.Errorf("codex turn %s: %s", p.Turn.Status, detail)
 			}
 			return errClaudeTurnComplete
 		}
@@ -225,6 +381,10 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 	}
 	mu.Unlock()
 	workers.Wait()
+	steerMu.Lock()
+	steerOpen = false
+	response.Unconsumed = append([]string(nil), unread...)
+	steerMu.Unlock()
 	if err != nil {
 		return response, stderr, err
 	}

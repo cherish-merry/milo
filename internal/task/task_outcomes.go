@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/milo-dev/milo/internal/prompt"
 )
 
 // TaskCheck 是任务的交付检查（质量门）。它与成果节点分开：成果回答“用户得到什么”，
@@ -113,130 +111,6 @@ func (t *Task) PlanState() string {
 		}
 	}
 	return PlanDone
-}
-
-// maxNodesPerTurn 限制一轮连续交付的成果数：批次太大时单轮过长，出错重来的代价也更高。
-const maxNodesPerTurn = 4
-
-// readyNodes 选出本轮可以连续交付的成果：优先把所有进行中的节点接着做完，
-// 否则取依赖都已满足的待执行节点。批次内的节点彼此没有依赖：支持子 Agent 的运行时由父 Agent
-// 并行派发、再逐个收尾，否则在同一轮里顺序完成，都省掉每个成果重新建立上下文的开销。
-func (t *Task) readyNodes(limit int) []MilestoneUpdate {
-	finished := map[string]bool{}
-	// 一个环节可以拆成几个成果；环节下还有没完成的成果时，它下游环节的成果不开始。
-	unfinishedRefs := map[string]bool{}
-	for _, node := range t.Plan {
-		finished[node.ID] = NodeFinished(node.Status)
-		if !finished[node.ID] && node.ReferenceNodeID != "" {
-			unfinishedRefs[node.ReferenceNodeID] = true
-		}
-	}
-	upstream := t.referenceUpstream()
-	var running, ready []MilestoneUpdate
-	for _, node := range t.Plan {
-		switch normalizedStatus(node.Status) {
-		case NodeInProgress, "running":
-			running = append(running, node)
-		case NodePending:
-			blocked := false
-			for _, dependency := range node.DependsOn {
-				if !finished[dependency] {
-					blocked = true
-					break
-				}
-			}
-			for ref := range upstream[node.ReferenceNodeID] {
-				if unfinishedRefs[ref] {
-					blocked = true
-					break
-				}
-			}
-			if !blocked {
-				ready = append(ready, node)
-			}
-		}
-	}
-	// 上一轮没做完的成果优先，避免未完成的工作被新成果挤到后面。
-	if len(running) > 0 {
-		ready = running
-	}
-	if limit > 0 && len(ready) > limit {
-		ready = ready[:limit]
-	}
-	return ready
-}
-
-// referenceUpstream 返回参考 Flow 中每个环节的全部上游环节（沿连线向前）。
-// 跳过的环节没有成果，但它更前面的环节仍然算上游。
-func (t *Task) referenceUpstream() map[string]map[string]bool {
-	result := map[string]map[string]bool{}
-	if t.FlowReference == nil {
-		return result
-	}
-	direct := map[string][]string{}
-	for _, node := range t.FlowReference.Nodes {
-		direct[node.ID] = node.DependsOn
-	}
-	var walk func(id string, into map[string]bool)
-	walk = func(id string, into map[string]bool) {
-		for _, dep := range direct[id] {
-			if !into[dep] {
-				into[dep] = true
-				walk(dep, into)
-			}
-		}
-	}
-	for id := range direct {
-		into := map[string]bool{}
-		walk(id, into)
-		delete(into, id)
-		result[id] = into
-	}
-	return result
-}
-
-// TaskStep 是 Milo 调度的一轮执行：一批彼此无依赖的成果节点，或成果全部完成后的交付检查。
-type TaskStep struct {
-	Kind string // node 或 checks
-	// NodeID 是批次中的第一个成果，用于调度去重和本轮事件归属。
-	NodeID  string
-	NodeIDs []string
-	Name    string
-	Prompt  string
-}
-
-const TaskChecksStep = "checks"
-
-// NextTaskStep 返回下一轮调度；计划待确认、成果等待用户或全部完成时返回 nil。
-func NextTaskStep(store *prompt.PromptStore, t *Task) *TaskStep {
-	if t == nil || len(t.Plan) == 0 {
-		return nil
-	}
-	if state := t.PlanState(); state == PlanProposed || state == PlanBlocked {
-		return nil
-	}
-	if nodes := t.readyNodes(maxNodesPerTurn); len(nodes) > 0 {
-		ids, names := make([]string, len(nodes)), make([]string, len(nodes))
-		for i, node := range nodes {
-			ids[i], names[i] = node.ID, milestoneName(node)
-		}
-		return &TaskStep{Kind: "node", NodeID: ids[0], NodeIDs: ids, Name: strings.Join(names, "、"), Prompt: TaskNodesPrompt(store, t, nodes)}
-	}
-	for _, node := range t.Plan {
-		if !NodeFinished(node.Status) {
-			return nil
-		}
-	}
-	var pending []TaskCheck
-	for _, check := range t.Checks {
-		if normalizedStatus(check.Status) == CheckPending && check.Owner != CheckOwnerUser {
-			pending = append(pending, check)
-		}
-	}
-	if len(pending) == 0 {
-		return nil
-	}
-	return &TaskStep{Kind: TaskChecksStep, NodeID: TaskChecksStep, Name: "交付检查", Prompt: TaskChecksPrompt(store, pending)}
 }
 
 func milestoneName(m MilestoneUpdate) string {
@@ -403,42 +277,6 @@ func setEntryString(entry map[string]json.RawMessage, key, value string) {
 	entry[key] = encoded
 }
 
-var ErrNoProposedPlan = errors.New("there is no proposed plan to approve")
-
-// ApproveTaskPlan 把待确认的成果改为待执行。用户确认是唯一入口：按钮或在对话中确认。
-func (f *Store) ApproveTaskPlan(t *Task) error {
-	return f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error {
-		count, err := editDocumentList(fields, "plan", func(entry map[string]json.RawMessage) bool {
-			if normalizedStatus(entryString(entry, "status")) != NodeProposed {
-				return false
-			}
-			setEntryString(entry, "status", NodePending)
-			return true
-		})
-		if err != nil {
-			return err
-		}
-		if count == 0 {
-			return ErrNoProposedPlan
-		}
-		return nil
-	})
-}
-
-// StartTaskNode 在调度一轮前把节点标为进行中，界面立刻看到真实的当前成果。
-func (f *Store) StartTaskNode(t *Task, id string) error {
-	return f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error {
-		_, err := editDocumentList(fields, "plan", func(entry map[string]json.RawMessage) bool {
-			if entryString(entry, "id") != id || normalizedStatus(entryString(entry, "status")) == NodeInProgress {
-				return false
-			}
-			setEntryString(entry, "status", NodeInProgress)
-			return true
-		})
-		return err
-	})
-}
-
 var ErrUnknownCheck = errors.New("unknown delivery check")
 
 // SetTaskCheck 记录用户对交付检查的确认。Agent 负责的检查同样允许用户改判（例如人工跳过）。
@@ -465,23 +303,6 @@ func (f *Store) SetTaskCheck(t *Task, id, status, note string) error {
 		}
 		return nil
 	})
-}
-
-// ConsumeExecuteSignal 读取并清除 Agent 写入的 "execute": true。
-// 这是对话轮次请求 Milo 开始或继续逐节点执行的唯一信号。
-func (f *Store) ConsumeExecuteSignal(t *Task) (bool, error) {
-	fields, err := taskDocumentObject(t.Document)
-	if err != nil {
-		return false, nil
-	}
-	var signal bool
-	if json.Unmarshal(fields["execute"], &signal) != nil || !signal {
-		if _, present := fields["execute"]; present {
-			return false, f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error { delete(fields, "execute"); return nil })
-		}
-		return false, nil
-	}
-	return true, f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error { delete(fields, "execute"); return nil })
 }
 
 // DismissNewTask 清除另开任务的建议（用户已另开任务或决定留在本任务）。

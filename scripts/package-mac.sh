@@ -6,10 +6,10 @@
 #   MILO_SIGN_IDENTITY   Developer ID 签名身份，缺省使用 ad-hoc 签名
 #   MILO_NOTARY_PROFILE  notarytool 钥匙串配置名，设置后提交公证并装订
 #   MILO_OUT_DIR         输出目录，默认 build/
-#   MILO_FEISHU_APP_ID / MILO_FEISHU_APP_SECRET
-#                          可选：内置你自己的飞书应用，用户只需扫码授权；不设置时复用本机应用或引导用户注册。凭据不进代码仓库
-#   MILO_FLOWHUB_URL     内置 FlowHub 地址，FlowHub 上的 Flow 和技能从这里安装；
-#                          不设置时用户需先在设置里填写 FlowHub 地址
+#   MILO_MILOHUB_URL     内置 MiloHub 地址，MiloHub 上的 Flow 和技能从这里安装；
+#                          不设置时用户需先在设置里填写 MiloHub 地址
+#   MILO_SERVER_URL      默认的团队推理服务地址，用户连接推理服务时预先填好；是否需要登录由服务端决定
+# 飞书应用的 App ID / App Secret 是用户自己的本地数据，不打进安装包。
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,18 +56,13 @@ mkdir -p "$binaries" "$out_dir"
 # 构建标识写进 sidecar，client.log 每次启动的标题行会带上它。
 ldflags="-s -w -X main.buildVersion=$version-$revision"
 pkg="github.com/milo-dev/milo/internal/server"
-if [[ -n "${MILO_FEISHU_APP_ID:-}" && -n "${MILO_FEISHU_APP_SECRET:-}" ]]; then
-  ldflags+=" -X $pkg.builtinFeishuAppID=$MILO_FEISHU_APP_ID -X $pkg.builtinFeishuAppSecret=$MILO_FEISHU_APP_SECRET"
-fi
-if [[ -n "${MILO_FLOWHUB_URL:-}" ]]; then
-  ldflags+=" -X $pkg.builtinFlowHubURL=$MILO_FLOWHUB_URL"
+if [[ -n "${MILO_MILOHUB_URL:-}" ]]; then
+  ldflags+=" -X $pkg.builtinMiloHubURL=$MILO_MILOHUB_URL"
 else
-  echo "警告：未设置 MILO_FLOWHUB_URL，用户需先在设置里填写 FlowHub 地址才能安装 FlowHub 技能" >&2
+  echo "警告：未设置 MILO_MILOHUB_URL，用户需先在设置里填写 MiloHub 地址才能安装 MiloHub 技能" >&2
 fi
 if [[ -n "${MILO_SERVER_URL:-}" ]]; then
   ldflags+=" -X $pkg.builtinServerURL=$MILO_SERVER_URL"
-else
-  echo "提示：未设置 MILO_SERVER_URL，客户端不需要登录，推理服务由用户在设置里自行连接" >&2
 fi
 for pair in arm64:aarch64 amd64:x86_64; do
   CGO_ENABLED=0 GOOS=darwin GOARCH="${pair%%:*}" go build -tags miloui -trimpath \
@@ -95,8 +90,8 @@ Milo 本地测试客户端 $version ($revision)
    Claude Code: https://code.claude.com/docs/en/setup  之后运行 claude auth login
    或 Codex CLI，安装后完成登录。
 4. 连接飞书：在"插件 > 连接器"里点飞书 →"安装并连接"，会从飞书官方下载命令行工具（只需一次），
-   然后用飞书扫码授权自己的账号。技能可以在"插件 > 技能 > FlowHub"里直接安装。
-5. 数据与日志目录：~/Library/Application Support/Milo
+   然后用飞书扫码授权自己的账号。技能可以在"插件 > 技能 > MiloHub"里直接安装。
+5. 数据与日志目录：~/.milo（可在 设置 → 通用 → 数据目录 里更换，重新打开 Milo 后生效）
    反馈问题时请附上该目录下的 client.log。
 TXT
 ln -s /Applications "$stage/Applications"

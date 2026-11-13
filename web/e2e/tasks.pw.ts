@@ -75,8 +75,10 @@ for (const width of [1440, 390]) test(`task-first no-template lifecycle and isol
  await page.screenshot({ path: info.outputPath('task-plan-evidence.png') }); await expect(page.getByRole('complementary',{name:'Task workspace'})).toBeVisible()
  await page.getByRole('radio', { name: 'Web', exact: true }).check(); await page.getByRole('button', { name: 'Submit & continue' }).click()
  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible(); await page.getByRole('textbox').fill('Editable while working')
- await page.getByRole('button', { name: 'Stop', exact: true }).click(); await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
- await expect(page.getByRole('textbox')).toHaveValue('Editable while working'); await page.reload(); await expect(page.getByText('I inspected the source. Please choose a target.')).toBeVisible()
+ // 执行中有内容时只有插话发送一个按钮；清空后回到停止。
+ await expect(page.getByRole('button', { name: 'Send to the running agent', exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+ await page.getByRole('textbox').fill(''); await page.getByRole('button', { name: 'Stop', exact: true }).click(); await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+ await page.reload(); await expect(page.getByText('I inspected the source. Please choose a target.')).toBeVisible()
  await page.getByRole('textbox').fill('Continue with this image'); await page.getByRole('textbox').evaluate(el => { const canvas = document.createElement('canvas'); canvas.width = 2; canvas.height = 2; canvas.toBlob(blob => { const clipboardData = new DataTransfer(); clipboardData.items.add(new File([blob!], 'reference.png', { type: 'image/png' })); el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData })) }) })
  await expect(page.getByRole('button', { name: 'Remove image 1' })).toBeVisible(); await page.getByRole('button', { name: 'Send', exact: true }).click(); await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
  await page.screenshot({ path: info.outputPath('task-chat-resumed.png') })

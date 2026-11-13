@@ -60,7 +60,7 @@ type FlowSource struct {
 	Digest    string `json:"digest" yaml:"digest"`
 }
 
-// MarshalPackageJSON returns the canonical bytes covered by a FlowHub package
+// MarshalPackageJSON returns the canonical bytes covered by a MiloHub package
 // digest. Registry provenance is intentionally excluded from package content.
 func MarshalPackageJSON(spec FlowSpec) ([]byte, error) {
 	spec.Source = nil

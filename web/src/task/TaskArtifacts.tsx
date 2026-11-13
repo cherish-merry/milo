@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, Download, ExternalLink, FileText, Link2, MonitorPlay, Package, X } from 'lucide-react'
-import { API_URL } from '../api'
+import { AlertTriangle, ExternalLink, FileText, FolderOpen, Link2, LoaderCircle, MonitorPlay, Package, SquareArrowOutUpRight, X } from 'lucide-react'
+import { API_URL, ApiError } from '../api'
+import { taskAPI } from './api'
 import { ArtifactDocument, boundedText } from './ArtifactDocument'
 import type { Task, TaskArtifact, TaskOutput } from './model'
 
@@ -19,6 +20,33 @@ export function taskArtifactFormat(name: string): TaskArtifactFormat {
   if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return 'image'
   if (/\.(txt|json|csv|log|ya?ml)$/i.test(name)) return 'text'
   return 'unsupported'
+}
+
+// 产出是本机文件：交给系统默认应用打开，不走浏览器下载。失败原因按产出版本记下，显示在对应行里。
+function useArtifactOpener(taskID: string, zh: boolean) {
+  const [opening, setOpening] = useState(''), [errors, setErrors] = useState<Record<string, string>>({})
+  async function open(artifact: TaskArtifact, reveal = false) {
+    setOpening(artifact.id); setErrors(({ [artifact.id]: _, ...rest }) => rest)
+    try { await taskAPI.openArtifact(taskID, artifact.id, zh ? 'zh-CN' : 'en', reveal) }
+    catch (e) {
+      // 路由不存在时服务端返回纯文本 “404 page not found”：后端还是没有打开接口的旧版本。
+      const stale = e instanceof ApiError && e.status === 404 && /page not found/i.test(e.message)
+      const message = stale ? (zh ? '后端版本过旧，请重新构建并重启 Milo 后再打开' : 'The backend is out of date. Rebuild and restart Milo, then try again.') : (e as Error).message || (zh ? '没能打开文件' : 'Could not open the file')
+      setErrors(current => ({ ...current, [artifact.id]: message }))
+    }
+    finally { setOpening(current => current === artifact.id ? '' : current) }
+  }
+  return { open, opening, errors }
+}
+
+// 用默认应用打开、在访达/资源管理器里显示所在文件夹，两个按钮成对出现。
+function OpenArtifactButtons({ artifact, name, zh, opener, className }: { artifact: TaskArtifact; name: string; zh: boolean; opener: ReturnType<typeof useArtifactOpener>; className?: string }) {
+  const busy = opener.opening === artifact.id
+  const openLabel = zh ? '用默认应用打开' : 'Open with default app', revealLabel = zh ? '打开所在文件夹' : 'Show in folder'
+  return <>
+    <button type="button" className={className} disabled={busy} onClick={() => void opener.open(artifact, true)} aria-label={`${revealLabel} · ${name}`} title={revealLabel}><FolderOpen size={15} /></button>
+    <button type="button" className={className} disabled={busy} onClick={() => void opener.open(artifact)} aria-label={`${openLabel} · ${name}`} title={openLabel}>{busy ? <LoaderCircle size={15} className="spin" /> : <SquareArrowOutUpRight size={15} />}</button>
+  </>
 }
 
 function TextPreview({ url, zh, markdown }: { url: string; zh: boolean; markdown?: boolean }) {
@@ -55,7 +83,7 @@ function PdfPreview({ url, title, zh }: { url: string; title: string; zh: boolea
   return <iframe title={title} src={src} />
 }
 
-function ArtifactPreview({ taskID, artifact, displayName, zh, close }: { taskID: string; artifact: TaskArtifact; displayName: string; zh: boolean; close: () => void }) {
+function ArtifactPreview({ taskID, artifact, displayName, zh, close, opener }: { taskID: string; artifact: TaskArtifact; displayName: string; zh: boolean; close: () => void; opener: ReturnType<typeof useArtifactOpener> }) {
   const url = taskArtifactURL(taskID, artifact.id), format = taskArtifactFormat(artifact.name)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
@@ -63,13 +91,14 @@ function ArtifactPreview({ taskID, artifact, displayName, zh, close }: { taskID:
   }, [close])
   return createPortal(<div className="task-artifact-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <section className="task-artifact-modal" role="dialog" aria-modal="true" aria-label={`${zh ? '预览' : 'Preview'} · ${displayName}`}>
-      <header><strong>{displayName}</strong><div><a href={`${url}?download=1`} download={displayName} aria-label={`${zh ? '下载' : 'Download'} · ${displayName}`}><Download size={16} /></a><button aria-label={`${zh ? '关闭预览' : 'Close preview'} · ${displayName}`} onClick={close}><X size={18} /></button></div></header>
+      <header><strong>{displayName}</strong><div><OpenArtifactButtons artifact={artifact} name={displayName} zh={zh} opener={opener} /><button aria-label={`${zh ? '关闭预览' : 'Close preview'} · ${displayName}`} onClick={close}><X size={18} /></button></div></header>
       <div className="task-artifact-modal-body">
+        {opener.errors[artifact.id] && <p role="alert">{opener.errors[artifact.id]}</p>}
         {format === 'markdown' && <TextPreview key={`${url}:${artifact.sha256}`} url={url} zh={zh} markdown />}
         {format === 'text' && <TextPreview key={`${url}:${artifact.sha256}`} url={url} zh={zh} />}
         {format === 'pdf' && <PdfPreview key={`${url}:${artifact.sha256}`} url={url} title={artifact.name} zh={zh} />}
         {format === 'image' && <img src={url} alt={artifact.name} />}
-        {format === 'unsupported' && <p role="status">{zh ? '此格式无法在线预览，请下载后查看。' : 'This format cannot be previewed here. Download it to view.'}</p>}
+        {format === 'unsupported' && <p role="status">{zh ? '此格式无法在这里预览，请用本机默认应用打开。' : 'This format cannot be previewed here. Open it with the default app.'}</p>}
       </div>
     </section>
   </div>, document.body)
@@ -92,6 +121,7 @@ function safeURL(value?: string) {
 // 产出列表：文件（含版本）、链接、预览地址按真实状态展示；没能归档的产出直接显示原因。
 export function TaskOutputList({ task, outputs, zh, empty }: { task: Task; outputs: TaskOutput[]; zh: boolean; empty?: React.ReactNode }) {
   const [preview, setPreview] = useState<{ artifact: TaskArtifact; name: string }>()
+  const opener = useArtifactOpener(task.id, zh)
   if (!outputs.length) return <>{empty ?? null}</>
   const artifacts = new Map((task.artifacts || []).map(artifact => [artifact.id, artifact]))
   return <ul className="task-output-list">{outputs.map(output => {
@@ -106,9 +136,9 @@ export function TaskOutputList({ task, outputs, zh, empty }: { task: Task; outpu
       const previewable = !artifact.linked && taskArtifactFormat(artifact.name) !== 'unsupported'
       return <li key={output.id} className="task-output">
         {artifact.linked ? <Package size={16} aria-hidden="true" /> : <FileText size={16} aria-hidden="true" />}
-        <div>{previewable ? <button type="button" className="task-output-title" onClick={() => setPreview({ artifact, name })}>{name}</button> : <strong>{name}</strong>}
-          <small>{[formatSize(output.size), versions > 1 ? (zh ? `${versions} 个版本` : `${versions} versions`) : '', artifact.linked && output.path ? output.path : '', output.reason || ''].filter(Boolean).join(' · ')}</small></div>
-        <a className="task-output-action" href={`${taskArtifactURL(task.id, artifact.id)}?download=1`} download={name} aria-label={`${zh ? '下载' : 'Download'} · ${name}`} title={zh ? '下载' : 'Download'}><Download size={15} /></a>
+        <div><button type="button" className="task-output-title" onClick={() => previewable ? setPreview({ artifact, name }) : void opener.open(artifact)}>{name}</button>
+          <small>{opener.errors[artifact.id] || [formatSize(output.size), versions > 1 ? (zh ? `${versions} 个版本` : `${versions} versions`) : '', artifact.linked && output.path ? output.path : '', output.reason || ''].filter(Boolean).join(' · ')}</small></div>
+        <OpenArtifactButtons className="task-output-action" artifact={artifact} name={name} zh={zh} opener={opener} />
       </li>
     }
     if ((output.type === 'link' || output.type === 'preview') && url) return <li key={output.id} className="task-output">
@@ -117,13 +147,14 @@ export function TaskOutputList({ task, outputs, zh, empty }: { task: Task; outpu
       <a className="task-output-action" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${zh ? '打开' : 'Open'} · ${title}`} title={zh ? '打开' : 'Open'}><ExternalLink size={15} /></a>
     </li>
     return <li key={output.id} className="task-output"><FileText size={16} aria-hidden="true" /><div><strong>{title}</strong>{output.text && <small>{output.text}</small>}</div></li>
-  })}{preview && <ArtifactPreview taskID={task.id} artifact={preview.artifact} displayName={preview.name} zh={zh} close={() => setPreview(undefined)} />}</ul>
+  })}{preview && <ArtifactPreview taskID={task.id} artifact={preview.artifact} displayName={preview.name} zh={zh} close={() => setPreview(undefined)} opener={opener} />}</ul>
 }
 
 // 旧版本自动捕获、没有登记为产出的文件，按文件名合并成版本后列出。
 // 带产出 ID 的版本归属于某个登记过的产出：仍登记时由产出列表展示，登记被撤回后就不再是交付物，这里也不显示。
 export function LegacyArtifacts({ task, zh }: { task: Task; zh: boolean }) {
   const [preview, setPreview] = useState<TaskArtifact>()
+  const opener = useArtifactOpener(task.id, zh)
   const latest = new Map<string, { artifact: TaskArtifact; count: number }>()
   for (const artifact of task.artifacts || []) {
     if (artifact.archived === false || artifact.output_id) continue
@@ -131,5 +162,5 @@ export function LegacyArtifacts({ task, zh }: { task: Task; zh: boolean }) {
     latest.set(artifact.name, { artifact: !previous || previous.artifact.created_at < artifact.created_at ? artifact : previous.artifact, count: (previous?.count || 0) + 1 })
   }
   if (!latest.size) return null
-  return <ul className="task-output-list">{[...latest.values()].map(({ artifact, count }) => <li key={artifact.id} className="task-output"><FileText size={16} aria-hidden="true" /><div><button type="button" className="task-output-title" onClick={() => setPreview(artifact)}>{artifact.name}</button><small>{[formatSize(artifact.size), count > 1 ? (zh ? `${count} 个版本` : `${count} versions`) : ''].filter(Boolean).join(' · ')}</small></div><a className="task-output-action" href={`${taskArtifactURL(task.id, artifact.id)}?download=1`} download={artifact.name} aria-label={`${zh ? '下载' : 'Download'} · ${artifact.name}`}><Download size={15} /></a></li>)}{preview && <ArtifactPreview taskID={task.id} artifact={preview} displayName={preview.name} zh={zh} close={() => setPreview(undefined)} />}</ul>
+  return <ul className="task-output-list">{[...latest.values()].map(({ artifact, count }) => <li key={artifact.id} className="task-output"><FileText size={16} aria-hidden="true" /><div><button type="button" className="task-output-title" onClick={() => taskArtifactFormat(artifact.name) !== 'unsupported' ? setPreview(artifact) : void opener.open(artifact)}>{artifact.name}</button><small>{opener.errors[artifact.id] || [formatSize(artifact.size), count > 1 ? (zh ? `${count} 个版本` : `${count} versions`) : ''].filter(Boolean).join(' · ')}</small></div><OpenArtifactButtons className="task-output-action" artifact={artifact} name={artifact.name} zh={zh} opener={opener} /></li>)}{preview && <ArtifactPreview taskID={task.id} artifact={preview} displayName={preview.name} zh={zh} close={() => setPreview(undefined)} opener={opener} />}</ul>
 }

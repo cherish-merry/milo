@@ -23,8 +23,10 @@ type MilestoneUpdate struct {
 	Summary             string          `json:"summary"`
 	Result              json.RawMessage `json:"result,omitempty"`
 	Evidence            []string        `json:"evidence"`
-	// Gate 由 Milo 写入：user 表示这个环节由用户完成，approval 表示执行前等用户授权。
-	Gate string `json:"gate,omitempty"`
+	// Gate 与 Unapproved 只在投影里按参考 Flow 计算，供界面展示（见 projectGates）：Gate 为 user 表示等用户完成，
+	// approval 表示等用户授权；Unapproved 表示需要授权的成果没等授权就开始或完成了。
+	Gate       string `json:"gate,omitempty"`
+	Unapproved bool   `json:"unapproved,omitempty"`
 }
 
 type RunProposal struct {
@@ -51,12 +53,16 @@ type AutonomousEvent struct {
 	Session          string                `json:"session,omitempty"`
 	Progress         *runner.AgentProgress `json:"progress,omitempty"`
 	Proposal         *RunProposal          `json:"proposal,omitempty"`
-	// NodeID 标记由 Milo 调度的成果节点轮次及其代码变更。
+	// NodeID 标记代码变更归属的成果（早期版本还用它标记 Milo 调度的成果轮次）。
 	NodeID  string       `json:"node_id,omitempty"`
 	Changes *TaskChanges `json:"changes,omitempty"`
 	// Origin 标记自动化等非用户亲手发出的消息；CostUSD 记在每轮的结束事件上（运行器报告时）。
 	Origin  *EventOrigin `json:"origin,omitempty"`
 	CostUSD float64      `json:"cost_usd,omitempty"`
+	// Steered 标记执行中送进正在进行的那一轮的用户消息（见 TaskInbox）。
+	Steered bool `json:"steered,omitempty"`
+	// Ref 是 steer_read 事件指向的那条追加消息的 seq：Agent 已在这一轮里读到它。
+	Ref int `json:"ref,omitempty"`
 }
 
 // TextList 接受字符串数组，也接受 Agent 偶尔写成的单个字符串，避免一处格式偏差让整份计划无法读取。

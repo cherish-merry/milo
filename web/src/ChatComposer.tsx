@@ -40,7 +40,7 @@ function readImage(file: File): Promise<ChatImage> {
 }
 
 export type ComposerFlow = { selected?: Pick<FlowSummary, 'id' | 'name'> & { version?: string }; choose?: (flow?: Pick<FlowSummary, 'id' | 'name'>) => void; refresh?: () => void }
-export function ChatComposer({ conversationId, send, streaming, queueWhileStreaming = false, blocked = false, stop, flow, runtimeControl, modelControl, workspaceControl, permissionControl, connectorControl }: { queueWhileStreaming?: boolean; workspaceControl?: React.ReactNode; permissionControl?: React.ReactNode; connectorControl?: React.ReactNode; modelControl?: React.ReactNode; runtimeControl?: React.ReactNode; conversationId?: string; send: (text: string, images: ChatImage[], files: ChatFile[]) => Promise<{ ok: boolean; restoreDraft?: boolean; conversationId?: string }>; streaming: boolean; blocked?: boolean; stop: () => void; flow?: ComposerFlow }) {
+export function ChatComposer({ conversationId, send, streaming, queueWhileStreaming = false, blocked = false, stop, flow, runtimeControl, modelControl, workspaceControl, permissionControl, connectorControl, contextControl }: { queueWhileStreaming?: boolean; contextControl?: React.ReactNode; workspaceControl?: React.ReactNode; permissionControl?: React.ReactNode; connectorControl?: React.ReactNode; modelControl?: React.ReactNode; runtimeControl?: React.ReactNode; conversationId?: string; send: (text: string, images: ChatImage[], files: ChatFile[]) => Promise<{ ok: boolean; restoreDraft?: boolean; conversationId?: string }>; streaming: boolean; blocked?: boolean; stop: () => void; flow?: ComposerFlow }) {
   const { t, locale } = useI18n()
   const zh = locale === 'zh-CN'
   const key = conversationId || ''
@@ -209,8 +209,11 @@ export function ChatComposer({ conversationId, send, streaming, queueWhileStream
           }
           if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
         }} placeholder={flow ? (zh ? '发送消息，或输入 / 引用 Flow…' : 'Message, or type / to reference a Flow…') : t('chat.placeholder')} rows={1} />
-        {streaming && queueWhileStreaming && hasContent ? <button className="send-button" aria-label={zh ? '插话：当前成果结束后处理' : 'Send after the current outcome'} title={sendHint || (zh ? '插话：当前成果结束后处理' : 'Send after the current outcome')} disabled={busy || blocked || filesPending}><Send size={18} /></button> : null}
-        {streaming ? <button type="button" className="send-button" onClick={stop} aria-label={zh ? '停止' : 'Stop'}><Square size={14} fill="currentColor" /></button> : <button className="send-button" aria-label={zh ? '发送' : 'Send'} title={sendHint} disabled={busy || blocked || filesPending || !hasContent}><Send size={18} /></button>}
+        {contextControl}
+        {/* 执行中只放一个按钮：有内容时是插话发送（换成信息色，表示发给正在执行的 Agent），清空后回到停止。 */}
+        {streaming && queueWhileStreaming && hasContent ? <button className="send-button is-steer" aria-label={zh ? '插话：发给正在执行的 Agent' : 'Send to the running agent'} title={sendHint || (zh ? '插话：发给正在执行的 Agent' : 'Send to the running agent')} disabled={busy || blocked || filesPending}><Send size={18} /></button>
+          : streaming ? <button type="button" className="send-button" onClick={stop} aria-label={zh ? '停止' : 'Stop'} title={zh ? '停止' : 'Stop'}><Square size={14} fill="currentColor" /></button>
+          : <button className="send-button" aria-label={zh ? '发送' : 'Send'} title={sendHint} disabled={busy || blocked || filesPending || !hasContent}><Send size={18} /></button>}
       </div>
     </form>
     {(runtimeControl || modelControl || workspaceControl || permissionControl) && <div className="composer-toolbar"><div className="composer-toolbar-context">{workspaceControl}{permissionControl}{connectorControl}</div><div className="composer-toolbar-actions">{modelControl}{runtimeControl}</div></div>}

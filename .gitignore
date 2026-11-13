@@ -1,7 +1,7 @@
 /milo
-/flowhub-server
+/milohub-server
 /milo-gateway
-/flowhub-bin
+/milohub-bin
 /*.exe
 /.cache/
 /.pnpm-store/

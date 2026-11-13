@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/milo-dev/milo/internal/remoteturn"
@@ -17,6 +18,7 @@ import (
 func (s *Service) registerInference(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/inference", s.getInference)
 	mux.HandleFunc("PUT /api/inference", s.putInference)
+	mux.HandleFunc("GET /api/inference/auth", s.inferenceAuth)
 	mux.HandleFunc("GET /api/inference/models", s.inferenceModels)
 	mux.HandleFunc("GET /api/inference/usage", s.inferenceUsage)
 	mux.HandleFunc("GET /api/inference/sync", s.skillSyncStatus)
@@ -68,19 +70,38 @@ func (s *Service) getInference(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	// managed：推理服务由登录的 Milo 账号决定，设置里只显示、不能修改。
+	// default_url 是还没连接时预先填好的地址（打包时内置的默认推理服务）。
 	writeJSON(w, http.StatusOK, struct {
 		runner.InferenceService
-		Managed bool `json:"managed"`
-	}{value, accountRequired()})
+		DefaultURL string `json:"default_url,omitempty"`
+	}{value, defaultServiceURL()})
+}
+
+// inferenceAuth 代为读取推理服务接受的认证方式：要不要登录、用 Google 还是令牌由服务端决定。
+// 不会告诉认证方式的旧版服务按两种都可能处理（legacy），由界面都显示出来。
+func (s *Service) inferenceAuth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	target := strings.TrimSuffix(strings.TrimSpace(r.URL.Query().Get("url")), "/")
+	if !runner.ValidInferenceServiceURL(target) {
+		writeError(w, http.StatusBadRequest, errors.New("请填写有效的推理服务地址"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	methods, err := remoteturn.FetchAuthMethods(ctx, target)
+	if errors.Is(err, remoteturn.ErrAuthMethodsUnsupported) {
+		writeJSON(w, http.StatusOK, map[string]any{"google": true, "token": true, "legacy": true})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, methods)
 }
 
 func (s *Service) putInference(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if accountRequired() {
-		writeError(w, http.StatusConflict, errors.New("推理服务由登录的 Milo 账号决定；要换账号请先退出登录"))
-		return
-	}
 	var input runner.InferenceServiceUpdate
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 	decoder.DisallowUnknownFields()
@@ -124,7 +145,7 @@ func (s *Service) inferenceModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "url": service.URL, "account": service.Account, "managed": accountRequired(), "models": catalog.Models, "default_model": catalog.DefaultModel})
+	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "url": service.URL, "account": service.Account, "models": catalog.Models, "default_model": catalog.DefaultModel})
 }
 
 // inferenceUsage 代为读取当前用户在推理服务上的用量：用量由调度服务记账，令牌不经过浏览器。

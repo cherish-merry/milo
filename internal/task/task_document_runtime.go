@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/milo-dev/milo/internal/flow"
@@ -18,6 +19,7 @@ import (
 var ErrTaskStoppedByUser = errors.New("task stopped by user")
 
 // Execute 每个用户轮次只调用一次运行器。状态文件的观察与模型流式输出相互独立。
+// 这一轮执行期间用户发来的消息经 rt.Inbox 直接送进这一轮，不另开新的一轮。
 func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	t, err := rt.Store.LoadTask(id)
 	if err != nil {
@@ -105,75 +107,76 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	}
 	var messages []string
 	var images []runner.ChatImage
-	// step 是 Milo 调度的成果节点轮次；本轮最后一个调度请求决定代码变更的归属。
-	stepNode, conversation := "", false
 	for _, event := range t.Events[start:] {
-		if event.Kind == "user" || event.Kind == "scheduled" || event.Kind == "auto_continue" || event.Kind == "step" {
+		if event.Kind == "user" || event.Kind == "scheduled" {
 			if event.Origin != nil && event.Origin.Kind == "automation" {
-				messages = append(messages, automationRunNote(rt.Prompts, event.Origin, event.Time, rt.Locale))
+				messages = append(messages, automationRunNote(rt.Prompts, event.Origin, event.Time))
 			}
 			messages = append(messages, event.Text)
-			if note := chatFilesNote(rt.Prompts, event.Files, rt.Locale); note != "" {
+			if note := chatFilesNote(rt.Prompts, event.Files); note != "" {
 				messages = append(messages, note)
 			}
 			images = append(images, event.Images...)
-			if event.Kind == "step" {
-				stepNode = event.NodeID
-			} else {
-				stepNode, conversation = "", true
-			}
 		}
 	}
 	// 未确认消息的图片可能累积超出单轮上限；只带最近能放下的部分，并如实告知模型，避免每轮都失败。
 	images, omitted := runner.SelectReplayImages(images)
 	if omitted > 0 {
-		messages = append(messages, prompt.Text(rt.Prompts, "images_omitted", "count", strconv.Itoa(omitted)))
+		messages = append(messages, prompt.Text(rt.Prompts, "turn_notes", "count", strconv.Itoa(omitted)))
 	}
 	message := strings.Join(messages, "\n\n")
-	if !resume {
-		if message == "" {
-			message = t.Goal
-		}
-		reference := t.FlowReference
-		if resolved := rt.Store.ResolveTaskReference(t.FlowReference); resolved != nil {
-			reference = resolved
-		}
-		message = TaskInitialPromptWithReference(rt.Prompts, workspace, message, reference)
-		if t.Workspace != nil {
-			// 只替换说明中的文件引用，用户原文保持不变。
-			prefix := TaskInitialPromptWithReference(rt.Prompts, workspace, "", reference)
-			namespace := ".milo/tasks/" + t.ID + "/"
-			message = strings.ReplaceAll(prefix, ".milo/", namespace) + strings.Join(messages, "\n\n")
-			if len(messages) == 0 {
-				message += t.Goal
-			}
-		}
+	if message == "" && !resume {
+		message = t.Goal
 	}
-	if resume {
-		refresh := prompt.Text(rt.Prompts, "task_resume")
-		if conversation {
-			if state := TaskPlanStateBrief(rt.Prompts, t); state != "" {
-				refresh += "\n\n" + state
-			}
-		}
-		if t.Workspace != nil {
-			refresh = strings.ReplaceAll(refresh, ".milo/", ".milo/tasks/"+t.ID+"/")
-		}
-		message = refresh + "\n\n## 当前请求\n\n" + message
+	reference := t.FlowReference
+	if resolved := rt.Store.ResolveTaskReference(t.FlowReference); resolved != nil {
+		reference = resolved
 	}
+	// 会话级说明：会话规则，以及按任务情况附带的参考 Flow 和已连接平台。新会话时它们随系统提示
+	// （Claude Code）或开发者说明（Codex）给出，CLI 记录后整个会话沿用；续聊时只补发会话开始之后才出现或变化的部分。
+	connectors := ""
 	if rt.ConnectorBrief != nil {
-		if brief := rt.ConnectorBrief(ctx); brief != "" {
-			message = brief + "\n\n" + message
+		connectors = rt.ConnectorBrief(ctx)
+	}
+	blocks := taskInstructionBlocks(rt.Prompts, t, workspace, reference, connectors, rt.Locale)
+	texts := make([]string, len(blocks))
+	for i, block := range blocks {
+		texts[i] = block.text
+	}
+	sent := map[string]string{}
+	if previous := t.ContextDelivery; resume && previous != nil && previous.Session == t.Session {
+		for name, value := range previous.Sent {
+			sent[name] = value
 		}
 	}
-	if t.ContextDelivery == nil || t.ContextDelivery.Session != t.Session || t.ContextDelivery.ContractVersion != taskDeliveryContractVersion {
-		contract := prompt.ResolvePrompt(rt.Prompts, "task_outputs", prompt.TaskOutputs)
-		if t.Workspace != nil {
-			contract = strings.ReplaceAll(contract, ".milo/deliverables/", ".milo/tasks/"+t.ID+"/deliverables/")
+	var notes []string
+	if resume {
+		if sent["contract"] != blocks[0].key {
+			// 任务规则变了（例如 Milo 升级、Debug 里改了 Prompt）：整份说明补发一次，替代会话之前收到的版本。
+			notes = append(notes, "# Milo 任务规则（已更新）\n\n以下规则替代本会话之前收到的版本。\n\n"+strings.Join(texts, "\n\n"))
+		} else {
+			for _, block := range blocks[1:] {
+				if sent[block.name] != block.key {
+					notes = append(notes, block.text)
+				}
+			}
 		}
-		message = contract + "\n\n" + message
+		if brief := taskResumeBrief(rt.Prompts, t); brief != "" {
+			notes = append(notes, brief)
+		}
 	}
-	delivery := taskModelContext{Delivery: TaskContextDelivery{ContractVersion: taskDeliveryContractVersion, Session: t.Session, Runtime: t.EffectiveRuntime(), Events: len(t.Events), Prefix: contextHash(t.Events)}}
+	for _, block := range blocks {
+		sent[block.name] = block.key
+	}
+	// 连接断开后清掉标识，重新连接时再补发。
+	if connectors == "" {
+		delete(sent, "connectors")
+	}
+	if len(notes) > 0 {
+		message = strings.Join(notes, "\n\n") + "\n\n## 当前请求\n\n" + message
+	}
+	instructions := strings.Join(texts, "\n\n")
+	delivery := taskModelContext{Delivery: TaskContextDelivery{Sent: sent, Session: t.Session, Runtime: t.EffectiveRuntime()}}
 	t.Status = "running"
 	if err = rt.Store.TaskEvent(t, AutonomousEvent{Kind: "started", Session: t.Session}); err != nil {
 		return err
@@ -190,7 +193,73 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		}
 	}
 	observer := &taskStageObserver{rt: rt, task: t, exec: ex, workspace: workspace, cancel: cancel,
-		gitCtx: gitCtx, baseline: captureGitSnapshot(gitCtx, ex, workspace), attributed: attributed}
+		gitCtx: gitCtx, baseline: captureGitSnapshot(gitCtx, ex, workspace, t.ID), attributed: attributed}
+	// 执行中用户追加的消息：送进这一轮后记进对话；steered 记下每条消息对应的事件，这一轮没读到的下一轮重发。
+	// deliverMu 让轮次收尾等正在送的消息记完，收尾之后的消息由调用方留到下一轮。
+	// Agent 读到追加消息时记一条 steer_read，界面据此把消息标成已读到。运行器可能在消息记进对话之前就报告读到
+	// （回显先于 Send 返回），这时先记在 readEarly，记进对话后补上；readMu 不与 observer.mu 嵌套持有。
+	var readMu sync.Mutex
+	readEarly := map[string]bool{}
+	markRead := func(index int) {
+		observer.mu.Lock()
+		defer observer.mu.Unlock()
+		if index >= 0 && index < len(t.Events) {
+			observer.record(AutonomousEvent{Kind: "steer_read", Ref: t.Events[index].Seq})
+		}
+	}
+	steered := map[string]int{}
+	turnInbox := &runner.TurnInbox{OnRead: func(id string) {
+		readMu.Lock()
+		index, ok := steered[id]
+		if !ok {
+			readEarly[id] = true
+		}
+		readMu.Unlock()
+		if ok {
+			markRead(index)
+		}
+	}}
+	var deliverMu sync.Mutex
+	turnOver := false
+	rt.Inbox.attach(func(event AutonomousEvent, prepare func(*Task)) error {
+		deliverMu.Lock()
+		defer deliverMu.Unlock()
+		if turnOver {
+			return runner.ErrTurnNotSteerable
+		}
+		text := event.Text
+		if note := chatFilesNote(rt.Prompts, event.Files); note != "" {
+			text = strings.TrimSpace(text + "\n\n" + note)
+		}
+		id := flow.NewUUID()
+		if err := turnInbox.Send(runner.TurnInput{ID: id, Text: text, Images: event.Images}); err != nil {
+			return err
+		}
+		observer.mu.Lock()
+		if prepare != nil {
+			prepare(t)
+		}
+		event.Kind, event.Steered = "user", true
+		observer.record(event)
+		index, err := len(t.Events)-1, observer.err
+		observer.mu.Unlock()
+		readMu.Lock()
+		steered[id] = index
+		early := readEarly[id]
+		delete(readEarly, id)
+		readMu.Unlock()
+		if early {
+			markRead(index)
+		}
+		return err
+	})
+	endDelivery := func() {
+		rt.Inbox.attach(nil)
+		deliverMu.Lock()
+		turnOver = true
+		deliverMu.Unlock()
+	}
+	defer endDelivery()
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -206,7 +275,8 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 			}
 		}
 	}()
-	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Prompt: message, Workspace: workspace, PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observer.observe, PermissionHandler: rt.PermissionHandler, Tools: proxied})
+	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observer.observe, PermissionHandler: rt.PermissionHandler, Tools: proxied, Inbox: turnInbox})
+	endDelivery()
 	close(done)
 	<-stopped
 	cancel()
@@ -217,12 +287,14 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if observedErr != nil {
 		invokeErr = observedErr
 	}
-	// 已完成的成果在收尾前就各自归属过了；这里只记录尚未归属的剩余改动。
-	if changes := diffGitSnapshots(gitCtx, ex, observer.pending(), captureGitSnapshot(gitCtx, ex, workspace), filepath.Join(workspace, ".milo")); changes != nil {
-		if err = rt.Store.TaskEvent(t, AutonomousEvent{Kind: "changes", NodeID: stepNode, Changes: changes}); err != nil {
+	// 已完成的成果在收尾前就各自归属过了；这里只记录尚未归属的剩余改动，只有一个成果在进行中时归给它。
+	if changes := diffGitSnapshots(gitCtx, ex, observer.pending(), captureGitSnapshot(gitCtx, ex, workspace, t.ID), filepath.Join(workspace, ".milo")); changes != nil {
+		if err = rt.Store.TaskEvent(t, AutonomousEvent{Kind: "changes", NodeID: soleNodeInProgress(t), Changes: changes}); err != nil {
 			return err
 		}
 	}
+	// 用户要求沉淀为 Flow 时，Agent 这一轮写好的草稿在这里校验并存成 Flow，随本轮结束一起保存。
+	rt.Store.CollectFlowDraft(t)
 	if err = rt.acceptTaskSession(t, response.SessionID, resume); err != nil {
 		return finish("failed", err)
 	}
@@ -232,6 +304,18 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	// 拒权不丢弃本轮最终答复：照常确认已送达的上下文、保存答复，最后标记 blocked。
 	if invokeErr == nil && !response.SessionUnconfirmed {
 		delivery.Delivery.Session = t.Session
+		// 送达游标停在这一轮结束时：执行中追加并已读到的消息不再重发；没读到的从第一条起留给下一轮。
+		events := len(t.Events)
+		readMu.Lock()
+		for _, id := range response.Unconsumed {
+			if index, ok := steered[id]; ok && index < events {
+				events = index
+			}
+		}
+		readMu.Unlock()
+		delivery.Delivery.Events, delivery.Delivery.Prefix = events, contextHash(t.Events[:events])
+		// 计划摘要以本轮结束时为准：Agent 自己刚写进去的变化不必下一轮再告诉它。
+		delivery.Delivery.Sent["plan"] = taskPlanKey(t)
 		if err = rt.acknowledgeContext(t, delivery); err != nil {
 			return err
 		}
@@ -259,4 +343,18 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		return finish("blocked", errTaskPermissionDenied)
 	}
 	return finish("paused", nil)
+}
+
+// soleNodeInProgress 返回唯一一个进行中的成果；没有或不止一个时返回空串。
+func soleNodeInProgress(t *Task) string {
+	id := ""
+	for _, node := range t.Plan {
+		if normalizedStatus(node.Status) == NodeInProgress {
+			if id != "" {
+				return ""
+			}
+			id = node.ID
+		}
+	}
+	return id
 }

@@ -68,3 +68,8 @@ button[aria-expanded=true] > .activity-chevron { transform: rotate(90deg); }
   .task-activity, .task-activity * { animation: none !important; }
   .activity-head.is-running .activity-primary { background: none; color: var(--milo-text-2); }
 }
+
+/* 执行中插话：留在这段执行里，按送达位置排列；比普通用户消息收紧外边距，避免把过程拉散。 */
+.task-activity .activity-steered { margin: 8px 0; }
+.task-activity .activity-steered small { display: block; margin-top: 4px; font-size: var(--milo-fs-xs, 11px); color: var(--milo-text-3); white-space: normal; }
+.task-activity .activity-steered small.is-read { color: var(--milo-text-2); }

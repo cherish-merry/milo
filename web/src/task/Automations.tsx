@@ -6,7 +6,7 @@ import { AutomationForm, AutomationTemplates } from './AutomationForm'
 import { automationAPI, automationState, describeSchedule, formatDuration, formatWhen, runStatusText, runtimeText, sessionText, untilText, type Automation, type AutomationRun, type AutomationRunStatus } from './automation'
 import type { AutomationTemplate } from './automationTemplates'
 import type { Task } from './model'
-import { missingRoute } from './flowhubErrors'
+import { missingRoute } from './milohubErrors'
 import './automations.css'
 
 type Filter = 'all' | 'enabled' | 'disabled' | 'attention'

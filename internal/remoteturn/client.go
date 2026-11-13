@@ -39,6 +39,9 @@ func SyncEndpoint(settings *runner.ModelSettingsStore) func() (string, string, e
 	}
 }
 
+// steerReplyTimeout 是等推理服务器答复一条插话的上限。
+var steerReplyTimeout = 15 * time.Second
+
 var errConnectionLost = errors.New("与推理服务的连接中断，本轮没有完成；已有成果保留，可以继续执行")
 
 func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runner.AgentResponse, invokeErr error) {
@@ -110,9 +113,59 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 	turnCtx, endTurn := context.WithCancel(ctx)
 	defer endTurn()
 	ended := make(chan error, 1)
+	// 插话：推理服务器表示支持后才挂上投递函数，每条等它答复送没送进这一轮。本轮结束时先摘下，迟到的插话由调用方排队。
+	var steerMu sync.Mutex
+	steerReplies := map[string]chan SteerReply{}
+	defer r.Inbox.Close()
+	deliver := func(input runner.TurnInput) error {
+		reply := make(chan SteerReply, 1)
+		steerMu.Lock()
+		steerReplies[input.ID] = reply
+		steerMu.Unlock()
+		defer func() { steerMu.Lock(); delete(steerReplies, input.ID); steerMu.Unlock() }()
+		if err := link.send(chanTurn, msgSteer, Steer{ID: input.ID, Text: input.Text, Images: input.Images}); err != nil {
+			return runner.ErrTurnNotSteerable
+		}
+		select {
+		case answer := <-reply:
+			if answer.NotSteerable {
+				return runner.ErrTurnNotSteerable
+			}
+			if answer.Error != "" {
+				return errors.New(answer.Error)
+			}
+			return nil
+		case <-turnCtx.Done():
+			return runner.ErrTurnNotSteerable
+		case <-time.After(steerReplyTimeout):
+			// 没等到答复不能确定送没送达；按没送达处理，消息会在这一轮结束后再发。
+			return runner.ErrTurnNotSteerable
+		}
+	}
 	go func() {
 		ended <- link.run(func(kind string, data json.RawMessage) {
 			switch kind {
+			case msgSteerable:
+				r.Inbox.Open(deliver)
+			case msgSteerReply:
+				var answer SteerReply
+				if json.Unmarshal(data, &answer) != nil {
+					return
+				}
+				steerMu.Lock()
+				reply := steerReplies[answer.ID]
+				steerMu.Unlock()
+				if reply != nil {
+					select {
+					case reply <- answer:
+					default:
+					}
+				}
+			case msgSteerRead:
+				var read SteerRead
+				if json.Unmarshal(data, &read) == nil {
+					r.Inbox.Read(read.ID)
+				}
 			case msgProgress:
 				var progress runner.AgentProgress
 				if json.Unmarshal(data, &progress) == nil && r.Observe != nil {
@@ -148,7 +201,7 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 			}
 		})
 	}()
-	start := Start{SessionID: r.SessionID, Resume: r.Resume, Model: model, Prompt: r.Prompt, Images: r.Images, PermissionMode: r.PermissionMode, Locale: r.Locale, Task: r.Task, OutputSchema: r.OutputSchema, Reporting: r.Reporting, RequirementReadiness: r.RequirementReadiness, MaxBudgetUSD: r.MaxBudgetUSD, Workspace: r.Workspace}
+	start := Start{SessionID: r.SessionID, Resume: r.Resume, Model: model, Prompt: r.Prompt, Instructions: r.Instructions, Effort: r.Effort, Images: r.Images, PermissionMode: r.PermissionMode, Locale: r.Locale, Task: r.Task, OutputSchema: r.OutputSchema, Reporting: r.Reporting, RequirementReadiness: r.RequirementReadiness, MaxBudgetUSD: r.MaxBudgetUSD, Workspace: r.Workspace}
 	start.ReadRoots = local.SkillRoots
 	if err = link.send(chanTurn, msgStart, start); err != nil {
 		return runner.AgentResponse{}, errConnectionLost
@@ -175,6 +228,7 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 func finish(result Done) (runner.AgentResponse, error) {
 	response := result.Response
 	response.SessionMissing, response.SessionUnconfirmed = result.SessionMissing, result.SessionUnconfirmed
+	response.Unconsumed = result.Unconsumed
 	if result.MaxTurns != nil {
 		return response, &runner.MaxTurnsError{Reason: result.MaxTurns.Reason, Diagnostic: result.MaxTurns.Diagnostic}
 	}

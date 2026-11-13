@@ -79,21 +79,27 @@ type Task struct {
 	NewTask    *TaskSuggestion     `json:"new_task,omitempty"`
 	// AuthRequired 来自任务文档，界面据此显示登录/授权卡片。
 	AuthRequired *TaskAuthRequest `json:"auth_required,omitempty"`
+	// FlowDraft 是用户点「沉淀为 Flow」后的起草进度（见 TaskFlowDraft），由 Milo 记录，不来自任务文档。
+	FlowDraft *TaskFlowDraft `json:"flow_draft,omitempty"`
 	// OutputIssues 记录最近一次发布时每个产出未能归档的原因，界面据此提示而不是静默丢弃。
 	OutputIssues map[string]string `json:"output_issues,omitempty"`
 	// PlanState 只在 API 投影中计算，不持久化。
 	Phase           string               `json:"plan_state,omitempty"`
 	Document        json.RawMessage      `json:"document,omitempty"`
 	ContextDelivery *TaskContextDelivery `json:"context_delivery,omitempty"`
-	Workspace       *TaskWorkspace       `json:"workspace,omitempty"`
-	Runtime         string               `json:"runtime,omitempty"`
-	Model           string               `json:"model,omitempty"`
-	PermissionMode  string               `json:"permission_mode,omitempty"`
-	SessionRuntime  string               `json:"session_runtime,omitempty"`
-	Name            string               `json:"name,omitempty"`
-	Pinned          bool                 `json:"pinned,omitempty"`
-	Archived        bool                 `json:"archived,omitempty"`
-	FlowReference   *TaskFlowReference   `json:"flow_reference,omitempty"`
+	// Context 是会话当前占用的上下文和模型窗口，界面据此显示用量；运行时每次模型调用后更新。
+	Context   *TaskContextUsage `json:"context,omitempty"`
+	Workspace *TaskWorkspace    `json:"workspace,omitempty"`
+	Runtime   string            `json:"runtime,omitempty"`
+	Model     string            `json:"model,omitempty"`
+	// Effort 是思考强度（low、high、xhigh 等）；为空时沿用 CLI 自己的设置。
+	Effort         string             `json:"effort,omitempty"`
+	PermissionMode string             `json:"permission_mode,omitempty"`
+	SessionRuntime string             `json:"session_runtime,omitempty"`
+	Name           string             `json:"name,omitempty"`
+	Pinned         bool               `json:"pinned,omitempty"`
+	Archived       bool               `json:"archived,omitempty"`
+	FlowReference  *TaskFlowReference `json:"flow_reference,omitempty"`
 	// NodeApprovals 记录用户在界面上授权过的成果；存在任务记录里而不是任务文档，Agent 改不了。
 	NodeApprovals map[string]bool `json:"node_approvals,omitempty"`
 	// SkippedSteps 是用户确认跳过的参考环节；UncoveredSteps 只在投影里计算，列出还没安排成果也没确认跳过的环节。

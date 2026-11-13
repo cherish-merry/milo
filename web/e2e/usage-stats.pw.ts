@@ -34,7 +34,7 @@ async function openUsage(page: Page, width: number, configured: boolean) {
     if (url.pathname === '/api/inference/models') return route.fulfill({ json: { configured: false, models: [] } })
     if (url.pathname === '/api/runtimes') return route.fulfill({ json: { runtimes: [] } })
     if (url.pathname === '/api/account') return route.fulfill({ json: { required: false, signed_in: false } })
-    if (url.pathname === '/api/flowhub/settings') return route.fulfill({ json: { url: '' } })
+    if (url.pathname === '/api/milohub/settings') return route.fulfill({ json: { url: '' } })
     return route.fulfill({ json: [] })
   })
   await page.goto('/')

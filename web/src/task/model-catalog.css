@@ -36,3 +36,13 @@
 .model-selector .model-trigger>svg{flex:none}
 .model-trigger-runtime{flex:none;font-size:11px;color:var(--muted)}
 .model-section-actions{display:flex;align-items:center;gap:2px}
+.model-row:disabled{cursor:not-allowed}
+.model-row:disabled:hover{background:transparent}
+.model-row:disabled[aria-pressed=true]{background:var(--soft)}
+.model-row:disabled:active{transform:none}
+.model-row:disabled .model-row-title b{color:var(--muted)}
+.model-catalog .model-row small.model-row-warning{color:var(--milo-warning)}
+.model-row-warning svg{margin-right:4px;vertical-align:-2px}
+.model-catalog-note.model-catalog-warning{display:flex;align-items:flex-start;gap:8px}
+.model-catalog-warning svg{flex:none;margin-top:4px;color:var(--milo-warning)}
+.model-trigger-warning{color:var(--milo-warning)}

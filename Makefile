@@ -1,13 +1,13 @@
 BINARY ?= milo
-FLOWHUB_BINARY ?= flowhub-server
+MILOHUB_BINARY ?= milohub-server
 GATEWAY_BINARY ?= milo-gateway
 
-# MILO_SERVER_URL 是内置的团队 Milo 服务地址：设置后必须先用 Google 账号登录才能使用 Milo，
-# 例如 make build MILO_SERVER_URL=http://127.0.0.1:8800。不设置时不需要登录。
+# MILO_SERVER_URL 是默认的团队推理服务地址：连接推理服务时预先填好，用户可以改；
+# 是否需要登录、用什么方式由推理服务决定。例如 make build MILO_SERVER_URL=http://127.0.0.1:8800。
 MILO_SERVER_URL ?=
 LDFLAGS := $(if $(MILO_SERVER_URL),-X github.com/milo-dev/milo/internal/server.builtinServerURL=$(MILO_SERVER_URL))
 
-.PHONY: build windows-build flowhub-build gateway-build vet web-install web-build web-dev mac-dmg clean
+.PHONY: build windows-build milohub-build gateway-build vet web-install web-build web-dev mac-dmg clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/milo
@@ -17,8 +17,8 @@ WINDOWS_ARCH ?= amd64
 windows-build:
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) go build -ldflags "$(LDFLAGS)" -o $(BINARY).exe ./cmd/milo
 
-flowhub-build:
-	go build -o $(FLOWHUB_BINARY) ./cmd/flowhub
+milohub-build:
+	go build -o $(MILOHUB_BINARY) ./cmd/milohub
 
 gateway-build:
 	go build -o $(GATEWAY_BINARY) ./cmd/gateway
@@ -39,4 +39,4 @@ mac-dmg:
 	./scripts/package-mac.sh
 
 clean:
-	rm -rf $(BINARY) $(BINARY).exe $(FLOWHUB_BINARY) $(GATEWAY_BINARY) web/dist build internal/webui/dist desktop/src-tauri/target desktop/src-tauri/binaries
+	rm -rf $(BINARY) $(BINARY).exe $(MILOHUB_BINARY) $(GATEWAY_BINARY) web/dist build internal/webui/dist desktop/src-tauri/target desktop/src-tauri/binaries

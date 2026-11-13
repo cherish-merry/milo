@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/milo-dev/milo/internal/datadir"
 	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/webui"
 )
@@ -26,7 +27,7 @@ var buildVersion = "dev"
 // free port, one running instance, and the interface opened for the tester.
 func clientApp(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("app", flag.ContinueOnError)
-	data := fs.String("data", "", "data directory, defaults to the user application support directory")
+	data := fs.String("data", "", "data directory (development override), defaults to ~/.milo")
 	debugPrompts := fs.Bool("debug-prompts", false, "enable local prompt viewing and live editing")
 	exitOnStdinEOF := fs.Bool("exit-on-stdin-eof", false, "shut down gracefully once stdin closes; only for a parent that keeps stdin open for its lifetime")
 	noOpen := fs.Bool("no-open", false, "do not open the interface after start")
@@ -46,7 +47,7 @@ func clientApp(args []string, out io.Writer) error {
 		dataDir = os.Getenv("MILO_DATA_DIR")
 	}
 	if dataDir == "" {
-		resolved, err := defaultClientDataDir()
+		resolved, err := datadir.Default()
 		if err != nil {
 			return err
 		}
@@ -58,7 +59,8 @@ func clientApp(args []string, out io.Writer) error {
 	// Finder gives the bundle a bare PATH, so runner CLIs such as claude or
 	// codex would look missing until the login shell environment is restored.
 	adoptLoginShellPath()
-	logFile, err := os.OpenFile(filepath.Join(dataDir, "client.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logDir, _ := datadir.Resolve(dataDir)
+	logFile, err := os.OpenFile(filepath.Join(logDir, "client.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err == nil {
 		defer logFile.Close()
 		fmt.Fprintf(logFile, "\n=== Milo client %s start %s ===\n", buildVersion, time.Now().Format(time.RFC3339))
@@ -104,27 +106,6 @@ func shutDownWhenStdinCloses() {
 	}()
 }
 
-func defaultClientDataDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	switch runtime.GOOS {
-	case "darwin":
-		return filepath.Join(home, "Library", "Application Support", "Milo"), nil
-	case "windows":
-		// 不用 %LOCALAPPDATA%\Milo：那是桌面安装包（NSIS，当前用户）的程序目录。按应用标识
-		// （与 tauri.conf.json 的 identifier 一致）存放，和 WebView2 数据在一起，卸载时勾选
-		// “删除应用数据”会一并清理。
-		local := os.Getenv("LOCALAPPDATA")
-		if local == "" {
-			local = filepath.Join(home, "AppData", "Local")
-		}
-		return filepath.Join(local, "app.milo.client"), nil
-	}
-	return filepath.Join(home, ".local", "share", "milo"), nil
-}
-
 func launchedFromBundle() bool {
 	path, err := os.Executable()
 	return err == nil && bundledExecutable(path)
@@ -147,8 +128,6 @@ func bundledExecutable(path string) bool {
 	return strings.Contains(path, ".app/Contents/MacOS/")
 }
 
-const pathMarker = "__MILO_PATH__"
-
 // adoptLoginShellPath merges the PATH a login shell would produce into the
 // current environment, keeping the inherited entries as a fallback.
 func adoptLoginShellPath() {
@@ -156,38 +135,15 @@ func adoptLoginShellPath() {
 		// Windows 的 PATH 由系统环境变量提供，没有登录 shell 的 rc 文件要读。
 		return
 	}
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/zsh"
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	script := fmt.Sprintf("printf '%s%%s%s' \"$PATH\"", pathMarker, pathMarker)
-	command := exec.CommandContext(ctx, shell, "-ilc", script)
-	// A background job started from the user's rc files inherits stdout and can
-	// hold the pipe open long after the shell exits or is killed on timeout;
-	// WaitDelay stops Output from waiting on it and keeps what was printed.
-	command.WaitDelay = time.Second
-	output, _ := command.Output()
-	// Without a marked PATH (timeout, broken rc files) the inherited PATH plus
-	// the usual runner directories is the fallback.
-	merged := mergePaths(extractMarkedPath(string(output)), os.Getenv("PATH"), commonRunnerPaths())
+	// Without a PATH from the login shell (timeout, broken rc files) the
+	// inherited PATH plus the usual runner directories is the fallback.
+	shellPath, _ := platform.LoginShellVariable(ctx, "PATH")
+	merged := mergePaths(shellPath, os.Getenv("PATH"), commonRunnerPaths())
 	if merged != "" {
 		os.Setenv("PATH", merged)
 	}
-}
-
-func extractMarkedPath(output string) string {
-	start := strings.Index(output, pathMarker)
-	if start < 0 {
-		return ""
-	}
-	rest := output[start+len(pathMarker):]
-	end := strings.Index(rest, pathMarker)
-	if end < 0 {
-		return ""
-	}
-	return rest[:end]
 }
 
 // mergePaths concatenates PATH lists in order, dropping empty and repeated

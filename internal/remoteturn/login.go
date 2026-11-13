@@ -72,7 +72,7 @@ func StartGoogleLogin(ctx context.Context, serviceURL, redirectURI string, regis
 	}
 	status, err := postJSON(ctx, serviceURL+googleLoginPath, "", map[string]string{"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "redirect_uri": redirectURI, "state": login.State, "intent": intent}, &answer)
 	if status == http.StatusNotFound {
-		return nil, errors.New("这个推理服务没有开启 Google 登录，请填写管理员分配的令牌")
+		return nil, errors.New("这个推理服务没有开启 Google 登录")
 	}
 	if err != nil {
 		return nil, err
@@ -95,6 +95,34 @@ func (l *GoogleLogin) Finish(ctx context.Context, code string) (LoginResult, err
 		return LoginResult{}, errors.New("推理服务返回的登录结果无效")
 	}
 	return result, nil
+}
+
+// ErrAuthMethodsUnsupported 表示推理服务是还不会告诉客户端认证方式的旧版本。
+var ErrAuthMethodsUnsupported = errors.New("推理服务是旧版本，不提供认证方式")
+
+// FetchAuthMethods 读取推理服务接受的认证方式（GET /api/auth/methods，不需要令牌）。
+// 要不要登录、用什么登录由服务端决定，客户端照着显示。
+func FetchAuthMethods(ctx context.Context, serviceURL string) (AuthMethods, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, serviceURL+authMethodsPath, nil)
+	if err != nil {
+		return AuthMethods{}, err
+	}
+	response, err := authClient.Do(request)
+	if err != nil {
+		return AuthMethods{}, errors.New("连不上推理服务，请检查服务地址和网络")
+	}
+	defer response.Body.Close()
+	switch {
+	case response.StatusCode == http.StatusNotFound:
+		return AuthMethods{}, ErrAuthMethodsUnsupported
+	case response.StatusCode != http.StatusOK:
+		return AuthMethods{}, fmt.Errorf("推理服务返回 %d", response.StatusCode)
+	}
+	var methods AuthMethods
+	if err = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&methods); err != nil {
+		return AuthMethods{}, errors.New("推理服务的回复无法解析，请检查服务地址")
+	}
+	return methods, nil
 }
 
 // ErrTokenRejected 表示服务端不再接受这个令牌：已过期、被收回，或账号已被管理员移除。

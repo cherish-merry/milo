@@ -580,7 +580,7 @@ func (s *Service) executeAutomation(a automation.Automation, run automation.Auto
 	}
 	event := &task.AutonomousEvent{Kind: "scheduled", Text: text, Origin: &task.EventOrigin{Kind: "automation", ID: a.ID, Title: a.Title, Trigger: run.Trigger, Quiet: a.Quiet}}
 	seq := 0
-	err = s.startTaskRun(automationRequest(taskID, a.Locale), taskID, event, runConversation, func(t *task.Task) error { seq = len(t.Events) + 1; return nil })
+	err = s.startTaskRun(automationRequest(taskID, a.Locale), taskID, event, func(t *task.Task) error { seq = len(t.Events) + 1; return nil })
 	if err != nil {
 		if created {
 			if unlock, lockErr := flow.LockRecord(s.Store.Root, "tasks", taskID, true); lockErr == nil {

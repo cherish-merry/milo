@@ -5,10 +5,9 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 [-Arch x64|arm64] [-SkipFrontend]
 # 可选环境变量（与 package-mac.sh 相同）：
 #   MILO_OUT_DIR           输出目录，默认 build/
-#   MILO_FEISHU_APP_ID / MILO_FEISHU_APP_SECRET
-#                          可选：内置你自己的飞书应用，用户只需扫码授权；凭据不进代码仓库
-#   MILO_FLOWHUB_URL       内置 FlowHub 地址；不设置时用户需先在设置里填写
-#   MILO_SERVER_URL        内置团队 Milo 服务地址；设置后需要先登录
+#   MILO_MILOHUB_URL       内置 MiloHub 地址；不设置时用户需先在设置里填写
+#   MILO_SERVER_URL        默认的团队推理服务地址，连接推理服务时预先填好；是否需要登录由服务端决定
+# 飞书应用的 App ID / App Secret 是用户自己的本地数据，不打进安装包。
 [CmdletBinding()]
 param(
     [ValidateSet("x64", "arm64")]
@@ -58,18 +57,13 @@ try {
     # 构建标识写进 sidecar，client.log 每次启动的标题行会带上它。
     $pkg = "github.com/milo-dev/milo/internal/server"
     $ldflags = "-s -w -X main.buildVersion=$version-$revision"
-    if ($env:MILO_FEISHU_APP_ID -and $env:MILO_FEISHU_APP_SECRET) {
-        $ldflags += " -X $pkg.builtinFeishuAppID=$($env:MILO_FEISHU_APP_ID) -X $pkg.builtinFeishuAppSecret=$($env:MILO_FEISHU_APP_SECRET)"
-    }
-    if ($env:MILO_FLOWHUB_URL) {
-        $ldflags += " -X $pkg.builtinFlowHubURL=$($env:MILO_FLOWHUB_URL)"
+    if ($env:MILO_MILOHUB_URL) {
+        $ldflags += " -X $pkg.builtinMiloHubURL=$($env:MILO_MILOHUB_URL)"
     } else {
-        Write-Warning "未设置 MILO_FLOWHUB_URL，用户需先在设置里填写 FlowHub 地址才能安装 FlowHub 技能"
+        Write-Warning "未设置 MILO_MILOHUB_URL，用户需先在设置里填写 MiloHub 地址才能安装 MiloHub 技能"
     }
     if ($env:MILO_SERVER_URL) {
         $ldflags += " -X $pkg.builtinServerURL=$($env:MILO_SERVER_URL)"
-    } else {
-        Write-Host "提示：未设置 MILO_SERVER_URL，客户端不需要登录，推理服务由用户在设置里自行连接"
     }
     # sidecar 保持控制台子系统：Tauri 以无窗口方式启动它，它派生的 claude/codex/git 继承这个隐藏的控制台，
     # 不会各自弹出黑色窗口。
@@ -112,7 +106,7 @@ Milo 本地测试客户端 $version ($revision)
    或 Codex CLI，安装后完成登录。Claude Code 在 Windows 上还需要 Git for Windows。
 3. 连接飞书：在“插件 > 连接器”里点飞书 →“安装并连接”，会从飞书官方下载命令行工具（只需一次），
    然后用飞书扫码授权自己的账号。
-4. 数据与日志目录：%LOCALAPPDATA%\app.milo.client
+4. 数据与日志目录：%USERPROFILE%\.milo（可在 设置 → 通用 → 数据目录 里更换，重新打开 Milo 后生效）
    反馈问题时请附上该目录下的 client.log。
 "@ | Set-Content -Encoding UTF8 (Join-Path $outDir "先读我-Windows.txt")
 

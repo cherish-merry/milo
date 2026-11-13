@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -56,7 +55,7 @@ func (s *Service) newFlow(w http.ResponseWriter, r *http.Request) {
 	s.saveReceivedFlow(w, spec, name)
 }
 
-// importFlow 把导出文档、FlowHub 包或裸 Flow 定义收录为新的本地 Flow。
+// importFlow 把导出文档、MiloHub 包或裸 Flow 定义收录为新的本地 Flow。
 func (s *Service) importFlow(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(r.Body, flowDocumentLimit+1))
@@ -93,7 +92,7 @@ func (s *Service) saveReceivedFlow(w http.ResponseWriter, spec flow.FlowSpec, na
 	}
 	// 早期“交付物 / 检查”格式先转成环节，存档与返回给界面的内容一致。
 	spec = spec.Normalized()
-	spec.ID, spec.Name = unusedFlowIdentity(flows, spec.ID, name)
+	spec.ID, spec.Name = flow.UnusedIdentity(flows, spec.ID, name)
 	if err = s.Store.SaveFlow(spec); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, flow.ErrFlowRevisionConflict) {
@@ -118,7 +117,7 @@ func (s *Service) exportFlow(w http.ResponseWriter, r *http.Request) {
 }
 
 func decodeFlowDocument(data []byte) (flow.FlowSpec, error) {
-	// 导出文档与 FlowHub 包都把定义放在 flow 字段下，各自的信封字段仅作标注。
+	// 导出文档与 MiloHub 包都把定义放在 flow 字段下，各自的信封字段仅作标注。
 	var envelope struct {
 		Kind       string         `json:"kind,omitempty"`
 		ExportedAt string         `json:"exported_at,omitempty"`
@@ -151,50 +150,15 @@ func decodeFlowJSON(data []byte, value any) error {
 	return nil
 }
 
-// unusedFlowIdentity 避开已占用的标识和名称：目录按名称归并，重名的 Flow 会彼此遮蔽。
-func unusedFlowIdentity(flows []flow.FlowSpec, id, name string) (string, string) {
-	ids, names := map[string]bool{}, map[string]bool{}
-	for _, flow := range flows {
-		ids[flow.ID] = true
-		names[strings.TrimSpace(flow.Name)] = true
-	}
-	name = strings.TrimSpace(name)
-	base := flowSlug(id)
-	if base == "" {
-		base = flowSlug(name)
-	}
-	if base == "" {
-		base = "flow"
-	}
-	nextID, nextName := base, name
-	for suffix := 2; ids[nextID]; suffix++ {
-		nextID = fmt.Sprintf("%s-%d", base, suffix)
-	}
-	for suffix := 2; names[nextName]; suffix++ {
-		nextName = fmt.Sprintf("%s (%d)", name, suffix)
-	}
-	return nextID, nextName
-}
-
 func flowDocumentName(spec flow.FlowSpec) string {
-	base := flowSlug(spec.ID)
+	base := flow.Slug(spec.ID)
 	if base == "" {
-		base = flowSlug(spec.Name)
+		base = flow.Slug(spec.Name)
 	}
 	if base == "" {
 		base = "flow"
 	}
 	return fmt.Sprintf("%s-r%d.flow.json", base, spec.Revision)
-}
-
-var flowSlugSeparator = regexp.MustCompile(`[^a-z0-9._-]+`)
-
-func flowSlug(value string) string {
-	slug := strings.Trim(flowSlugSeparator.ReplaceAllString(strings.ToLower(strings.TrimSpace(value)), "-"), "-._")
-	if len(slug) > 48 {
-		slug = strings.TrimRight(slug[:48], "-._")
-	}
-	return slug
 }
 
 func text(zh bool, chinese, english string) string {

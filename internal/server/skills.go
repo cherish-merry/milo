@@ -35,8 +35,8 @@ type installedSkill struct {
 	Document    string   `json:"document,omitempty"`
 	// Builtin 表示只有 Codex 自带的 .system 副本，不能删除。
 	Builtin bool `json:"builtin,omitempty"`
-	// FlowHub 是从 FlowHub 安装或发布到 FlowHub 时记录的包来源。
-	FlowHub *skillHubSource `json:"flowhub,omitempty"`
+	// MiloHub 是从 MiloHub 安装或发布到 MiloHub 时记录的包来源。
+	MiloHub *skillHubSource `json:"milohub,omitempty"`
 }
 
 func (s *Service) registerSkills(mux *http.ServeMux) {
@@ -90,7 +90,7 @@ func (s *Service) listSkills(w http.ResponseWriter, r *http.Request) {
 	sources := s.skillSources()
 	for i := range skills {
 		if source, ok := sources[skills[i].ID]; ok {
-			skills[i].FlowHub = &source
+			skills[i].MiloHub = &source
 		}
 	}
 	sort.SliceStable(skills, func(i, j int) bool { return skills[i].ID < skills[j].ID })
@@ -103,7 +103,7 @@ func (s *Service) getSkill(w http.ResponseWriter, r *http.Request) {
 	for _, root := range skillDirectories() {
 		if skill, ok := readSkill(root.Source, root.Dir, id, true); ok && (source == "" || source == skill.Source) {
 			if hub, ok := s.skillSources()[id]; ok {
-				skill.FlowHub = &hub
+				skill.MiloHub = &hub
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"skill": skill})
 			return

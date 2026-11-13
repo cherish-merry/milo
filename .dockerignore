@@ -7,7 +7,7 @@ web/test-results
 desktop
 build
 /milo
-/flowhub-server
+/milohub-server
 /milo-gateway
 .milo-data
 **/.milo

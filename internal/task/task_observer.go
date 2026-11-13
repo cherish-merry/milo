@@ -45,7 +45,7 @@ func (o *taskStageObserver) attribute() {
 			continue
 		}
 		o.attributed[node.ID] = true
-		after := captureGitSnapshot(o.gitCtx, o.exec, o.workspace)
+		after := captureGitSnapshot(o.gitCtx, o.exec, o.workspace, o.task.ID)
 		if after == nil {
 			continue
 		}
@@ -97,6 +97,17 @@ func (o *taskStageObserver) observe(p runner.AgentProgress) {
 	if o.err != nil {
 		return
 	}
+	if p.Kind == "context" {
+		// 上下文用量只更新任务上的记录，随下一次事件或本轮结束落盘，不写成过程事件。
+		if p.ContextUsed > 0 {
+			usage := TaskContextUsage{Used: p.ContextUsed, Window: p.ContextWindow}
+			if usage.Window == 0 && o.task.Context != nil {
+				usage.Window = o.task.Context.Window
+			}
+			o.task.Context = &usage
+		}
+		return
+	}
 	if p.Kind == "text_delta" || p.Kind == "thinking_delta" {
 		// 正文与思考交替时先落盘另一种，保持界面上的先后顺序。
 		if o.deltaKind != p.Kind {
@@ -122,7 +133,9 @@ func (o *taskStageObserver) observe(p runner.AgentProgress) {
 		return
 	}
 	// 产出只按任务文档 outputs 显式登记归档，不再隐式捕获 Write，避免同一文件生成多份互不相关的产物。
-	if p.Kind == "denied" {
+	// 安全检查暂时不可用造成的拦截是临时故障，不是拒绝：Agent 当场看得到报错，可以重试或换办法，
+	// 本轮照常结束，不记成 blocked。拦截事件仍记入执行记录，操作本身也没有被放行。
+	if p.Kind == "denied" && !strings.HasPrefix(p.DiagnosticHint, "classifier_unavailable") {
 		o.denied = true
 	}
 	p.Input = nil

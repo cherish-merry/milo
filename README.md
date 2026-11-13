@@ -25,7 +25,7 @@ Milo runs on your machine and drives the agent CLI you already use (Claude Code 
 - **Results you can audit**: each outcome reports what you got, what needs you, and its limits. Technical details, deliverables and the git changes Milo observed are folded underneath.
 - **Delivery checks**: unit tests, reviews, merges and self-tests are tracked as checks. Checks that need your approval or confirmation pause and wait for you.
 - **Reusable flows**: save a delivered task as a Flow (steps plus links) and reference it next time. Flows are recommendations, not permissions.
-- **FlowHub**: an optional self-hosted registry for sharing Flows and skills across a team.
+- **MiloHub**: an optional self-hosted registry for sharing Flows and skills across a team.
 - **Feishu connector**: connect your own Feishu (Lark) account once, and every task can work in Feishu on your behalf through the official `lark-cli`. Missing permissions show up as an authorization card in the chat.
 - **Automations**: run tasks on a schedule, with quiet-when-idle, pre-checks and webhook notifications.
 - **Real permission prompts**: tool approvals map to the exact request the runner made: allow once or deny. Nothing is granted for the whole session or forever.
@@ -101,7 +101,7 @@ or the **Desktop (Windows)** GitHub workflow. See [Windows client](docs/desktop-
 | Runners | `internal/runner/` | Claude Code and Codex adapters, tool approvals, model settings |
 | Automations | `internal/automation/` | Scheduled automations |
 | CLI | `cmd/milo/` | `milo serve` for development, `milo app` for the desktop client |
-| FlowHub | `cmd/flowhub/`, `internal/flowhub/` | Optional registry for sharing Flows and skills |
+| MiloHub | `cmd/milohub/`, `internal/milohub/` | Optional registry for sharing Flows and skills |
 | Desktop | `desktop/` | Tauri shell that runs the Go backend as a sidecar |
 
 Read the [architecture](docs/architecture.md) for the full design.
@@ -112,7 +112,7 @@ Milo is in **alpha**. Interfaces and data formats may change between releases.
 
 - [x] Outcome-driven tasks with plan confirmation and per-outcome scheduling
 - [x] Claude Code and Codex runners, tool approvals, delivery checks
-- [x] Flow library, FlowHub, automations, macOS desktop client
+- [x] Flow library, MiloHub, automations, macOS desktop client
 - [x] Feishu connector
 - [ ] **Remote mode**: cloud inference plus local execution, so Milo works without a local agent CLI
 - [ ] Wider model choice, with per-task token usage and cost tracking
@@ -128,7 +128,7 @@ Have an idea? [Open a feature request](https://github.com/milo-dev/milo/issues/n
 - [Architecture](docs/architecture.md): task document, scheduling, runners, permissions
 - [Remote inference](docs/remote-inference.md) (Chinese): agents run on shared inference servers; files and commands stay on your computer
 - [Web UI development](web/README.md): UI contracts, local HTTP API, design tokens
-- [FlowHub](docs/flowhub.md): self-hosted Flow and skill registry
+- [MiloHub](docs/milohub.md): self-hosted Flow and skill registry
 - [macOS desktop client](docs/desktop-macos.md): packaging, signing, distribution
 
 The in-depth guides are currently in Chinese. Translations are welcome.

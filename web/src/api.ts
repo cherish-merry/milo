@@ -14,9 +14,6 @@ export class ApiError extends Error {
   }
 }
 
-// 内置了团队服务的版本在没登录或登录失效时，后端对接口一律回 401 login_required，登录门禁据此回到登录页。
-export const loginRequiredEvent = 'milo:login-required'
-
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetchWithDiagnostics(`${API_URL}${path}`, {
     ...init,
@@ -24,7 +21,6 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (!response.ok) {
     const body = (await response.text()) || response.statusText
-    if (response.status === 401 && body.includes('"login_required":true')) window.dispatchEvent(new Event(loginRequiredEvent))
     throw new ApiError(body, response.status)
   }
   if (response.status === 204) return undefined as T
@@ -61,18 +57,18 @@ export function exportFlow(id: string): Promise<FlowDocument> {
   return request(`/api/flows/${encodeURIComponent(id)}/export`)
 }
 
-export interface FlowHubSummary { namespace: string; name: string; version: string; visibility: string; digest: string; published_at: string; downloads: number; title: string; summary: string; nodes: number }
-export interface FlowHubSettings { url: string }
-export function getFlowHubSettings(): Promise<FlowHubSettings> { return request('/api/flowhub/settings') }
-export function saveFlowHubSettings(settings: FlowHubSettings): Promise<FlowHubSettings> { return request('/api/flowhub/settings', { method: 'PUT', body: JSON.stringify(settings) }) }
-export async function listFlowHub(query = ''): Promise<FlowHubSummary[]> { return (await request<{ flows: FlowHubSummary[] }>(`/api/flowhub/flows?q=${encodeURIComponent(query)}`)).flows ?? [] }
-export async function getFlowHub(namespace: string, name: string, version: string): Promise<FlowDetail> { return (await request<{ flow: FlowDetail }>(`/api/flowhub/flows/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`)).flow }
-export async function installFlowHub(namespace: string, name: string, version: string): Promise<FlowDetail> { return (await request<{ flow: FlowDetail }>('/api/flowhub/install', { method: 'POST', body: JSON.stringify({ namespace, name, version }) })).flow }
-export async function deleteInstalledFlowHub(id: string, confirmation: string): Promise<void> { await request(`/api/flowhub/installed/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ confirmation }) }) }
-export async function publishFlowHub(input: { flow_id: string; version: string }): Promise<FlowDetail> { return (await request<{ flow: FlowDetail }>('/api/flowhub/publish', { method: 'POST', body: JSON.stringify(input) })).flow }
+export interface MiloHubSummary { namespace: string; name: string; version: string; visibility: string; digest: string; published_at: string; downloads: number; title: string; summary: string; nodes: number }
+export interface MiloHubSettings { url: string }
+export function getMiloHubSettings(): Promise<MiloHubSettings> { return request('/api/milohub/settings') }
+export function saveMiloHubSettings(settings: MiloHubSettings): Promise<MiloHubSettings> { return request('/api/milohub/settings', { method: 'PUT', body: JSON.stringify(settings) }) }
+export async function listMiloHub(query = ''): Promise<MiloHubSummary[]> { return (await request<{ flows: MiloHubSummary[] }>(`/api/milohub/flows?q=${encodeURIComponent(query)}`)).flows ?? [] }
+export async function getMiloHub(namespace: string, name: string, version: string): Promise<FlowDetail> { return (await request<{ flow: FlowDetail }>(`/api/milohub/flows/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`)).flow }
+export async function installMiloHub(namespace: string, name: string, version: string): Promise<FlowDetail> { return (await request<{ flow: FlowDetail }>('/api/milohub/install', { method: 'POST', body: JSON.stringify({ namespace, name, version }) })).flow }
+export async function deleteInstalledMiloHub(id: string, confirmation: string): Promise<void> { await request(`/api/milohub/installed/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ confirmation }) }) }
+export async function publishMiloHub(input: { flow_id: string; version: string }): Promise<FlowDetail> { return (await request<{ flow: FlowDetail }>('/api/milohub/publish', { method: 'POST', body: JSON.stringify(input) })).flow }
 
-// flowhub 是从 FlowHub 安装或发布到 FlowHub 时记录的包来源。
-export interface InstalledSkill { id: string; name: string; description: string; version?: string; source: string; sources?: string[]; path: string; document?: string; builtin?: boolean; flowhub?: { registry: string; namespace: string; name: string; version: string } }
+// milohub 是从 MiloHub 安装或发布到 MiloHub 时记录的包来源。
+export interface InstalledSkill { id: string; name: string; description: string; version?: string; source: string; sources?: string[]; path: string; document?: string; builtin?: boolean; milohub?: { registry: string; namespace: string; name: string; version: string } }
 // 导入位置：通用（~/.agents/skills，并链接给 Claude Code）、仅 Claude Code、仅 Codex。
 export type SkillTarget = 'agents' | 'claude-code' | 'codex'
 export async function importSkill(file: File, target: SkillTarget, overwrite = false): Promise<InstalledSkill> {
@@ -89,12 +85,12 @@ export async function listSkills(query = ''): Promise<{ skills: InstalledSkill[]
   const value = await request<{ skills: InstalledSkill[]; roots: string[] }>(`/api/skills?q=${encodeURIComponent(query)}`)
   return { skills: value.skills ?? [], roots: value.roots ?? [] }
 }
-// FlowHub 上的技能包；installed 表示本机已有同名技能，installed_version 是从这个包安装的版本。
-export interface FlowHubSkill { namespace: string; name: string; version: string; published_at: string; title: string; summary: string; readme?: string; skill?: { id: string; version?: string }; files: { name: string; digest: string; size: number }[]; installed?: boolean; installed_version?: string }
-export async function listFlowHubSkills(query = ''): Promise<FlowHubSkill[]> { return (await request<{ packages: FlowHubSkill[] }>(`/api/flowhub/skills?q=${encodeURIComponent(query)}`)).packages ?? [] }
-export async function getFlowHubSkill(namespace: string, name: string, version: string): Promise<FlowHubSkill> { return (await request<{ package: FlowHubSkill }>(`/api/flowhub/skills/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`)).package }
-export async function installFlowHubSkill(input: { namespace: string; name: string; version: string; target: SkillTarget; overwrite?: boolean }): Promise<InstalledSkill> { return (await request<{ skill: InstalledSkill }>('/api/flowhub/skills/install', { method: 'POST', body: JSON.stringify(input) })).skill }
-export async function publishFlowHubSkill(input: { id: string; source: string; version: string }): Promise<FlowHubSkill> { return (await request<{ package: FlowHubSkill }>('/api/flowhub/skills/publish', { method: 'POST', body: JSON.stringify(input) })).package }
+// MiloHub 上的技能包；installed 表示本机已有同名技能，installed_version 是从这个包安装的版本。
+export interface MiloHubSkill { namespace: string; name: string; version: string; published_at: string; title: string; summary: string; readme?: string; skill?: { id: string; version?: string }; files: { name: string; digest: string; size: number }[]; installed?: boolean; installed_version?: string }
+export async function listMiloHubSkills(query = ''): Promise<MiloHubSkill[]> { return (await request<{ packages: MiloHubSkill[] }>(`/api/milohub/skills?q=${encodeURIComponent(query)}`)).packages ?? [] }
+export async function getMiloHubSkill(namespace: string, name: string, version: string): Promise<MiloHubSkill> { return (await request<{ package: MiloHubSkill }>(`/api/milohub/skills/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`)).package }
+export async function installMiloHubSkill(input: { namespace: string; name: string; version: string; target: SkillTarget; overwrite?: boolean }): Promise<InstalledSkill> { return (await request<{ skill: InstalledSkill }>('/api/milohub/skills/install', { method: 'POST', body: JSON.stringify(input) })).skill }
+export async function publishMiloHubSkill(input: { id: string; source: string; version: string }): Promise<MiloHubSkill> { return (await request<{ package: MiloHubSkill }>('/api/milohub/skills/publish', { method: 'POST', body: JSON.stringify(input) })).package }
 export async function getSkill(id: string, source: string): Promise<InstalledSkill> { return (await request<{ skill: InstalledSkill }>(`/api/skills/${encodeURIComponent(id)}?source=${encodeURIComponent(source)}`)).skill }
 
 export interface FlowRevision { revision: number; name: string; description: string }

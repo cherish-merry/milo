@@ -30,7 +30,7 @@ body:
       label: Area
       options:
         - Tasks and outcomes
-        - Flows and FlowHub
+        - Flows and MiloHub
         - Automations
         - Runners and models
         - Desktop client

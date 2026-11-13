@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 // 插件 → 技能 → 本地：卡片和列表两种视图。连接了推理服务时，列表视图逐行显示同步状态和开关，
-// 项目级技能按工作区列在后面；没连接时只是列表，并提示连接后可以同步。「FlowHub」分区叫「公开」。
+// 项目级技能按工作区列在后面；没连接时只是列表，并提示连接后可以同步。「MiloHub」分区叫「公开」。
 const synced = new Date(Date.now() - 27 * 60_000).toISOString()
 const installed = [
   { id: 'feishu-cli', name: 'feishu-cli', description: '通过 lark-cli 操作飞书：消息与群组、云文档、云空间、电子表格。', source: 'agents', sources: ['agents'], path: '/Users/me/.agents/skills/feishu-cli/SKILL.md' },
@@ -61,7 +61,7 @@ for (const width of [1280, 390]) {
     const { excluded, counts } = await openLocalSkills(page, width, true)
     // 来源只有「本地」和「公开」，没有单独的推理服务分区。
     await expect(page.getByRole('button', { name: '公开', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'FlowHub', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'MiloHub', exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: '推理服务', exact: true })).toHaveCount(0)
     // 默认是卡片视图；切到列表视图。
     await expect(page.locator('.task-flow-grid')).toBeVisible()

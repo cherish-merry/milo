@@ -57,7 +57,7 @@
 .task-outcome-status{font-style:normal;font-size:11px;padding:2px 7px;border-radius:var(--milo-r-pill);background:var(--milo-fill);color:var(--milo-text-2);white-space:nowrap}
 .task-outcome-status.is-completed{background:var(--milo-success-soft);color:var(--milo-success)}
 .task-outcome-status.is-in_progress,.task-outcome-status.is-proposed{background:var(--milo-accent-soft);color:var(--milo-accent-text)}
-.task-outcome-status.is-blocked,.task-outcome-status.is-failed,.task-outcome-status.is-waiting{background:var(--milo-warning-soft);color:var(--milo-warning)}
+.task-outcome-status.is-blocked,.task-outcome-status.is-failed,.task-outcome-status.is-waiting,.task-outcome-status.is-unapproved{background:var(--milo-warning-soft);color:var(--milo-warning)}
 
 .task-outcome-detail{border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised);padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
 .task-outcome-list .task-outcome-detail{margin:2px 0 8px 32px;background:var(--milo-page);animation:task-outcome-in var(--milo-motion-enter) var(--milo-ease-out)}
@@ -108,7 +108,8 @@
 .task-output-list .task-output-title,.task-results-panel .task-output-list button.task-output-title{width:auto;height:auto;min-height:0;border:0;border-radius:0;background:none;padding:0;color:inherit;font-weight:500;font-size:var(--milo-fs-sm);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;text-decoration:none;box-shadow:none;justify-content:flex-start}
 .task-output-list .task-output-title:hover{color:var(--milo-accent-text);text-decoration:underline}
 .task-output small{font-size:11px;color:var(--milo-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.task-output-action{flex:none;width:28px;height:28px;border-radius:var(--milo-r-sm);display:grid;place-items:center;color:var(--milo-text-3)}
+.task-output-action{flex:none;width:28px;height:28px;border-radius:var(--milo-r-sm);display:grid;place-items:center;padding:0;border:0;background:none;color:var(--milo-text-3);cursor:pointer}
+.task-output-action:disabled{cursor:default;opacity:.6}
 .task-output-action:hover{background:var(--milo-fill);color:var(--milo-text)}
 .task-output.is-invalid>svg,.task-output.is-invalid small{color:var(--milo-danger)}
 .task-output.is-pending{opacity:.72}
@@ -145,6 +146,17 @@
 .task-change-status.is-deleted,.task-change-status.is-reverted{background:var(--milo-danger-soft);color:var(--milo-danger)}
 .task-changes.is-compact{max-width:560px}
 .task-changes .muted{padding:0 10px 8px;margin:0}
+.task-changes-file{flex:1;min-width:0;display:flex;padding:0;border:0;background:none;text-align:left;cursor:pointer}
+.task-changes-file:hover code{color:var(--milo-accent-text);text-decoration:underline}
+.task-diff-modal .task-artifact-modal-body{padding:0}
+.task-diff-modal .task-artifact-modal-body>[role],.task-diff-modal .task-artifact-modal-body>p{padding:16px 24px}
+.task-diff{width:100%;border-collapse:collapse;font-family:var(--milo-font-mono);font-size:12px;line-height:1.55}
+.task-diff td{padding:0 12px 0 0;vertical-align:top;white-space:pre-wrap;word-break:break-all}
+.task-diff td span{display:inline-block;width:1.5em;padding-left:8px;color:var(--milo-text-3);user-select:none}
+.task-diff .task-diff-num{width:1%;min-width:40px;padding:0 8px;text-align:right;white-space:nowrap;color:var(--milo-text-4);user-select:none;border-right:1px solid var(--milo-line)}
+.task-diff tr.is-add{background:var(--milo-success-soft)}
+.task-diff tr.is-del{background:var(--milo-danger-soft)}
+.task-diff tr.is-hunk td,.task-diff tr.is-meta td{padding:4px 12px;background:var(--milo-fill);color:var(--milo-text-3)}
 
 /* 对话中的成果分隔、本轮代码变更、计划确认卡片与新任务建议。 */
 .task-step-divider{display:flex;align-items:center;gap:10px;margin:6px 0 18px;color:var(--milo-text-3);font-size:var(--milo-fs-xs)}

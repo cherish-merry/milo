@@ -34,14 +34,14 @@ Use a separate `-data` directory for development so you don't mix it with your e
 | Path | What lives there |
 | --- | --- |
 | `cmd/milo/` | Milo entry point (`milo serve`, `milo app`) |
-| `cmd/flowhub/` | FlowHub entry point |
+| `cmd/milohub/` | MiloHub entry point |
 | `internal/server/` | Local HTTP API: tasks, Flows, automations, connectors, settings |
 | `internal/task/` | Outcome-driven tasks: task document, plan scheduling, checks, deliverables, git changes |
 | `internal/flow/` | Flow definition and the local Flow library (revisions, import and export) |
 | `internal/runner/` | Claude Code and Codex adapters, tool approvals, model settings |
 | `internal/automation/` | Scheduled automations and cron parsing |
 | `internal/prompt/` | Built-in system prompts and user overrides |
-| `internal/flowhub/` | FlowHub registry and HTTP server |
+| `internal/milohub/` | MiloHub registry and HTTP server |
 | `web/` | Web UI (React, TypeScript, Vite) |
 | `desktop/` | Tauri desktop shell |
 | `docs/` | Architecture and user guides |

@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { MarkdownContent } from '../MarkdownContent'
+import { ChatImagePreview } from '../ChatImagePreview'
+import { MessageAttachments } from '../ChatAttachments'
+import { answerText } from '../answerPresentation'
 import { safeEvidence } from '../toolEvidence'
 import type { TaskEvent } from './model'
 import { useRevealedText } from './textReveal'
@@ -57,7 +60,8 @@ type Operation = { id: string; tool: string; summary?: string; input?: string; d
 // 子 Agent 按派出它的 Agent 调用归组；steps 是它自己的工具步骤，不计入主 Agent 的步数。
 type Subagent = { description: string; started: boolean; finished?: 'done' | 'error' | 'stopped'; conclusion?: string; steps: Map<string, Operation> }
 type TextPiece = { kind: 'text' | 'thought'; key: number; text: string }
-type Piece = TextPiece | { kind: 'tools'; key: number; ids: string[] }
+// user 是执行中插进这一轮的用户消息，按到达位置排在过程里，不另起一段执行。
+type Piece = TextPiece | { kind: 'tools'; key: number; ids: string[] } | { kind: 'user'; key: number; event: TaskEvent }
 const terminalKinds = ['cancelled', 'completed', 'failed', 'stopped', 'paused', 'blocked', 'interrupted']
 const heartbeat = /^running ([\d.]+)s$/
 
@@ -107,8 +111,11 @@ function trajectory(events: TaskEvent[]) {
   }
   let narration: TextPiece | undefined, diagnostics = '', state = 'waiting'
   let lastProgressAt = events.find(event => event.kind === 'started')?.time || events[0]?.time
+  const read = new Set<number>()
   for (const event of events) {
     const p = event.progress, last = pieces.at(-1)
+    if (event.kind === 'user') { pieces.push({ kind: 'user', key: event.seq, event }); narration = undefined; continue }
+    if (event.kind === 'steer_read') { if (event.ref) read.add(event.ref); continue }
     if (!p) {
       if (event.kind === 'proposal') {
         // 旧协议的阶段性答复是整段正文，替换同一段流式文字而不是重复一遍
@@ -154,7 +161,7 @@ function trajectory(events: TaskEvent[]) {
       else pieces.push({ kind: 'tools', key: event.seq, ids: [p.ToolUseID] })
     }
   }
-  return { tools, subagents, pieces, diagnostics: diagnostics.trim(), state, lastProgressAt }
+  return { tools, subagents, pieces, read, diagnostics: diagnostics.trim(), state, lastProgressAt }
 }
 
 function duration(ms: number, zh: boolean) {
@@ -167,6 +174,12 @@ function duration(ms: number, zh: boolean) {
 function ActivityText({ text, streaming, tail }: { text: string; streaming: boolean; tail: boolean }) {
   const shown = useRevealedText(text, streaming)
   return <div className={`assistant-body activity-text${tail ? ' is-tail' : ''}`}><MarkdownContent>{shown}</MarkdownContent></div>
+}
+
+// 执行中插话：显示在它送达时的位置；Agent 读到之前标「等待 Agent 读取」，这一轮结束仍没读到就随下一条消息转达。
+function ActivityUserMessage({ event, read, active, zh }: { event: TaskEvent; read: boolean; active: boolean; zh: boolean }) {
+  const label = read ? (zh ? '已送达当前执行' : 'Delivered to this run') : active ? (zh ? '等待 Agent 读取' : 'Waiting for the agent') : (zh ? '执行中发送' : 'Sent during the run')
+  return <div className="user-message activity-steered"><div>{answerText(event.text || '')}<div className="chat-images">{event.images?.map((image, index) => <ChatImagePreview key={index} image={image} label={`${zh ? '图片' : 'Image'} ${index + 1}`} />)}</div><MessageAttachments files={event.files} zh={zh} /><small className={read ? 'is-read' : ''}>{label}</small></div></div>
 }
 
 function ActivityThought({ text, live, zh }: { text: string; live: boolean; zh: boolean }) {
@@ -236,7 +249,7 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
   const zh = useI18n().locale === 'zh-CN'
   const cancelled = events.some(event => event.kind === 'cancelled')
   active = active && !events.some(event => terminalKinds.includes(event.kind))
-  const { tools, subagents, pieces, diagnostics, state, lastProgressAt } = trajectory(events)
+  const { tools, subagents, pieces, read, diagnostics, state, lastProgressAt } = trajectory(events)
   const toolList = [...tools.values()]
   const working = active
   const [open, setOpen] = useState(working)
@@ -257,7 +270,7 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
 
   // 收尾后尾部的正文就是下面单独显示的最终答复，过程里不再重复；流式中整段留在过程里，
   // 免得每说一句话过程区就收起、展开一次。
-  let visible = pieces.filter(piece => piece.kind === 'tools' || (piece.kind === 'text' ? conversationText(activitySummary(piece.text)) : piece.text.trim()))
+  let visible = pieces.filter(piece => piece.kind === 'tools' || piece.kind === 'user' || (piece.kind === 'text' ? conversationText(activitySummary(piece.text)) : piece.text.trim()))
   if (!active && finalText !== undefined) {
     let end = visible.length
     while (end > 0 && visible[end - 1].kind === 'text') end--
@@ -269,6 +282,7 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
       const agent = subagents.get(id)
       return agent ? <ActivitySubagent key={id} call={tools.get(id)} agent={agent} active={active} zh={zh} cwd={cwd} /> : <ActivityTool key={id} tool={tools.get(id)!} active={active} zh={zh} cwd={cwd} />
     })
+    if (piece.kind === 'user') return <ActivityUserMessage key={piece.key} event={piece.event} read={read.has(piece.key)} active={active} zh={zh} />
     if (piece.kind === 'thought') return <ActivityThought key={piece.key} text={piece.text} live={active && piece === tail} zh={zh} />
     return <ActivityText key={piece.key} text={conversationText(activitySummary(piece.text))} streaming={active} tail={active && piece === tail} />
   }
@@ -288,6 +302,8 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
   const runningTool = active ? [...toolList].reverse().find(tool => !tool.resolved) : undefined
   const waitingAgents = active ? [...subagents.entries()].filter(([id, agent]) => subagentState(agent, tools.get(id), true) === 'running') : []
   const failed = toolList.filter(tool => tool.status === 'error').length
+  // 收起后插话也藏在过程里，头部提示一下，免得以为消息丢了。
+  const steered = pieces.filter(piece => piece.kind === 'user').length
   const startedAt = events.find(event => Number.isFinite(Date.parse(event.time)))?.time
   const end = active ? now : Date.parse(events.find(event => terminalKinds.includes(event.kind))?.time || completedAt || [...events].reverse().find(event => Number.isFinite(Date.parse(event.time)))?.time || '')
   const elapsed = Number.isFinite(end) && startedAt ? end - Date.parse(startedAt) : NaN
@@ -309,6 +325,7 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
       {arg && <span className="activity-arg">{safeEvidence(arg)}</span>}
       {working && <span className="activity-count">{zh ? `第 ${toolList.length} 步` : `Step ${toolList.length}`}</span>}
       {stale && <span className="activity-tag">{zh ? '暂未收到新进展' : 'No new progress yet'}</span>}
+      {!open && steered > 0 && <span className="activity-tag">{zh ? `含 ${steered} 条插话` : `${steered} message${steered > 1 ? 's' : ''} from you`}</span>}
       {!working && failed > 0 && <span className="activity-tag is-danger">{zh ? `失败 ${failed}` : `${failed} failed`}</span>}
       {Number.isFinite(elapsed) && (working || elapsed >= 3000) && <span className="activity-meta">{working ? '' : (zh ? '用时 ' : '')}{duration(elapsed, zh)}</span>}
       <ChevronRight className="activity-chevron" size={12} aria-hidden="true" />
@@ -326,7 +343,8 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
 export function taskTranscript(events: TaskEvent[], status?: string, updatedAt?: string): Array<TaskEvent | TaskEvent[]> {
   // 只凭明确终态判断取消；错误字符串本身不证明用户按过停止。
   const ordered = [...events].sort((a, b) => a.seq - b.seq)
-  const lastBoundary = ordered.reduce((last, event, index) => event.kind === 'user' || event.kind === 'scheduled' || event.kind === 'started' ? index : last, -1)
+  // 执行中插话不是回合边界：它送进的是正在进行的这一轮。
+  const lastBoundary = ordered.reduce((last, event, index) => (event.kind === 'user' && !event.steered) || event.kind === 'scheduled' || event.kind === 'started' ? index : last, -1)
   const lastTurn = ordered.slice(Math.max(0, lastBoundary))
   const cancelled = lastTurn.some(event => event.kind === 'cancelled') || status === 'cancelled'
   const projected = ordered.map((event, index) => cancelled && index >= lastBoundary && ['failed', 'stopped', 'cancelled'].includes(event.kind) ? { ...event, kind: 'cancelled', diagnostic: event.diagnostic || event.text, text: '' } : event)
@@ -346,6 +364,12 @@ export function taskTranscript(events: TaskEvent[], status?: string, updatedAt?:
     if (event.kind === 'started') {
       if (group?.some(item => item.kind === 'cancelled')) group = undefined
       group = [event]; rows.push(group); continue }
+    // 插话和它的已读标记并进当前这段执行，Agent 后续动作接在同一段里，不像新开了一轮。
+    if ((event.kind === 'user' && event.steered) || event.kind === 'steer_read') {
+      if (!group) { group = []; rows.push(group) }
+      group.push(event)
+      continue
+    }
     if (event.kind === 'progress' || event.kind === 'milestone_progress' || event.kind === 'artifact_rejected' || event.kind === 'verification_diagnostic' || (event.kind === 'proposal' && event.proposal?.continue === true)) {
       if (!group) { group = []; rows.push(group) }
       group.push(event)

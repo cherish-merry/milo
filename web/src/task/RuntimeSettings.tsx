@@ -4,6 +4,7 @@ import { request } from '../api'
 import { Avatar, useAccount } from '../Account'
 import { PromptSettings } from './PromptSettings'
 import { UsageSettings } from './UsageStats'
+import { DataDirSettings } from './DataDirSettings'
 import { InferenceServiceDialog, preferServiceModel, serviceRuntime, useServiceModels } from './InferenceService'
 import { useConfirmation } from '../Confirmation'
 import { LanguageSelect } from '../LanguageSelect'
@@ -69,7 +70,7 @@ export function RuntimeSettings({ controller, close, zh }: { controller: Runtime
     <main className="runtime-settings" aria-labelledby="runtime-settings-title">
       <div className="settings-content">
         <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '用量' : 'Usage') : (zh ? '通用' : 'General')}</h1>{section === 'general' && <p>{zh ? '个性化你的 Milo 工作区。' : 'Personalize your Milo workspace.'}</p>}{section === 'usage' && <p>{zh ? '你在 Milo 推理服务上的用量。' : 'Your usage of the Milo inference service.'}</p>}</header>
-        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><FlowHubSettings zh={zh}/></>}
+        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><DataDirSettings zh={zh}/><MiloHubSettings zh={zh}/></>}
       </div>
     </main>{confirmation}
   </div>
@@ -81,36 +82,39 @@ function AppearanceSettings({ zh }: { zh: boolean }) {
   return <section><h2>{zh ? '外观' : 'Appearance'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '主题' : 'Theme'}</strong><p>{zh ? '浅色、深色，或跟随系统外观自动切换' : 'Light, dark, or follow the system appearance'}</p></div><div className="theme-switch" role="radiogroup" aria-label={zh ? '主题' : 'Theme'}>{options.map(option => <button key={option.id} type="button" role="radio" aria-checked={theme.mode === option.id} onClick={() => theme.setMode(option.id)}>{option.label}</button>)}</div></div></div></section>
 }
 
-// 内置了团队服务的版本：显示登录的 Google 账号，可以退出登录（回到登录页）。
+// 用 Google 登录了推理服务时显示账号；退出登录就是断开推理服务，本机功能照常可用。
 function AccountSettings({ zh }: { zh: boolean }) {
   const session = useAccount(), [leaving, setLeaving] = useState(false), [error, setError] = useState('')
-  if (!session?.account.required) return null
+  if (!session?.account.signed_in) return null
   async function signOut() {
     setLeaving(true)
     setError('')
     try { await session!.signOut() }
     catch (e) { setError((e as Error).message || (zh ? '退出登录失败，请重试。' : 'Could not sign out. Retry.')); setLeaving(false) }
   }
-  return <section><h2>{zh ? '账号' : 'Account'}</h2><div className="settings-card"><div className="settings-row"><div className="account-settings-identity"><Avatar account={session.account} size={40} /><div><strong>{session.account.name || (zh ? 'Google 账号' : 'Google account')}</strong><p className="account-settings-email">{session.account.account}</p>{error && <p role="alert">{error}</p>}</div></div><div className="settings-discovery-heading"><button type="button" disabled={leaving} onClick={() => void signOut()}>{leaving ? (zh ? '正在退出…' : 'Signing out…') : (zh ? '退出登录' : 'Sign out')}</button></div></div></div></section>
+  return <section><h2>{zh ? '账号' : 'Account'}</h2><div className="settings-card"><div className="settings-row"><div className="account-settings-identity"><Avatar account={session.account} size={40} /><div><strong>{session.account.name || (zh ? 'Google 账号' : 'Google account')}</strong><p className="account-settings-email">{session.account.account}</p><p>{zh ? '已登录推理服务' : 'Signed in to the inference service'}{(() => { try { return ` · ${new URL(session.account.server || '').host}` } catch { return '' } })()}</p>{error && <p role="alert">{error}</p>}</div></div><div className="settings-discovery-heading"><button type="button" disabled={leaving} onClick={() => void signOut()}>{leaving ? (zh ? '正在退出…' : 'Signing out…') : (zh ? '退出登录' : 'Sign out')}</button></div></div></div></section>
 }
 
 function InferenceSettings({ zh, runtimes }: { zh: boolean; runtimes: RuntimeController }) {
   const service = useServiceModels(), [editing, setEditing] = useState(false)
+  // 退出登录或令牌被服务端拒绝后推理服务已断开：重新读一次连接状态。
+  const signedIn = !!useAccount()?.account.signed_in, seen = useRef(signedIn), { refresh } = service
+  useEffect(() => { if (seen.current !== signedIn) { seen.current = signedIn; refresh() } }, [signedIn, refresh])
   const status = service.loading ? (zh ? '正在检查…' : 'Checking…')
     : service.error ? service.error
     : service.configured ? [zh ? '已连接' : 'Connected', service.account, zh ? `${service.models.length} 个模型` : `${service.models.length} models`].filter(Boolean).join(' · ')
     : (zh ? '未连接' : 'Not connected')
-  return <section><h2>{zh ? '推理服务' : 'Inference service'}</h2><p>{service.managed ? (zh ? '登录后自动使用团队的 Milo 推理服务，可以直接在模型里选择服务提供的模型开始对话。Agent 在推理服务器上运行，读写文件和执行命令仍在这台电脑上。' : 'Signing in connects the team’s Milo inference service, so you can pick its models directly. The agent runs on its servers; reading files and running commands stay on this computer.') : (zh ? '连接团队共用的 Milo 推理服务后，可以直接在模型里选择服务提供的模型开始对话。Agent 在推理服务器上运行，读写文件和执行命令仍在这台电脑上。' : 'Connect the team’s shared Milo inference service to pick its models directly. The agent runs on its servers; reading files and running commands stay on this computer.')}</p><div className="settings-card"><div className="settings-row"><div><strong>Milo {zh ? '推理服务' : 'inference service'}</strong><p role={service.error ? 'alert' : undefined}>{status}</p></div>{!service.managed && <div className="settings-discovery-heading"><button type="button" onClick={() => setEditing(true)}>{service.configured ? (zh ? '修改' : 'Edit') : (zh ? '连接' : 'Connect')}</button></div>}</div></div>
+  return <section><h2>{zh ? '推理服务' : 'Inference service'}</h2><p>{zh ? '连接团队共用的 Milo 推理服务后，可以直接在模型里选择服务提供的模型开始对话。Agent 在推理服务器上运行，读写文件和执行命令仍在这台电脑上。不连接也能使用本机功能；连接时用 Google 登录还是填写令牌由推理服务决定。' : 'Connect the team’s shared Milo inference service to pick its models directly. The agent runs on its servers; reading files and running commands stay on this computer. Local features work without it; the service decides whether you sign in with Google or a token.'}</p><div className="settings-card"><div className="settings-row"><div><strong>Milo {zh ? '推理服务' : 'inference service'}</strong><p role={service.error ? 'alert' : undefined}>{status}</p></div><div className="settings-discovery-heading"><button type="button" onClick={() => setEditing(true)}>{service.configured ? (zh ? '修改' : 'Edit') : (zh ? '连接' : 'Connect')}</button></div></div></div>
     {editing && <InferenceServiceDialog zh={zh} close={() => setEditing(false)} saved={result => { setEditing(false); service.refresh(); if (result.default_model && preferServiceModel(result.default_model)) runtimes.choose(serviceRuntime) }} />}</section>
 }
 
 // token_set/env_url/env_token 由新版后端返回；旧后端只有 url，此时不显示令牌设置。
-type FlowHubSettingsView = { url: string; token_set?: boolean; env_url?: string; env_token?: boolean; default_url?: string }
-function FlowHubSettings({ zh }: { zh: boolean }) {
-  const [url, setURL] = useState(''), [saved, setSaved] = useState<FlowHubSettingsView>({ url: '' }), [token, setToken] = useState(''), [clearToken, setClearToken] = useState(false), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('')
+type MiloHubSettingsView = { url: string; token_set?: boolean; env_url?: string; env_token?: boolean; default_url?: string }
+function MiloHubSettings({ zh }: { zh: boolean }) {
+  const [url, setURL] = useState(''), [saved, setSaved] = useState<MiloHubSettingsView>({ url: '' }), [token, setToken] = useState(''), [clearToken, setClearToken] = useState(false), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('')
   const tokenSupported = typeof saved.token_set === 'boolean', envURL = saved.env_url || '', defaultURL = saved.default_url || ''
-  function apply(value: FlowHubSettingsView) { const next = { ...value, url: value.url || '' }; setSaved(next); setURL(next.url); setToken(''); setClearToken(false) }
-  useEffect(() => { const abort = new AbortController(); request<FlowHubSettingsView>('/api/flowhub/settings', { signal: abort.signal }).then(apply).catch(e => { if (!abort.signal.aborted) setError((e as Error).message) }).finally(() => { if (!abort.signal.aborted) setLoading(false) }); return () => abort.abort() }, [])
+  function apply(value: MiloHubSettingsView) { const next = { ...value, url: value.url || '' }; setSaved(next); setURL(next.url); setToken(''); setClearToken(false) }
+  useEffect(() => { const abort = new AbortController(); request<MiloHubSettingsView>('/api/milohub/settings', { signal: abort.signal }).then(apply).catch(e => { if (!abort.signal.aborted) setError((e as Error).message) }).finally(() => { if (!abort.signal.aborted) setLoading(false) }); return () => abort.abort() }, [])
   async function submit(event: FormEvent) {
     event.preventDefault(); setError(''); setMessage('')
     // 令牌绑定到保存时的服务地址；地址留空时沿用环境变量或内置的地址。
@@ -118,14 +122,14 @@ function FlowHubSettings({ zh }: { zh: boolean }) {
     if (secret && !target) { setError(zh ? '保存访问令牌前请先填写服务地址。' : 'Enter the service URL before saving an access token.'); return }
     setSaving(true)
     try {
-      const value = await request<FlowHubSettingsView>('/api/flowhub/settings', { method: 'PUT', body: JSON.stringify({ url: target, ...(secret ? { token: secret } : {}), ...(clearToken ? { clear_token: true } : {}) }) })
+      const value = await request<MiloHubSettingsView>('/api/milohub/settings', { method: 'PUT', body: JSON.stringify({ url: target, ...(secret ? { token: secret } : {}), ...(clearToken ? { clear_token: true } : {}) }) })
       const dropped = saved.token_set === true && value.token_set === false && !clearToken
       apply(value); setMessage(dropped ? (zh ? '已保存。服务地址已换到其他主机，原访问令牌已清除；如需发布请重新填写。' : 'Saved. The service moved to a different host, so the stored access token was cleared. Enter a new one to publish.') : (zh ? '已保存，可直接浏览和发布。' : 'Saved. Browsing and publishing are ready.'))
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const dirty = url.trim() !== saved.url || !!token.trim() || clearToken
-  return <section><h2>FlowHub</h2><p>{zh ? '配置 Flow 和技能的发布和下载来源，保存后立即生效。' : 'Configure the source used to publish and download Flows and skills. Changes apply immediately.'}</p><form className="settings-card flowhub-settings" onSubmit={submit}><label className="settings-row"><div><strong>{zh ? '服务地址' : 'Service URL'}</strong><p>{envURL ? (zh ? `留空则使用环境变量 FLOWHUB_URL（${envURL}）` : `Leave blank to use FLOWHUB_URL (${envURL})`) : defaultURL ? (zh ? `留空则使用内置地址 ${defaultURL}` : `Leave blank to use the built-in ${defaultURL}`) : (zh ? '例如 http://127.0.0.1:8770' : 'For example, http://127.0.0.1:8770')}</p></div><input aria-label={zh ? 'FlowHub 服务地址' : 'FlowHub service URL'} type="url" placeholder={envURL || defaultURL || 'http://127.0.0.1:8770'} value={url} disabled={loading || saving} onChange={event => setURL(event.target.value)}/></label>
-    {tokenSupported && <label className="settings-row"><div><strong>{zh ? '访问令牌' : 'Access token'}</strong><p>{saved.token_set ? (zh ? '已保存，留空则保留；服务地址换到其他主机时自动清除。' : 'Saved. Leave blank to keep it; it is cleared when the service moves to another host.') : saved.env_token ? (zh ? '可选。留空则使用环境变量 FLOWHUB_TOKEN。' : 'Optional. Leave blank to use FLOWHUB_TOKEN from the environment.') : (zh ? '可选。发布到需要授权的 FlowHub 时填写。' : 'Optional. Needed to publish to a FlowHub that requires authorization.')}</p></div><input aria-label={zh ? 'FlowHub 访问令牌' : 'FlowHub access token'} type="password" autoComplete="new-password" spellCheck={false} placeholder={saved.token_set ? (zh ? '已保存；留空保留' : 'Saved; leave blank to keep') : (zh ? '输入访问令牌' : 'Enter access token')} value={token} disabled={loading || saving || clearToken} onChange={event => setToken(event.target.value)}/></label>}
-    {tokenSupported && saved.token_set && <label className="settings-row"><div><strong>{zh ? '清除已保存的令牌' : 'Clear stored token'}</strong><p>{saved.env_token ? (zh ? '清除后改用环境变量 FLOWHUB_TOKEN。' : 'FLOWHUB_TOKEN from the environment is used afterwards.') : (zh ? '清除后发布请求不再携带令牌。' : 'Publish requests no longer send a token afterwards.')}</p></div><input aria-label={zh ? '清除已保存的 FlowHub 访问令牌' : 'Clear stored FlowHub access token'} type="checkbox" checked={clearToken} disabled={loading || saving} onChange={event => { setClearToken(event.target.checked); if (event.target.checked) setToken('') }}/></label>}
+  return <section><h2>MiloHub</h2><p>{zh ? '配置 Flow 和技能的发布和下载来源，保存后立即生效。' : 'Configure the source used to publish and download Flows and skills. Changes apply immediately.'}</p><form className="settings-card milohub-settings" onSubmit={submit}><label className="settings-row"><div><strong>{zh ? '服务地址' : 'Service URL'}</strong><p>{envURL ? (zh ? `留空则使用环境变量 MILOHUB_URL（${envURL}）` : `Leave blank to use MILOHUB_URL (${envURL})`) : defaultURL ? (zh ? `留空则使用内置地址 ${defaultURL}` : `Leave blank to use the built-in ${defaultURL}`) : (zh ? '例如 http://127.0.0.1:8770' : 'For example, http://127.0.0.1:8770')}</p></div><input aria-label={zh ? 'MiloHub 服务地址' : 'MiloHub service URL'} type="url" placeholder={envURL || defaultURL || 'http://127.0.0.1:8770'} value={url} disabled={loading || saving} onChange={event => setURL(event.target.value)}/></label>
+    {tokenSupported && <label className="settings-row"><div><strong>{zh ? '访问令牌' : 'Access token'}</strong><p>{saved.token_set ? (zh ? '已保存，留空则保留；服务地址换到其他主机时自动清除。' : 'Saved. Leave blank to keep it; it is cleared when the service moves to another host.') : saved.env_token ? (zh ? '可选。留空则使用环境变量 MILOHUB_TOKEN。' : 'Optional. Leave blank to use MILOHUB_TOKEN from the environment.') : (zh ? '可选。发布到需要授权的 MiloHub 时填写。' : 'Optional. Needed to publish to a MiloHub that requires authorization.')}</p></div><input aria-label={zh ? 'MiloHub 访问令牌' : 'MiloHub access token'} type="password" autoComplete="new-password" spellCheck={false} placeholder={saved.token_set ? (zh ? '已保存；留空保留' : 'Saved; leave blank to keep') : (zh ? '输入访问令牌' : 'Enter access token')} value={token} disabled={loading || saving || clearToken} onChange={event => setToken(event.target.value)}/></label>}
+    {tokenSupported && saved.token_set && <label className="settings-row"><div><strong>{zh ? '清除已保存的令牌' : 'Clear stored token'}</strong><p>{saved.env_token ? (zh ? '清除后改用环境变量 MILOHUB_TOKEN。' : 'MILOHUB_TOKEN from the environment is used afterwards.') : (zh ? '清除后发布请求不再携带令牌。' : 'Publish requests no longer send a token afterwards.')}</p></div><input aria-label={zh ? '清除已保存的 MiloHub 访问令牌' : 'Clear stored MiloHub access token'} type="checkbox" checked={clearToken} disabled={loading || saving} onChange={event => { setClearToken(event.target.checked); if (event.target.checked) setToken('') }}/></label>}
     <div className="settings-form-actions"><span>{error ? <span role="alert">{error}</span> : message}</span><button type="submit" disabled={loading || saving || !dirty}>{saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')}</button></div></form></section>
 }
