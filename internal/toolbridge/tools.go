@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/milo-dev/milo/internal/clientpath"
 	"github.com/milo-dev/milo/internal/executor"
 	"github.com/milo-dev/milo/internal/platform"
 )
@@ -139,16 +139,16 @@ func (s *Session) resolve(path string) (string, error) {
 	if path == "" {
 		return "", errors.New("缺少路径")
 	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(s.Root, path)
+	if !clientpath.IsAbs(path) {
+		path = clientpath.Join(s.Root, path)
 	}
-	return filepath.Clean(path), nil
+	return clientpath.Clean(path), nil
 }
 
 // within 判断 path 是否在 root 里（按路径文本，不解析符号链接）。
+// 路径可能是客户端系统的形式（Windows 的 C:\... 或 POSIX 的 /home/...），按自身形态比较。
 func within(path, root string) bool {
-	root = filepath.Clean(root)
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+	return clientpath.Within(path, root)
 }
 
 // execFor 返回操作 path 的执行器：推理服务器上开放的目录在本机执行，其余转回设备。
@@ -170,12 +170,11 @@ func (s *Session) confine(path string) error {
 		roots = append(roots, s.Server.Dir)
 	}
 	for _, root := range roots {
-		root = filepath.Clean(root)
-		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+		if clientpath.Within(path, root) {
 			return nil
 		}
 	}
-	return fmt.Errorf("只能读取任务工作目录（%s）内的文件；需要其他位置的内容时用 Bash，它会经过权限确认", filepath.Clean(s.Root))
+	return fmt.Errorf("只能读取任务工作目录（%s）内的文件；需要其他位置的内容时用 Bash，它会经过权限确认", clientpath.Clean(s.Root))
 }
 
 func describeFileError(path string, err error) error {
@@ -278,7 +277,7 @@ func (s *Session) write(ctx context.Context, raw json.RawMessage) (string, error
 	if info, err := exec.Stat(ctx, path); err == nil && info.IsDir() {
 		return "", fmt.Errorf("这是目录，不能写入：%s", path)
 	}
-	if err = exec.MkdirAll(ctx, filepath.Dir(path), 0o755); err != nil {
+	if err = exec.MkdirAll(ctx, clientpath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
 	if err = exec.WriteFile(ctx, path, []byte(*in.Content), filePerm(ctx, exec, path)); err != nil {
@@ -406,13 +405,13 @@ func (s *Session) glob(ctx context.Context, raw json.RawMessage) (string, error)
 	if err != nil {
 		return "", err
 	}
-	if filepath.IsAbs(in.Pattern) {
+	if clientpath.IsAbs(in.Pattern) {
 		// 绝对路径的模式按其中不含通配符的目录前缀限制。
 		prefix := in.Pattern
 		if index := strings.IndexAny(prefix, "*?[{"); index >= 0 {
-			prefix = filepath.Dir(prefix[:index+1])
+			prefix = clientpath.Dir(prefix[:index+1])
 		}
-		if err = s.confine(filepath.Clean(prefix)); err != nil {
+		if err = s.confine(clientpath.Clean(prefix)); err != nil {
 			return "", err
 		}
 	}

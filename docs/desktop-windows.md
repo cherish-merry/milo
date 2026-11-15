@@ -15,7 +15,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run-windows.ps1
 结构与 [macOS 桌面客户端](desktop-macos.md) 相同：Tauri 外壳负责窗口，`milo-server.exe` 作为 sidecar 随应用启动，前端嵌在 sidecar 里。和 macOS 不同的地方：
 
 - 安装：NSIS 安装包，装在当前用户下（`%LOCALAPPDATA%\Milo`），不需要管理员权限；没有 WebView2 时安装包会静默下载安装。
-- 数据与日志：系统配置固定在 `%USERPROFILE%\.milo`，启动日志是其中的 `client.log`（开发时可用 `MILO_DATA_DIR` 换目录）。任务数据默认也在这里，可在「设置 → 通用 → 数据目录」另选。卸载时勾选“删除应用数据”只清理 WebView2 数据，不会删除 `.milo`。
+- 数据与日志：系统配置固定在 `%USERPROFILE%\.milo`，启动日志是其中的 `client.log`（开发时可用 `MILO_DATA_DIR` 换目录）。任务数据默认也在这里，可在「设置 → 通用 → 数据目录」另选。卸载时勾选“删除应用数据”只清理 WebView2 数据，不会删除 `.milo`。默认目录创建不出来时（例如安全策略限制了未签名程序），客户端会改用 exe 旁边的 `milo-data`；显式指定的 `-data` / `MILO_DATA_DIR` 不会被替换。
 - 退出：Windows 没有能发给无控制台进程的 `SIGINT`。外壳关闭 sidecar 的 stdin，后端靠 `-exit-on-stdin-eof` 读到 EOF 后走同一条优雅退出路径（先停掉进行中的回合，再关服务）；12 秒后仍未退出，用 `taskkill /T` 结束整棵进程树。
 - 控制台窗口：sidecar 保持控制台子系统，由 Tauri 以无窗口方式启动，它派生的 `claude`、`codex`、`git` 继承这个隐藏的控制台，不会各自弹出黑色窗口。
 - 链接与下载：http(s) 链接经 `url.dll` 交给默认浏览器；下载完成后在资源管理器中选中文件。
