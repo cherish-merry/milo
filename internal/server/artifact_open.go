@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -39,7 +40,9 @@ func openFileCommand(goos, path string, reveal bool) (executor.Command, bool) {
 		return executor.Command{Name: "rundll32.exe", Args: []string{"url.dll,FileProtocolHandler", path}}, true
 	case "linux", "freebsd", "openbsd", "netbsd":
 		if reveal {
-			path = filepath.Dir(path)
+			// 这里的路径属于目标系统，是 POSIX 路径；用 path 而不是 filepath 取目录，
+			// 否则在 Windows 上跑 Milo 时会按反斜杠规则解析出错误的结果。
+			path = pathpkg.Dir(path)
 		}
 		return executor.Command{Name: "xdg-open", Args: []string{path}}, true
 	}

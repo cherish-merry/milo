@@ -46,6 +46,7 @@ func clientApp(args []string, out io.Writer) error {
 	if dataDir == "" {
 		dataDir = os.Getenv("MILO_DATA_DIR")
 	}
+	explicit := dataDir != ""
 	if dataDir == "" {
 		resolved, err := datadir.Default()
 		if err != nil {
@@ -53,7 +54,8 @@ func clientApp(args []string, out io.Writer) error {
 		}
 		dataDir = resolved
 	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+	dataDir, err := prepareDataDir(dataDir, !explicit)
+	if err != nil {
 		return err
 	}
 	// Finder gives the bundle a bare PATH, so runner CLIs such as claude or
@@ -69,7 +71,21 @@ func clientApp(args []string, out io.Writer) error {
 	if *exitOnStdinEOF {
 		shutDownWhenStdinCloses()
 	}
-	return runServer(serverOptions{dataDir: dataDir, projectRoot: dataDir, port: *port, debugPrompts: *debugPrompts, openBrowser: !*noOpen, singleInstance: true, desktop: *desktop}, out)
+	return runServer(serverOptions{dataDir: dataDir, projectRoot: dataDir, port: *port, debugPrompts: *debugPrompts, openBrowser: !*noOpen, singleInstance: true, desktop: *desktop, quitWithWindow: true, allowPortableData: !explicit}, out)
+}
+
+// portableDataDir 返回 exe 旁边的便携数据目录（exe 所在目录下的 milo-data）。
+// 受限环境里未签名程序写不了默认目录时，把数据放在程序旁边至少还能启动；
+// 只有 Windows 上有这个顾虑，其他平台的程序目录不一定可写。
+func portableDataDir() (string, bool) {
+	if runtime.GOOS != "windows" {
+		return "", false
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(filepath.Dir(exe), "milo-data"), true
 }
 
 // clientOutput writes every line to the parent's pipe and to client.log
@@ -175,11 +191,21 @@ func commonRunnerPaths() string {
 	return strings.Join(paths, string(os.PathListSeparator))
 }
 
-func openInterface(port int) {
+// openInterface 打开界面；应用窗口打开时返回浏览器进程和它的退出通道，
+// 让调用方可以在窗口关闭时一起退出（退回系统浏览器时返回 nil）。
+func openInterface(port int, dataDir string) (*os.Process, <-chan struct{}) {
 	url := fmt.Sprintf("http://127.0.0.1:%d", port)
+	// Windows 上优先开一个独立的应用窗口（Edge/Chrome 的 --app 模式），
+	// 没有地址栏和标签页，看起来就是一个桌面应用；起不来再退回默认浏览器。
+	// 进程本身被降成低完整性时跳过：它启动的浏览器同样受限，窗口会加载失败。
+	if !platform.RestrictedProcess() {
+		if proc, exited := platform.OpenAppWindow(url, filepath.Join(dataDir, "browser-profile")); proc != nil {
+			return proc, exited
+		}
+	}
 	if runtime.GOOS == "windows" {
 		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
-		return
+		return nil, nil
 	}
 	command := "xdg-open"
 	if runtime.GOOS == "darwin" {
@@ -187,19 +213,23 @@ func openInterface(port int) {
 	}
 	path, err := exec.LookPath(command)
 	if err != nil {
-		return
+		return nil, nil
 	}
 	_ = exec.Command(path, url).Start()
+	return nil, nil
 }
 
 func reportClientFailure(cause error) {
-	if runtime.GOOS != "darwin" {
-		return
+	switch runtime.GOOS {
+	case "darwin":
+		script := fmt.Sprintf(`display dialog %s with title "Milo" buttons {"好"} default button 1 with icon stop`, appleScriptString("Milo 启动失败：\n\n"+cause.Error()))
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		_ = exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script).Run()
+	case "windows":
+		// 双击启动没有终端，控制台一闪就关，失败原因只能靠弹窗看到。
+		platform.ShowError("Milo 启动失败", cause.Error()+"\n\n常见原因：数据目录不可写（默认 %USERPROFILE%\\.milo），或者选错了端口。")
 	}
-	script := fmt.Sprintf(`display dialog %s with title "Milo" buttons {"好"} default button 1 with icon stop`, appleScriptString("Milo 启动失败：\n\n"+cause.Error()))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	_ = exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script).Run()
 }
 
 func appleScriptString(text string) string {
@@ -234,11 +264,47 @@ func claimInstance(dataDir string) (func(), int, error) {
 }
 
 func publishInstance(dataDir string, port int) error {
-	body, err := json.Marshal(map[string]int{"pid": os.Getpid(), "port": port})
+	return writeInstanceState(dataDir, instanceState{PID: os.Getpid(), Port: port})
+}
+
+// publishInstanceWindow 记下应用窗口的浏览器进程，下一次启动据此判断窗口是不是还开着。
+func publishInstanceWindow(dataDir string, port, browserPID int) error {
+	return writeInstanceState(dataDir, instanceState{PID: os.Getpid(), Port: port, BrowserPID: browserPID})
+}
+
+// instanceState 是 client.json 的内容：正在运行的本地服务，以及它打开的应用窗口
+// （退回系统浏览器时 BrowserPID 为 0）。
+type instanceState struct {
+	PID        int `json:"pid"`
+	Port       int `json:"port"`
+	BrowserPID int `json:"browser_pid,omitempty"`
+}
+
+func writeInstanceState(dataDir string, state instanceState) error {
+	body, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(instanceStatePath(dataDir), body, 0o600)
+}
+
+func readInstanceState(dataDir string) instanceState {
+	body, err := os.ReadFile(instanceStatePath(dataDir))
+	if err != nil {
+		return instanceState{}
+	}
+	var state instanceState
+	if json.Unmarshal(body, &state) != nil {
+		return instanceState{}
+	}
+	return state
+}
+
+// instanceWindowAlive 报告已有实例的应用窗口是否还开着。窗口关掉时浏览器进程退出，
+// 本地服务也跟着退出，所以这里返回 false 就可以放心再打开一次界面。
+func instanceWindowAlive(dataDir string) bool {
+	state := readInstanceState(dataDir)
+	return state.BrowserPID > 0 && platform.ProcessAlive(state.BrowserPID)
 }
 
 // waitForInstancePort gives an owner that holds the lock but is still starting
@@ -257,17 +323,7 @@ func waitForInstancePort(dataDir string) (int, error) {
 }
 
 func readInstancePort(dataDir string) int {
-	body, err := os.ReadFile(instanceStatePath(dataDir))
-	if err != nil {
-		return 0
-	}
-	var state struct {
-		PID  int `json:"pid"`
-		Port int `json:"port"`
-	}
-	if err := json.Unmarshal(body, &state); err != nil {
-		return 0
-	}
+	state := readInstanceState(dataDir)
 	// A state file whose writer is gone describes a server that no longer exists.
 	if state.PID > 0 && !platform.ProcessAlive(state.PID) {
 		return 0
