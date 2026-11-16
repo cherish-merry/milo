@@ -410,21 +410,6 @@ impl Backend {
     }
 }
 
-/// WebView2 默认把用户数据放在 %LOCALAPPDATA% 下。被安全策略降权的程序写不进去，
-/// 窗口创建会以 "Access is denied" 失败；默认位置可用时返回 None 交给 Tauri，
-/// 否则改用程序旁边的 webview-data 目录。
-fn webview_data_directory(app: &tauri::App) -> Option<PathBuf> {
-    if let Ok(dir) = app.path().app_local_data_dir() {
-        if std::fs::create_dir_all(&dir).is_ok() {
-            return None;
-        }
-    }
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?.join("webview-data");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
-}
-
 fn main() {
     let backend = Arc::new(Backend::default());
     let started = backend.clone();
@@ -439,22 +424,16 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .setup(move |app| {
             let downloads = Mutex::new(Vec::new());
-            let mut window_builder =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("Milo")
-                    .inner_size(1280.0, 860.0)
-                    .min_inner_size(960.0, 640.0)
-                    .on_new_window(|url, _features| {
-                        open_in_browser(&url);
-                        NewWindowResponse::Deny
-                    })
-                    .on_download(move |webview, event| save_download(&webview, event, &downloads));
-            // 默认的 WebView2 数据目录在 %LOCALAPPDATA% 下；被安全策略限制的程序写不进去，
-            // 窗口就会以 "Access is denied" 失败。这时改用程序旁边的目录。
-            if let Some(dir) = webview_data_directory(app) {
-                window_builder = window_builder.data_directory(dir);
-            }
-            let window = window_builder.build()?;
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("Milo")
+                .inner_size(1280.0, 860.0)
+                .min_inner_size(960.0, 640.0)
+                .on_new_window(|url, _features| {
+                    open_in_browser(&url);
+                    NewWindowResponse::Deny
+                })
+                .on_download(move |webview, event| save_download(&webview, event, &downloads))
+                .build()?;
             let loading_page = window
                 .url()
                 .ok()

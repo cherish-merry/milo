@@ -14,13 +14,14 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/milo-dev/milo/internal/clientpath"
 )
 
 const (
@@ -138,8 +139,8 @@ func Bundles(s State) []Bundle {
 
 // WorkspaceKey 是工作区在推理服务器上的目录名：可读的目录名加路径摘要，同名工作区不会冲突。
 func WorkspaceKey(workspace string) string {
-	sum := sha256.Sum256([]byte(filepath.Clean(workspace)))
-	name := unsafeChars.ReplaceAllString(filepath.Base(workspace), "-")
+	sum := sha256.Sum256([]byte(clientpath.Clean(workspace)))
+	name := unsafeChars.ReplaceAllString(clientpath.Base(workspace), "-")
 	name = strings.Trim(name, ".-")
 	if name == "" {
 		name = "ws"

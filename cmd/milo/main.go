@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -28,16 +27,10 @@ func main() {
 	}
 	fmt.Fprintln(os.Stderr, "error:", err)
 	// A double-clicked bundle has no terminal, so the failure needs a window.
-	if launchedFromBundle() || doubleClickStart() {
+	if launchedFromBundle() {
 		reportClientFailure(err)
 	}
 	os.Exit(1)
-}
-
-// doubleClickStart 表示这次启动不带任何参数：Windows 上双击 exe 就是这种情形，
-// 控制台窗口会随进程退出关闭，启动失败必须弹窗才看得到原因。
-func doubleClickStart() bool {
-	return runtime.GOOS == "windows" && len(os.Args) == 1
 }
 
 func run(args []string, out io.Writer) error {
@@ -49,11 +42,6 @@ func run(args []string, out io.Writer) error {
 	// client is the only sensible behaviour.
 	if (len(args) == 0 || strings.HasPrefix(args[0], "-")) && launchedFromBundle() {
 		return clientApp(bundleArgs(args), out)
-	}
-	// Windows 没有 bundle：双击 milo.exe 时参数为空，控制台会随进程退出立刻关闭，
-	// 看上去就是"运行不了"。这里按桌面客户端启动，打开浏览器界面。
-	if len(args) == 0 && runtime.GOOS == "windows" {
-		return clientApp(nil, out)
 	}
 	if len(args) == 0 {
 		return errors.New("supported commands: serve, app, agentd, infer, dispatch; use milo help")
@@ -114,31 +102,6 @@ type serverOptions struct {
 	agentListen string
 	remoteOnly  bool
 	proxyTools  bool
-	// quitWithWindow 表示界面是以独立应用窗口打开的：窗口关掉时本地服务也退出。
-	quitWithWindow bool
-	// allowPortableData 表示数据目录是默认值：默认目录创建不出来时允许退回 exe 旁边的便携目录。
-	allowPortableData bool
-}
-
-// prepareDataDir 解析并创建数据目录。默认目录创建不出来（受限环境里未签名程序写不了
-// %USERPROFILE%）、且允许退回时，改用 exe 旁边的便携目录；显式指定的目录不替换。
-func prepareDataDir(dir string, allowPortable bool) (string, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
-	if err = os.MkdirAll(abs, 0o700); err == nil {
-		return abs, nil
-	}
-	fallback, ok := portableDataDir()
-	if !allowPortable || !ok {
-		return "", err
-	}
-	if fallbackErr := os.MkdirAll(fallback, 0o700); fallbackErr != nil {
-		return "", err
-	}
-	fmt.Fprintf(os.Stderr, "milo: %s is not writable, using the portable data directory %s\n", abs, fallback)
-	return fallback, nil
 }
 
 func serve(args []string, out io.Writer) error {
@@ -165,18 +128,15 @@ func serve(args []string, out io.Writer) error {
 	if (*agentListen != "" || *remoteOnly) && !*remote {
 		return errors.New("-agent-listen and -remote-only require -remote")
 	}
-	dataExplicit := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "data" {
-			dataExplicit = true
-		}
-	})
-	return runServer(serverOptions{dataDir: *data, projectRoot: *project, port: *port, debugPrompts: *debugPrompts, openBrowser: *open, remote: *remote, agentToken: token, agentListen: *agentListen, remoteOnly: *remoteOnly, proxyTools: *proxyTools, allowPortableData: !dataExplicit}, out)
+	return runServer(serverOptions{dataDir: *data, projectRoot: *project, port: *port, debugPrompts: *debugPrompts, openBrowser: *open, remote: *remote, agentToken: token, agentListen: *agentListen, remoteOnly: *remoteOnly, proxyTools: *proxyTools}, out)
 }
 
 func runServer(opts serverOptions, out io.Writer) error {
-	baseDir, err := prepareDataDir(opts.dataDir, opts.allowPortableData)
+	baseDir, err := filepath.Abs(opts.dataDir)
 	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(baseDir, 0o700); err != nil {
 		return err
 	}
 	// opts.dataDir 是默认数据目录；在设置里换过目录时，这里按记下的指向改用新目录。
@@ -201,11 +161,10 @@ func runServer(opts serverOptions, out io.Writer) error {
 		if !opts.singleInstance {
 			return fmt.Errorf("data directory %s is already used by another Milo backend (port %d); stop it or choose a different -data", dataDir, running)
 		}
-		// Another instance owns the data directory. 它的应用窗口还开着就什么都不做：
-		// 重复双击不该再开一个窗口；窗口已经关了（或本来就退回系统浏览器）才打开界面。
+		// Another instance owns the data directory; show its window instead.
 		fmt.Fprintf(out, "Milo is already running on http://127.0.0.1:%d\n", running)
-		if opts.openBrowser && running > 0 && !instanceWindowAlive(dataDir) {
-			_, _ = openInterface(running, dataDir)
+		if opts.openBrowser && running > 0 {
+			openInterface(running)
 		}
 		return nil
 	}
@@ -271,17 +230,7 @@ func runServer(opts serverOptions, out io.Writer) error {
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
 	if opts.openBrowser {
-		proc, exited := openInterface(port, dataDir)
-		if proc != nil && opts.quitWithWindow {
-			// 关窗口即退出：和桌面外壳里的行为一致，下一次双击也能重新启动。
-			if err := publishInstanceWindow(dataDir, port, proc.Pid); err != nil {
-				fmt.Fprintf(out, "Milo: %v\n", err)
-			}
-			go func() {
-				<-exited
-				requestShutdown()
-			}()
-		}
+		openInterface(port)
 	}
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, platform.TermSignals()...)
