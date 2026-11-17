@@ -15,7 +15,7 @@ func (s *Service) getRuntimeModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runtime := r.PathValue("runtime")
-	if runtime != "claude-code" && runtime != "codex" {
+	if runtime != "claude-code" && runtime != "codex" && runtime != runner.DeepSeekRuntime && runtime != runner.GrokRuntime {
 		writeError(w, http.StatusBadRequest, errors.New("model discovery is not supported by this runtime"))
 		return
 	}
@@ -31,10 +31,7 @@ func (s *Service) getRuntimeModels(w http.ResponseWriter, r *http.Request) {
 			writeLoadError(w, err)
 			return
 		}
-		if t.EffectiveRuntime() != runtime {
-			writeError(w, http.StatusBadRequest, errors.New("task runtime does not match model discovery"))
-			return
-		}
+		// 任务只决定在哪个目录里读模型目录，不限定运行时：模型菜单要列出其他运行时的模型，供对话中途切换。
 		switch {
 		case t.Device() != "":
 			// 运行器在服务端，工作目录在设备上：留空，下面在临时隔离目录探测，与新任务一致。
@@ -74,6 +71,14 @@ func (s *Service) getRuntimeModels(w http.ResponseWriter, r *http.Request) {
 	}
 	var source discoverer = runner.CodexAgent{Settings: settings}
 	name := "Codex"
+	if runtime == runner.DeepSeekRuntime {
+		name = "DeepSeek"
+		source = runner.DeepSeekAgent{Settings: settings}
+	}
+	if runtime == runner.GrokRuntime {
+		name = "Grok"
+		source = runner.GrokAgent{Settings: settings}
+	}
 	if runtime == "claude-code" {
 		name = "Claude"
 		var ok bool

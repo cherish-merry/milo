@@ -89,7 +89,7 @@ func TestClaudeTurnWaitsUntilSteeredMessagesAreRead(t *testing.T) {
 			t.Fatalf("a finished turn accepted a message: %v", err)
 		}
 	}
-	response, _, err := invokeClaudePermission(context.Background(), scriptedDuplex{script: script, t: t}, "claude", []string{"-p"}, t.TempDir(), "s", "写周报", "", nil, nil, allowAll, inbox)
+	response, _, err := invokeClaudePermission(context.Background(), scriptedDuplex{script: script, t: t}, "claude", []string{"-p"}, t.TempDir(), "s", "写周报", "", nil, nil, allowAll, inbox, nil)
 	if err != nil || response.Result != "加好了" || len(response.Unconsumed) != 0 {
 		t.Fatalf("response = %+v, %v", response, err)
 	}
@@ -134,7 +134,7 @@ func TestCodexSteersTheRunningTurnAndReportsUnreadMessages(t *testing.T) {
 			t.Fatalf("turn completion = %v", err)
 		}
 	}
-	response, _, err := invokeCodexPermission(context.Background(), scriptedDuplex{script: script, t: t}, "codex", t.TempDir(), "", "写周报", "", "", "", "", false, nil, nil, allowAll, inbox)
+	response, _, err := invokeCodexPermission(context.Background(), scriptedDuplex{script: script, t: t}, "codex", t.TempDir(), "", "写周报", "", "", "", "", false, nil, nil, allowAll, inbox, nil)
 	// m2 被拒、由调用方另行处理；m3 送进去了但这一轮没读到。
 	if err != nil || len(response.Unconsumed) != 1 || response.Unconsumed[0] != "m3" {
 		t.Fatalf("response = %+v, %v", response, err)

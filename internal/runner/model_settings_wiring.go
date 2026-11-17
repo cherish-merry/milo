@@ -21,6 +21,24 @@ func WithAgentModelSettings(agent Agent, store *ModelSettingsStore) Agent {
 			copy.Settings = store
 			return &copy
 		}
+	case GrokAgent:
+		a.Settings = store
+		return a
+	case *GrokAgent:
+		if a != nil {
+			copy := *a
+			copy.Settings = store
+			return &copy
+		}
+	case DeepSeekAgent:
+		a.Settings = store
+		return a
+	case *DeepSeekAgent:
+		if a != nil {
+			copy := *a
+			copy.Settings = store
+			return &copy
+		}
 	}
 	return agent
 }

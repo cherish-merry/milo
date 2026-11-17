@@ -3,6 +3,8 @@ import { Check, ChevronDown, Hand, LockKeyhole, ShieldAlert, ShieldCheck } from 
 import './permission-mode-picker.css'
 
 export type TaskPermissionMode = 'ask' | 'auto' | 'full'
+// 能不设沙箱运行的运行时（与后端 task.SupportsFullAccess 一致）。
+export const supportsFullAccess = (runtime: string) => runtime === 'codex' || runtime === 'deepseek' || runtime === 'grok'
 const draftKey = 'milo.task.draft.permission-mode'
 
 export function usePermissionModeDraft() {
@@ -22,10 +24,10 @@ export function PermissionModePicker({ value, choose, runtime, locked, disabled,
   ]
   const selected = options.find(option => option.value === value) || options[1]
   useEffect(() => { if (!open) return; function outside(event: PointerEvent) { if (!root.current?.contains(event.target as Node)) setOpen(false) }; document.addEventListener('pointerdown', outside); return () => document.removeEventListener('pointerdown', outside) }, [open])
-  const unsupportedFull = runtime !== 'codex', Icon = selected.icon
+  const unsupportedFull = !supportsFullAccess(runtime), Icon = selected.icon
   useEffect(() => { if (!locked && unsupportedFull && value === 'full') choose('auto') }, [locked, unsupportedFull, value, choose])
   return <div className="permission-mode-picker" ref={root} onKeyDown={event => { if (event.key === 'Escape') { setOpen(false); trigger.current?.focus() } }}>
     {locked ? <span className="permission-mode-locked" tabIndex={0}><LockKeyhole size={13} /><Icon size={15} /><span>{selected.title}</span></span> : <button ref={trigger} type="button" className={`permission-mode-trigger ${selected.warning ? 'is-warning' : ''}`} disabled={disabled} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}><Icon size={16} /><span>{selected.title}</span><ChevronDown size={14} /></button>}
-    {open && !locked && <div className="permission-mode-menu" role="menu" aria-label={zh ? '权限模式' : 'Permission mode'}>{options.map(option => { const OptionIcon = option.icon, unavailable = option.value === 'full' && unsupportedFull; return <button type="button" role="menuitemradio" aria-checked={option.value === value} disabled={disabled || unavailable} className={option.warning ? 'is-warning' : ''} key={option.value} title={unavailable ? (zh ? 'Claude Code 不支持完全访问模式' : 'Full access is not supported by Claude Code') : undefined} onClick={() => { choose(option.value); setOpen(false); trigger.current?.focus() }}><OptionIcon size={18} /><span><strong>{option.title}</strong><small>{unavailable ? (zh ? '当前运行器不支持此模式' : 'Not supported by this runtime') : option.description}</small></span>{option.value === value && <Check size={16} />}</button> })}</div>}
+    {open && !locked && <div className="permission-mode-menu" role="menu" aria-label={zh ? '权限模式' : 'Permission mode'}>{options.map(option => { const OptionIcon = option.icon, unavailable = option.value === 'full' && unsupportedFull; return <button type="button" role="menuitemradio" aria-checked={option.value === value} disabled={disabled || unavailable} className={option.warning ? 'is-warning' : ''} key={option.value} title={unavailable ? (zh ? '当前运行器不支持完全访问模式' : 'Full access is not supported by this runtime') : undefined} onClick={() => { choose(option.value); setOpen(false); trigger.current?.focus() }}><OptionIcon size={18} /><span><strong>{option.title}</strong><small>{unavailable ? (zh ? '当前运行器不支持此模式' : 'Not supported by this runtime') : option.description}</small></span>{option.value === value && <Check size={16} />}</button> })}</div>}
   </div>
 }

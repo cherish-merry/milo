@@ -184,7 +184,7 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 		if !ok {
 			return AgentResponse{}, errors.New("codex interactive approval requires a duplex process runner")
 		}
-		response, processStderr, err := invokeCodexPermission(ctx, duplex, binary, r.Workspace, r.SessionID, prompt, r.Model, r.Effort, r.OutputSchema, r.PermissionMode, r.Resume, imagePaths, r.Observe, r.PermissionHandler, r.Inbox)
+		response, processStderr, err := invokeCodexPermission(ctx, duplex, binary, r.Workspace, r.SessionID, prompt, r.Model, r.Effort, r.OutputSchema, r.PermissionMode, r.Resume, imagePaths, r.Observe, r.PermissionHandler, r.Inbox, r.QuestionHandler)
 		stderr = processStderr
 		if err != nil {
 			var paused *MaxTurnsError

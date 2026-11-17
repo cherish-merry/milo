@@ -1,0 +1,128 @@
+{
+  "label": "5-io-locks",
+  "src": "/Users/wepie/milo-perf-work/stages/5-io-locks",
+  "time": "2026-11-17T12:11:38+0800",
+  "host": "macOS-26.4.1-arm64-arm-64bit",
+  "machine": "arm64",
+  "duration_s": 100,
+  "go": {
+    "BenchmarkPerfTaskEventSmall": {
+      "ns/op": 205126.0,
+      "B/op": 16942.0,
+      "allocs/op": 146.0
+    },
+    "BenchmarkPerfTaskEventSmallDurable": {
+      "ns/op": 3970999.0,
+      "B/op": 17452.0,
+      "allocs/op": 147.0
+    },
+    "BenchmarkPerfTaskEventLargeArtifact": {
+      "ns/op": 222121.0,
+      "B/op": 18536.0,
+      "allocs/op": 158.0
+    },
+    "BenchmarkPerfTaskEventLargeDurable": {
+      "ns/op": 4105750.0,
+      "B/op": 18703.0,
+      "allocs/op": 159.0
+    },
+    "BenchmarkPerfLoadTaskIncremental": {
+      "ns/op": 163016.0
+    },
+    "BenchmarkPerfLoadTaskFullLarge": {
+      "ns/op": 300233.0
+    },
+    "BenchmarkPerfListTaskSummaries": {
+      "ns/op": 1867840.0
+    },
+    "BenchmarkPerfTurnRemoteObserve": {
+      "ns/op": 3059023375.0,
+      "milo-overhead-ms/turn": 1713.0,
+      "observe-max-us": 37649.0,
+      "observe-p50-us": 1.0,
+      "observe-p99-us": 12991.0
+    },
+    "BenchmarkPerfParallelSameWorkspace": {
+      "ns/op": 1206807125.0,
+      "misattributed-files/op": 0.0,
+      "wall-ms/op": 1207.0
+    },
+    "BenchmarkPerfParallelThroughput": {
+      "ns/op": 1456121097.0,
+      "wall-ms/op": 1456.0
+    },
+    "BenchmarkPerfHTTPTaskListSummary": {
+      "ns/op": 6042212.0
+    },
+    "BenchmarkPerfHTTPTaskIncremental": {
+      "ns/op": 135791.0
+    },
+    "BenchmarkPerfSchedulerScan/tasks=15": {
+      "ns/op": 3523908.0
+    },
+    "BenchmarkPerfSchedulerScan/tasks=500": {
+      "ns/op": 64141475.0
+    },
+    "BenchmarkPerfSchedulerScan/tasks=2000": {
+      "ns/op": 268525175.0
+    },
+    "BenchmarkPerfAutomationScan/tasks=15": {
+      "ns/op": 213692.0
+    },
+    "BenchmarkPerfAutomationScan/tasks=500": {
+      "ns/op": 4712217.0
+    },
+    "BenchmarkPerfAutomationScan/tasks=2000": {
+      "ns/op": 17565742.0
+    },
+    "BenchmarkPerfRuntimesStub": {
+      "ns/op": 295460681.0
+    },
+    "BenchmarkPerfTaskStartStub": {
+      "ns/op": 1698373458.0,
+      "first-turn-ms": 1160.0,
+      "next-turn-ms": 167.2,
+      "start-ms": 121.4,
+      "turn-ms": 415.5
+    }
+  },
+  "e2e": {
+    "create_task_ms": 946.1,
+    "first_turn_ms": 2222.1,
+    "message_start_ms_median": 12.9,
+    "next_turn_ms_median": 163.4,
+    "final_status": "paused",
+    "stub_runtimes_ms_first": 0.5,
+    "stub_runtimes_ms_median": 0.4,
+    "list_summary_ms_median": 0.6,
+    "incremental_get_ms_median": 0.5,
+    "full_get_ms_median": 0.5,
+    "real_runtimes_ms_first": 876.3,
+    "real_runtimes_ms_median": 0.4,
+    "real_runtimes_available": {
+      "claude-code": true,
+      "codex": true,
+      "deepseek": true,
+      "grok": true,
+      "remote": false
+    },
+    "real_grok_initialize_ms_median": 117.4,
+    "real_dsh_initialize_ms_median": 863.2,
+    "real_codex_app_server_initialize_ms_median": 21.6,
+    "frontend_idle_rps": 2,
+    "frontend_running_rps": 5.1,
+    "frontend_idle_paths": {
+      "/api/tasks": 10,
+      "/api/tasks/:id": 10
+    },
+    "frontend_running_paths": {
+      "/api/tasks": 19,
+      "/api/tasks/:id": 19,
+      "/api/tasks/:id/permissions": 13
+    },
+    "frontend_mark_lag_ms_p50": 439,
+    "frontend_mark_lag_ms_p95": 675,
+    "frontend_marks_seen": 65
+  },
+  "env": []
+}

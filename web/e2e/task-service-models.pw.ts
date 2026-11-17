@@ -33,14 +33,20 @@ for (const width of [1440, 390]) {
   const trigger = page.getByRole('button', { name: '选择模型', exact: true })
   await trigger.click()
   const menu = page.locator('.model-catalog')
+  // 打开时停在当前运行时（Claude Code）的模型列表；返回第一级再进入推理服务。
+  await expect(menu.getByRole('button', { name: 'Default (recommended)', exact: true })).toBeVisible()
+  await menu.getByRole('button', { name: '返回运行时列表' }).click()
+  await expect(menu.getByRole('button', { name: 'Milo 推理服务', exact: true })).toContainText('2 个模型')
+  await menu.getByRole('button', { name: 'Milo 推理服务', exact: true }).click()
   await expect(menu.getByRole('button', { name: 'Claude Sonnet 5.5', exact: true })).toBeVisible()
   await expect(menu.getByText('$$', { exact: true })).toBeVisible()
   await expect(menu.getByText('1M', { exact: true })).toBeVisible()
   const bounds = await menu.boundingBox()
   expect(bounds!.x).toBeGreaterThanOrEqual(0)
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
-  // 选本机 Codex 的模型：按钮标出运行时；再换成推理服务的模型：只显示模型名。
-  await menu.getByRole('button', { name: 'GPT-5.6', exact: true }).click()
+  // 选本机 Codex：它只有一个模型，点运行时就直接选中，按钮标出运行时；再搜索换成推理服务的模型：只显示模型名。
+  await menu.getByRole('button', { name: '返回运行时列表' }).click()
+  await menu.getByRole('button', { name: 'Codex（本机）', exact: true }).click()
   await expect(trigger).toContainText('GPT-5.6')
   await expect(page.locator('.model-trigger-runtime')).toHaveText('Codex')
   await trigger.click()

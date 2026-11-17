@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
-for (const mobile of [false, true]) test(`工作空间完整交互 ${mobile ? '手机' : '桌面'}`, async ({ page }) => {
+for (const mobile of [false, true]) test(`工作空间完整交互 ${mobile ? '手机' : '桌面'}`, async ({ page }, info) => {
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 })
   await page.addInitScript(() => { localStorage.setItem('milo.locale', 'zh-CN'); localStorage.setItem('milo.task.draft.flow', JSON.stringify({ id: 'mock-flow', name: '研发参考' })) })
   const directories = [{ id: 'space-a', name: '设计方案', path: '/mock/设计方案', updated_at: '2026-10-13' }, { id: 'space-b', name: '开发项目', path: '/mock/开发项目', updated_at: '2026-10-12' }]
   let task: any, payload: any, stopped = false
+  const uploads: string[] = []
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/runtimes') return route.fulfill({ json: { default_runtime: 'claude-code', runtimes: [{ id: 'claude-code', name: 'Claude Code', installed: true, available: true, task_capable: true }, { id: 'codex', name: 'Codex', installed: true, available: true, task_capable: true }] } })
@@ -21,6 +21,7 @@ for (const mobile of [false, true]) test(`工作空间完整交互 ${mobile ? '�
     if (path === '/api/tasks/mock-task') return route.fulfill({ json: { task, active: !stopped } })
     if (path === '/api/tasks/mock-task/stop') { stopped = true; return route.fulfill({ json: {} }) }
     if (path === '/api/flows') return route.fulfill({ json: [] })
+    if (path === '/api/uploads' && route.request().method() === 'POST') { uploads.push(path); return route.fulfill({ json: { id: 'upload-1', name: '过大.png', size: 2 * 1024 * 1024 + 1, media_type: 'image/png' } }) }
     return route.fulfill({ json: {} })
   })
   await page.goto('/')
@@ -34,18 +35,25 @@ for (const mobile of [false, true]) test(`工作空间完整交互 ${mobile ? '�
   await expect(page.getByRole('button', { name: '移除图片 1' })).toBeVisible()
   // 运行时随模型一起选：选 Codex 的模型，新任务就由 Codex 执行。
   await page.getByRole('button', { name: '选择模型', exact: true }).click()
-  await page.locator('.model-catalog').getByRole('button', { name: 'GPT Codex', exact: true }).click()
+  // 打开时停在当前运行时的模型列表；返回第一级，Codex 只有一个模型，点运行时就直接选中。
+  await page.locator('.model-catalog').getByRole('button', { name: '返回运行时列表' }).click()
+  await page.locator('.model-catalog').getByRole('button', { name: 'Codex（本机）', exact: true }).click()
+  await expect(page.getByRole('button', { name: '选择模型', exact: true })).toContainText('GPT Codex')
   await expect(input).toHaveValue('保留这份草稿')
   await expect(page.getByRole('button', { name: '移除图片 1' })).toBeVisible()
-  // 超限只在本地反馈，保留已有图片和文本，不向任何模型发送。
+  // 超过单张图片上限（2 MiB）的图片不直接交给模型看，而是作为附件上传，由 Agent 按路径读取；已有图片和文本保留。
   await input.evaluate(element => {
     const clipboard = new DataTransfer(); clipboard.items.add(new File([new Uint8Array(2 * 1024 * 1024 + 1)], '过大.png', { type: 'image/png' }))
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }))
   })
-  await expect(page.getByRole('alert')).toContainText('每张 2 MiB，合计 6 MiB')
+  await expect(page.getByRole('button', { name: '移除附件 过大.png' })).toBeVisible()
+  expect(uploads).toEqual(['/api/uploads'])
   await expect(page.getByRole('button', { name: '移除图片 1' })).toBeVisible()
   await expect(page.getByRole('button', { name: '移除图片 2' })).toHaveCount(0)
-  await expect(page.getByText('Flow 参考 · 研发参考')).toBeVisible()
+  await expect(input).toHaveValue('保留这份草稿')
+  await page.getByRole('button', { name: '移除附件 过大.png' }).click()
+  await expect(page.getByRole('button', { name: '移除附件 过大.png' })).toHaveCount(0)
+  await expect(page.getByLabel('已选择 Flow', { exact: true })).toContainText('研发参考')
   await page.getByRole('button', { name: '选择工作空间', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '工作空间', exact: true })).toBeVisible()
   await page.getByRole('textbox', { name: '搜索工作空间' }).fill('开发')
@@ -63,7 +71,7 @@ for (const mobile of [false, true]) test(`工作空间完整交互 ${mobile ? '�
   await page.getByRole('button', { name: '确认', exact: true }).click()
   await expect(input).toHaveValue('保留这份草稿')
   await page.locator('.workspace-trigger').click()
-  const output = resolve(process.cwd(), '../attachments/workspace-acceptance'); mkdirSync(output, { recursive: true })
+  const output = info.outputPath('workspace-acceptance'); mkdirSync(output, { recursive: true })
   await page.screenshot({ path: `${output}/${mobile ? 'mobile' : 'desktop'}-picker.png`, fullPage: true })
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -81,6 +89,9 @@ for (const mobile of [false, true]) test(`工作空间完整交互 ${mobile ? '�
   await expect(input).toHaveValue('运行时草稿')
   await page.screenshot({ path: `${output}/${mobile ? 'mobile' : 'desktop'}-locked.png`, fullPage: true })
   await page.keyboard.press('Escape')
+  // 执行中输入框有内容时只有插话发送；清空后回到停止。
+  await expect(page.getByRole('button', { name: '停止', exact: true })).toHaveCount(0)
+  await input.fill('')
   await page.getByRole('button', { name: '停止', exact: true }).click()
   await expect.poll(() => stopped).toBe(true)
   await page.reload()

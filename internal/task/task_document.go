@@ -122,20 +122,32 @@ func (f *Store) taskDocumentPath(t *Task) (string, error) {
 // refreshTaskDocument 忽略编辑中的半截 JSON，但绝不以旧快照修复或覆盖它.
 // 设备离线时读不到文档，保留上次的投影。
 func (f *Store) refreshTaskDocument(t *Task) bool {
+	data, ok := f.readTaskDocument(t)
+	return ok && adoptTaskDocument(t, data)
+}
+
+// readTaskDocument 只读取工作目录里的任务文档，不改动任务；文档在远程设备上时是一次往返，
+// 执行中的观察者在不持锁时调用它，再持锁用 adoptTaskDocument 采纳。
+func (f *Store) readTaskDocument(t *Task) ([]byte, bool) {
 	path, err := f.taskDocumentPath(t)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	ex, err := f.ExecutorFor(t)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	ctx, cancel := workspaceContext()
 	defer cancel()
 	data, err := ex.ReadFile(ctx, path, 0)
 	if err != nil {
-		return false
+		return nil, false
 	}
+	return data, true
+}
+
+// adoptTaskDocument 校验文档属于这个任务后采纳它，返回任务是否因此改变。
+func adoptTaskDocument(t *Task, data []byte) bool {
 	fields, err := taskDocumentObject(data)
 	if err != nil {
 		return false
@@ -327,6 +339,9 @@ func (f *Store) saveTaskDocument(id string, data []byte, revision string) (*Task
 	}
 	applyTaskDocument(t, data)
 	t.UpdatedAt = f.Now().UTC()
+	if err = f.externalizeArtifacts(t); err != nil {
+		return nil, err
+	}
 	snapshot, err := json.Marshal(t)
 	if err != nil {
 		return nil, err
@@ -335,5 +350,6 @@ func (f *Store) saveTaskDocument(id string, data []byte, revision string) (*Task
 	if err = flow.SyncWrite(filepath.Join(dir, "task.json"), snapshot, 0600); err != nil {
 		return nil, err
 	}
+	f.changed(id)
 	return t, nil
 }

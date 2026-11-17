@@ -1,0 +1,11 @@
+{
+ "sse_lag_ms_p50": 2594.408203125,
+ "sse_lag_ms_p95": 4963.408203125,
+ "sse_marks": 120,
+ "browser_lag_ms_p50": 2608,
+ "browser_lag_ms_p95": 4940,
+ "browser_lag_ms_max": 5195,
+ "browser_marks": 120,
+ "browser_updates": 1,
+ "browser_updates_per_s": null
+}

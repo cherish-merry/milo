@@ -1,0 +1,27 @@
+{
+  "create_task_ms": 932.9,
+  "first_turn_ms": 2207.0,
+  "message_start_ms_median": 13.2,
+  "next_turn_ms_median": 187.4,
+  "final_status": "paused",
+  "stub_runtimes_ms_first": 0.6,
+  "stub_runtimes_ms_median": 0.4,
+  "list_summary_ms_median": 0.7,
+  "incremental_get_ms_median": 0.6,
+  "full_get_ms_median": 0.5,
+  "frontend_idle_rps": 0.2,
+  "frontend_running_rps": 4.6,
+  "frontend_idle_paths": {
+    "/api/tasks": 1,
+    "/api/tasks/:id": 1
+  },
+  "frontend_running_paths": {
+    "/api/tasks": 10,
+    "/api/tasks/:id": 32,
+    "/api/tasks/:id/permissions": 2,
+    "/api/tasks/:id/questions": 2
+  },
+  "frontend_mark_lag_ms_p50": 80,
+  "frontend_mark_lag_ms_p95": 96,
+  "frontend_marks_seen": 68
+}

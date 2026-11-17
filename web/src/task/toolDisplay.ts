@@ -11,7 +11,12 @@ const NAMES: Record<string, string> = {
 // 按信息量挑一个输入字段做摘要，对齐 `Shell(ls -la)` / `Read(src/main.go)` 的写法
 const KEYS = ['command', 'file_path', 'notebook_path', 'path', 'pattern', 'query', 'url', 'skill', 'description', 'prompt']
 
-export function toolName(tool: string) {
+// 向用户提问的几种工具（Milo 的 AskUser、Claude 的 AskUserQuestion、Codex 的 request_user_input）统一显示为「提问」。
+const QUESTION_TOOLS = ['AskUser', 'AskUserQuestion', 'request_user_input', 'mcp__milo__AskUser']
+export const isQuestionTool = (tool: string) => QUESTION_TOOLS.includes(tool)
+
+export function toolName(tool: string, zh = false) {
+  if (isQuestionTool(tool)) return zh ? '提问' : 'Ask'
   if (NAMES[tool]) return NAMES[tool]
   // MCP 工具 mcp__server__tool 只留工具名，服务名放进悬停提示
   const mcp = tool.match(/^mcp__.+?__(.+)$/)

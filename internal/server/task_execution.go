@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -40,6 +41,7 @@ func (s *Service) queueTaskMessage(id, text string, images []runner.ChatImage, f
 		s.queued = map[string][]queuedMessage{}
 	}
 	s.queued[id] = append(s.queued[id], queuedMessage{Text: text, Images: images, Files: files, Origin: origin, Time: s.Now().UTC()})
+	s.publishTask(id)
 	return true
 }
 
@@ -90,6 +92,8 @@ func (s *Service) steerTask(id string, event task.AutonomousEvent, prepare func(
 // startTaskRun 取得任务执行租约，记录用户消息（或自动化触发），再在后台执行这一轮。
 // prepare 在持有租约后运行，用于记下授权等必须与这一轮原子衔接的修改。
 func (s *Service) startTaskRun(r *http.Request, id string, event *task.AutonomousEvent, prepare func(*task.Task) error) error {
+	// 运行时发现可能要启动 CLI 探测（缓存失效时近一秒），放在取得租约之前，不让它占着任务租约。
+	providers := s.taskProviders(r.Context())
 	var unlock func()
 	var err error
 	deadline := time.Now().Add(busyRetryWindow)
@@ -114,11 +118,13 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 		unlock()
 		return errWorkspaceRequestNotLocal
 	}
-	if _, err = s.Store.TaskExecutionDirectory(t); err != nil {
+	directory, err := s.Store.TaskExecutionDirectory(t)
+	if err != nil {
 		unlock()
 		return err
 	}
-	providers := s.taskProviders(r.Context())
+	// 同一设备上的同一目录同一时间只让一个任务执行（见 runSlots）。
+	workspaceKey := t.Device() + "\x00" + directory
 	if _, err = providers.Resolve(t.EffectiveRuntime()); err != nil {
 		unlock()
 		return err
@@ -164,11 +170,20 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 	}
 	s.inboxes[id] = inbox
 	s.mu.Unlock()
+	s.publishTask(id)
 	locale := runner.ResolveLocale(r.Header.Get("Accept-Language"))
 	go func() {
-		runtime := task.TaskRuntime{Prompts: s.runtimePrompts(), Store: s.Store, Providers: providers, Locale: locale, PermissionHandler: s.permissionHandler(id), ConnectorBrief: s.connectorBrief, Tools: s.taskTools, Inbox: inbox}
+		runtime := task.TaskRuntime{Prompts: s.runtimePrompts(), Store: s.Store, Providers: providers, Locale: locale, PermissionHandler: s.permissionHandler(id), QuestionHandler: s.turnQuestionHandler(id, event), ConnectorBrief: s.connectorBrief, Tools: s.taskTools, Inbox: inbox, Live: s.publishLive}
 		var executeErr error
-		for {
+		release, slotErr := s.runSlotsState().acquire(ctx, workspaceKey, func(reason slotBusy) {
+			s.setTaskRunQueued(id, true)
+			s.recordTaskQueued(id, reason, locale)
+		})
+		s.setTaskRunQueued(id, false)
+		if slotErr != nil {
+			executeErr = slotErr
+		}
+		for slotErr == nil {
 			executeErr = s.runTask(ctx, runtime, id)
 			if executeErr != nil || ctx.Err() != nil {
 				break
@@ -177,6 +192,9 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 			if s.finishTaskRun(id) {
 				break
 			}
+		}
+		if release != nil {
+			release()
 		}
 		cancel()
 		s.turns.mu.Lock()
@@ -188,7 +206,11 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 			for _, message := range s.takeQueued(id) {
 				_ = s.Store.TaskEvent(latest, task.AutonomousEvent{Kind: "user", Text: message.Text, Images: message.Images, Files: message.Files, Origin: message.Origin, Time: message.Time})
 			}
-			if latest.Status == "running" {
+			if latest.Status == "queued" {
+				// 排队时被停止：这一轮没开始，按取消记录。
+				latest.Status = "cancelled"
+				_ = s.Store.TaskEvent(latest, task.AutonomousEvent{Kind: "cancelled", Text: "已取消"})
+			} else if latest.Status == "running" {
 				text := "本轮执行意外中断，未产生新的回复。已有成果和产出物仍保留，可以继续执行。"
 				if executeErr != nil {
 					text += " 原因：" + runner.SafeToolEvidence(executeErr.Error())
@@ -204,9 +226,31 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 		delete(s.inboxes, id)
 		s.mu.Unlock()
 		unlock()
+		// 执行状态只在内存里：结束时单独通知一次，界面不必等兜底轮询才看到“已结束”。
+		s.publishTask(id)
 		s.afterTaskRun(id)
 	}()
 	return nil
+}
+
+// recordTaskQueued 记下任务在排队：状态改为 queued，对话里留一条说明原因的提示。
+func (s *Service) recordTaskQueued(id string, reason slotBusy, locale string) {
+	t, err := s.Store.LoadTask(id)
+	if err != nil {
+		return
+	}
+	text := fmt.Sprintf("同时执行的任务已达上限（%d 个），排队中，前面的任务结束后自动开始。", s.runSlotsState().limit)
+	if reason == slotWorkspaceBusy {
+		text = "同一工作目录里有另一个任务正在执行，排队中，它结束后自动开始（避免互相改动文件、混淆代码变更）。"
+	}
+	if locale == "en" {
+		text = fmt.Sprintf("Queued: %d tasks are already running (the parallel limit). It starts automatically when one finishes.", s.runSlotsState().limit)
+		if reason == slotWorkspaceBusy {
+			text = "Queued: another task is running in the same workspace. It starts automatically when that task finishes, so their file changes do not mix."
+		}
+	}
+	t.Status = "queued"
+	_ = s.Store.TaskEvent(t, task.AutonomousEvent{Kind: "queued", Text: text})
 }
 
 // runTask 执行这一轮。Milo 不替用户发消息：这一轮结束后，只有用户在执行中发来、没能送进这一轮

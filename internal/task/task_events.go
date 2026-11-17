@@ -87,7 +87,11 @@ func (f *Store) appendTaskEvent(id string, event AutonomousEvent, durable bool) 
 			return err
 		}
 	}
-	return file.Close()
+	if err = file.Close(); err != nil {
+		return err
+	}
+	f.changed(id)
+	return nil
 }
 
 // readTaskEventsFrom 只解析序号靠后的事件：skip 是调用方已经持有的事件条数，

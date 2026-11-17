@@ -348,8 +348,8 @@ func (s *Service) applyAutomationInput(r *http.Request, a *automation.Automation
 		if !task.ValidTaskPermissionMode(permission) {
 			return errors.New("invalid task permission mode")
 		}
-		if permission == "full" && runtime != "codex" {
-			return errors.New("full access is only supported by the Codex runtime")
+		if permission == "full" && !task.SupportsFullAccess(runtime) {
+			return errors.New("full access is only supported by the Codex, DeepSeek and Grok runtimes")
 		}
 		if !runner.ValidTaskModel(model) {
 			return errors.New("invalid task model")
@@ -440,7 +440,10 @@ func (s *Service) reconcileAutomations() {
 	}
 	now := s.Now()
 	for _, a := range items {
-		s.settleAutomation(a.ID)
+		// 只有还有进行中运行的自动化才需要结算；其余不必在锁内再读一遍文件。
+		if automationHasRunningRun(a) {
+			s.settleAutomation(a.ID)
+		}
 		if !a.Enabled || a.Trigger != "schedule" || a.NextRunAt == nil || now.Before(*a.NextRunAt) {
 			continue
 		}
@@ -730,6 +733,15 @@ func (s *Service) afterTaskRun(taskID string) {
 }
 
 // settleAutomation 归档已经结束的运行：AI 运行按任务事件判断结果，进程内已不存在的运行（服务重启）记为中断。
+func automationHasRunningRun(a automation.Automation) bool {
+	for _, run := range a.Runs {
+		if run.Status == "running" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) settleAutomation(id string) {
 	s.automationMu.Lock()
 	a, err := s.automations().LoadAutomation(id)

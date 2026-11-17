@@ -16,6 +16,7 @@ import (
 
 	"github.com/milo-dev/milo/internal/datadir"
 	"github.com/milo-dev/milo/internal/platform"
+	"github.com/milo-dev/milo/internal/runner"
 	"github.com/milo-dev/milo/internal/server"
 	"github.com/milo-dev/milo/internal/webui"
 )
@@ -225,6 +226,12 @@ func runServer(opts serverOptions, out io.Writer) error {
 		} else if migrated > 0 {
 			fmt.Fprintf(os.Stderr, "milo: migrated %d task(s) to the event log\n", migrated)
 		}
+		// 事件迁移之后再把内嵌在 task.json 里的产出副本搬成文件（原文件备份为 task.json.pre-artifacts）。
+		if migrated, migrateErr := service.Store.MigrateTaskArtifacts(); migrateErr != nil {
+			fmt.Fprintf(os.Stderr, "milo: artifact migration failed: %v\n", migrateErr)
+		} else if migrated > 0 {
+			fmt.Fprintf(os.Stderr, "milo: moved captured artifacts of %d task(s) out of task.json\n", migrated)
+		}
 	}()
 	server := &http.Server{Handler: rootHandler(service), ReadHeaderTimeout: 10 * time.Second}
 	serverDone := make(chan error, 1)
@@ -240,6 +247,8 @@ func runServer(opts serverOptions, out io.Writer) error {
 		if left := service.StopActiveTurns(10 * time.Second); left > 0 {
 			fmt.Fprintf(out, "%d task(s) did not finish stopping before shutdown.\n", left)
 		}
+		// 空闲留着复用的运行器进程一并结束。
+		runner.CloseACPPool()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return server.Shutdown(ctx)

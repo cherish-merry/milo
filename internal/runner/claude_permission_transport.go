@@ -29,6 +29,10 @@ type DuplexProcessRunner interface {
 }
 
 func (OSProcessRunner) RunDuplex(ctx context.Context, name string, args []string, dir string, receive func(context.Context, func(any) error, []byte) error) ([]byte, error) {
+	if acpReuseRequested(ctx) {
+		// ACP 运行器（grok、dsh）的一轮：进程留在池里给下一轮复用（见 acp_pool.go）。
+		return runPooledDuplex(ctx, name, args, dir, receive)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := cancellableCommand(ctx, name, args...)
@@ -123,7 +127,7 @@ type ProviderPermissionHandler func(context.Context, ProviderPermissionRequest) 
 
 // invokeClaudePermission 使用官方 Agent SDK 的 control_request/control_response 协议。
 // 不应用 permission_suggestions，也不写入任何持久权限规则。
-func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, binary string, args []string, workspace, session, prompt, permissionMode string, images []ChatImage, observe func(AgentProgress), approve ProviderPermissionHandler, inbox *TurnInbox) (AgentResponse, []byte, error) {
+func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, binary string, args []string, workspace, session, prompt, permissionMode string, images []ChatImage, observe func(AgentProgress), approve ProviderPermissionHandler, inbox *TurnInbox, ask ProviderQuestionHandler) (AgentResponse, []byte, error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	if approve == nil {
@@ -304,6 +308,35 @@ func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, bin
 			permissionCtx, cancel := context.WithCancel(processCtx)
 			pending[message.RequestID] = cancel
 			mu.Unlock()
+			if ask != nil && message.Request.Tool == claudeAskUserQuestionTool {
+				// 运行器自带的提问：交给问题卡，不当作审批。回答作为工具输入的 answers 放行，跳过则拒绝并说明。
+				input := append(json.RawMessage(nil), message.Request.Input...)
+				question := ProviderQuestion{RequestID: message.RequestID, SessionID: session, ToolUseID: message.Request.ToolUseID}
+				items, parseErr := parseClaudeQuestions(input)
+				question.Questions = items
+				workers.Add(1)
+				go func() {
+					defer workers.Done()
+					defer cancel()
+					var answer QuestionAnswer
+					err := parseErr
+					if err == nil {
+						answer, err = ask(permissionCtx, question)
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					delete(pending, question.RequestID)
+					// 提问已被撤回、进程已退出或这一轮已结束：迟到的回答直接丢弃。
+					if permissionCtx.Err() != nil {
+						return
+					}
+					decision := claudeQuestionDecision(input, items, answer, err)
+					if err := send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": question.RequestID, "response": decision}}); err != nil {
+						stop()
+					}
+				}()
+				return nil
+			}
 			request := ProviderPermissionRequest{RequestID: message.RequestID, SessionID: session, ToolUseID: message.Request.ToolUseID, Tool: ToolDisplayName(message.Request.Tool), Input: append(json.RawMessage(nil), message.Request.Input...), Reason: message.Request.Reason}
 			workers.Add(1)
 			go func() {

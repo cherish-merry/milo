@@ -105,6 +105,14 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if previous := t.ContextDelivery; previous != nil && previous.Session == t.Session && previous.Events <= len(t.Events) && previous.Events >= 0 && previous.Prefix == contextHash(t.Events[:previous.Events]) {
 		start = previous.Events
 	}
+	// 切换过运行时的任务：这个会话没参与的那段对话（新会话是之前的全部，续接的会话是它切走期间的部分）
+	// 由 Milo 转述给它，消息本身只带还没有任何运行时答复过的用户消息。
+	history := ""
+	start = nextUserMessage(t.Events, start)
+	if answered := answeredBoundary(t); answered > start {
+		history = conversationSeed(t.Events[start:answered], runtimeAt(t, start), t.EffectiveRuntime(), !resume, rt.Locale)
+		start = answered
+	}
 	var messages []string
 	var images []runner.ChatImage
 	for _, event := range t.Events[start:] {
@@ -125,7 +133,12 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		messages = append(messages, prompt.Text(rt.Prompts, "turn_notes", "count", strconv.Itoa(omitted)))
 	}
 	message := strings.Join(messages, "\n\n")
-	if message == "" && !resume {
+	if message == "" && history != "" {
+		message = "请从上次停下的地方继续。"
+		if rt.Locale == "en" {
+			message = "Continue from where the conversation left off."
+		}
+	} else if message == "" && !resume {
 		message = t.Goal
 	}
 	reference := t.FlowReference
@@ -161,6 +174,11 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 				}
 			}
 		}
+	}
+	if history != "" {
+		notes = append(notes, history)
+	}
+	if resume || history != "" {
 		if brief := taskResumeBrief(rt.Prompts, t); brief != "" {
 			notes = append(notes, brief)
 		}
@@ -275,7 +293,9 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 			}
 		}
 	}()
-	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observer.observe, PermissionHandler: rt.PermissionHandler, Tools: proxied, Inbox: turnInbox})
+	// 提问记成执行步骤：等待回答时进行中，回答后完成（见 runner.ObserveQuestions）。
+	questionHandler, observe := runner.ObserveQuestions(rt.QuestionHandler, observer.observe, runner.ResolveLocale(rt.Locale) != "en")
+	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observe, PermissionHandler: rt.PermissionHandler, QuestionHandler: questionHandler, Tools: proxied, Inbox: turnInbox})
 	endDelivery()
 	close(done)
 	<-stopped

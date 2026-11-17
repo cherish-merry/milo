@@ -8,13 +8,15 @@ import { MessageAttachments } from '../ChatAttachments'
 import { TaskActivity, activitySummary, taskTranscript } from './TaskActivity'
 import { TaskAuthBridge } from './TaskAuthBridge'
 import { TaskPermissions } from './TaskPermissions'
-import type { FlowUpdate, QueuedMessage, Task } from './model'
+import { TaskQuestions } from './TaskQuestions'
+import type { FlowUpdate, QueuedMessage, Task, TaskEvent, TaskSnapshot } from './model'
+import { fallbackName } from './ModelSelector'
 import { permissionConversation } from './permissionConversation'
 import { ChangesSummary, GateButtons, gatedNode, gateTitle, nodeResult, UncoveredSteps } from './TaskProgress'
 import type { GateDecision } from './api'
 import { ArrowRight, CalendarClock, Info, Play, RefreshCw } from 'lucide-react'
 
-export type ConversationActions = { approve?: () => void; resume?: () => void; skipStep?: (nodeID: string) => void; addStep?: (title: string) => void; answerGate?: (nodeID: string, decision: GateDecision) => void; startNewTask?: () => void; dismissNewTask?: () => void }
+export type ConversationActions = { approve?: () => void; resume?: () => void; skipStep?: (nodeID: string) => void; addStep?: (title: string) => void; answerGate?: (nodeID: string, decision: GateDecision) => void; startNewTask?: () => void; dismissNewTask?: () => void; applySnapshot?: (snapshot: TaskSnapshot) => void }
 
 // 对话里的成果分隔（早期版本由 Milo 调度成果时留下的记录）：是哪个成果、第几个。
 // 没有成果计划的任务（普通问答）后端返回 plan: null，一律按空数组读。
@@ -41,6 +43,14 @@ function PlanCards({ task, active, busy, zh, actions, panelOpen }: { task: Task;
     {!panelOpen && task.plan_state === 'ready' && actions.resume && last?.kind === 'paused' && <div className="task-chat-card"><div><b>{zh ? `已暂停 · 还有 ${remaining} 个成果` : `Paused · ${remaining} outcomes remaining`}</b><span>{zh ? '可以继续执行，也可以先回复调整。' : 'Continue now, or reply with adjustments first.'}</span></div><button type="button" className="primary" disabled={busy} onClick={actions.resume}><Play size={14} aria-hidden="true" />{zh ? '继续执行' : 'Continue'}</button></div>}
     {task.new_task && actions.startNewTask && <div className="task-chat-card is-suggestion"><div><b>{zh ? '建议在新任务中进行' : 'Suggested as a new task'}</b><span>{task.new_task.goal}</span></div>{actions.dismissNewTask && <button type="button" disabled={busy} onClick={actions.dismissNewTask}>{zh ? '留在本任务' : 'Keep here'}</button>}<button type="button" className="primary" disabled={busy} onClick={actions.startNewTask}>{zh ? '新建任务' : 'New task'}<ArrowRight size={14} aria-hidden="true" /></button></div>}
   </>
+}
+
+function runtimeSwitchLabel(event: TaskEvent, zh: boolean) {
+  const to = fallbackName(event.runtime || ''), from = fallbackName(event.previous_runtime || '')
+  const model = event.model ? (event.model.startsWith('service:') ? event.model.slice('service:'.length) : event.model) : ''
+  const target = model ? `${to} · ${model}` : to
+  if (zh) return `已从 ${from} 切换到 ${target}${event.resumed ? '，续接它之前的会话' : '，Milo 会把之前的对话转述给它'}`
+  return `Switched from ${from} to ${target}${event.resumed ? ', resuming its earlier session' : '; Milo relays the conversation so far'}`
 }
 
 function SystemMessage({ title, text, zh }: { title: string; text: string; zh: boolean }) {
@@ -78,6 +88,8 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
           const next = rows[index + 1]
           return <TaskActivity key={event[0].seq} events={event} cwd={task.workspace?.path} finalText={next && !Array.isArray(next) && next.kind === 'proposal' ? next.text : undefined} active={active && index === rows.length - 1 && !task.events.some(item => item.seq > event[event.length - 1].seq && ['failed', 'completed', 'stopped', 'cancelled', 'paused'].includes(item.kind))} completedAt={task.events.find(item => item.seq > event[event.length - 1].seq && ['proposal', 'failed', 'completed', 'stopped', 'cancelled', 'paused', 'user', 'started'].includes(item.kind))?.time} />
         }
+        if (event.kind === 'queued') return <div className="task-step-divider task-run-queued" key={event.seq} role="note"><b>{event.text}</b></div>
+        if (event.kind === 'runtime_switched') return <div className="task-step-divider task-runtime-switch" key={event.seq} role="note"><b>{runtimeSwitchLabel(event, zh)}</b></div>
         if (event.kind === 'step') return <div className="task-step-divider" key={event.seq}><b>{stepLabel(task, event.node_id, zh)}</b></div>
         if (event.kind === 'changes') return event.changes ? <div className="task-chat-changes" key={event.seq}><ChangesSummary taskID={task.id} changes={event.changes} zh={zh} compact /></div> : null
         // 自动化发来的消息标出来源，点击回到那条自动化。
@@ -94,6 +106,7 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
       <PlanCards task={task} active={active} busy={busy} zh={zh} actions={actions} panelOpen={panelOpen} />
       {permissionBlocked && <article className="assistant-message"><div className="assistant-body">{denials.map(event => <p key={event.seq}>{permissionConversation(event, permissionEvents, zh)}</p>)}</div></article>}
       <TaskPermissions key={task.id} taskID={task.id} active={active} zh={zh} />
+      <TaskQuestions key={`questions:${task.id}`} taskID={task.id} active={active} zh={zh} onSnapshot={actions.applySnapshot} />
       <TaskAuthBridge task={task} active={active} zh={zh} resume={async (custom?: string, notice?: string) => { const message = custom || (zh ? '授权已完成，请继续推进任务。' : 'Authorization is complete. Continue the task.'); if (continueTask && task) await continueTask(task.id, message, notice || (zh ? '授权已完成，任务继续' : 'Authorized; the task continues')); else await send(message, [], []) }} />
       {active && !liveActivity && <div className="thinking" role="status"><span>{zh ? '正在处理任务' : 'Working on your task'}</span><i /><i /><i /></div>}
     </div> : <div className="welcome"><h1>{zh ? '你想完成什么？' : 'What would you like to accomplish?'}</h1><p>{zh ? '直接说目标。从一个问题到复杂任务，无需模板或流程。' : 'Start with a goal. A quick question or a larger task—no template or workflow required.'}</p></div>}

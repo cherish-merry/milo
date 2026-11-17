@@ -11,12 +11,12 @@ import (
 )
 
 func (s *Service) taskProviders(ctx context.Context) task.TaskProviders {
-	var providers task.TaskProviders
-	if s.DiscoverRuntimes != nil {
-		providers = s.DiscoverRuntimes(ctx)
-	} else {
-		providers = task.DiscoverTaskProviders(ctx, s.Agent)
-	}
+	return s.taskProvidersFresh(ctx, false)
+}
+
+// taskProvidersFresh 在 refresh 为真时重新探测本地 CLI，否则使用缓存（见 discoverRuntimes）。
+func (s *Service) taskProvidersFresh(_ context.Context, refresh bool) task.TaskProviders {
+	providers := s.discoverRuntimes(refresh)
 	settings := s.modelSettings
 	if settings == nil {
 		settings = &runner.ModelSettingsStore{Root: s.DataDir}
@@ -39,7 +39,8 @@ func (s *Service) taskProviders(ctx context.Context) task.TaskProviders {
 }
 
 func (s *Service) listRuntimes(w http.ResponseWriter, r *http.Request) {
-	providers := s.taskProviders(r.Context())
+	// 设置页的「刷新」带 refresh=1：重新探测本地 CLI。
+	providers := s.taskProvidersFresh(r.Context(), r.URL.Query().Get("refresh") == "1")
 	infos := make([]task.RuntimeInfo, 0, len(providers))
 	for _, p := range providers {
 		infos = append(infos, p.Info)

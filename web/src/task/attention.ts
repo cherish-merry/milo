@@ -7,7 +7,8 @@ import type { Task } from './model'
 // 正开着这个任务且窗口在前台时不提醒；用户自己停下的一轮不提醒。
 
 export type Need = 'finished' | 'error' | 'action'
-export type Marker = Need | 'running'
+// queued：已发出、在排队等执行名额（并行上限或同一工作目录有任务在跑）。
+export type Marker = Need | 'running' | 'queued'
 
 const unreadKey = 'milo.task.unread'
 const baseTitle = document.title || 'Milo'
@@ -40,20 +41,22 @@ export function needText(need: Need, zh: boolean) {
 }
 
 export function markerText(marker: Marker, zh: boolean) {
+  if (marker === 'queued') return zh ? '排队中' : 'Queued'
   return marker === 'running' ? (zh ? '运行中' : 'Running') : needText(marker, zh)
 }
 
 // 任务行上的指示灯，按要紧程度：等你批准或处理 > 出错 > 运行中 > 有新回复
 export function useTaskMarker(task: Task): Marker | undefined {
   const need = useSyncExternalStore(subscribe, () => unread[task.id])
-  if ((task.pending_permissions || 0) > 0 || need === 'action') return 'action'
+  if ((task.pending_permissions || 0) > 0 || (task.pending_questions || 0) > 0 || need === 'action') return 'action'
   if (need === 'error') return 'error'
   if (task.status === 'running') return 'running'
+  if (task.status === 'queued') return 'queued'
   return need
 }
 
 function needOf(status: string): Need | undefined {
-  if (status === 'running' || status === 'cancelled') return undefined
+  if (status === 'running' || status === 'queued' || status === 'cancelled') return undefined
   if (status === 'failed' || status === 'interrupted') return 'error'
   if (status === 'blocked' || status === 'login_required') return 'action'
   return 'finished'
@@ -89,7 +92,8 @@ export function useTaskAttention(tasks: Task[], selectedId: string) {
       // 已归档的任务（包括自动化判定无更新后自动归档的）不提醒。
       if (!before || task.archived) continue
       const watching = task.id === current.current && isWindowActive()
-      const need = before === 'running' && task.status !== 'running' ? needOf(task.status) : undefined
+      const wasActive = before === 'running' || before === 'queued', isActive = task.status === 'running' || task.status === 'queued'
+      const need = wasActive && !isActive ? needOf(task.status) : undefined
       if (need && !watching) mark(task.id, need)
     }
     seen.current = next

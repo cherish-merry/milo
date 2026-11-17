@@ -18,6 +18,8 @@ type TaskRuntime struct {
 	Agent     runner.Agent
 	// PermissionHandler 限定本次 task/session 的真实 provider 请求。
 	PermissionHandler runner.ProviderPermissionHandler
+	// QuestionHandler 接收运行器在这一轮里向用户的提问（见 runner.ProviderQuestionHandler）；为空时不开放提问。
+	QuestionHandler runner.ProviderQuestionHandler
 	// ConnectorBrief 每轮返回已连接平台的说明；未连接时返回空串。
 	ConnectorBrief func(context.Context) string
 	// Tools 决定本轮 Agent 的文件和命令工具从哪里来：返回 nil 时用运行器自带的工具，
@@ -26,6 +28,18 @@ type TaskRuntime struct {
 	Locale string
 	// Inbox 非空时，执行中用户发来的消息经它送进正在进行的这一轮（见 TaskInbox）。
 	Inbox *TaskInbox
+	// Live 非空时，流式正文/思考在落盘之前就实时交给界面（见 LiveText）。不得阻塞。
+	Live func(taskID string, live LiveText)
+}
+
+// LiveText 是还没落盘的流式正文或思考：落盘按 300ms 合并成一条事件（避免事件日志膨胀），
+// 界面要逐字显示，就由服务端把这段缓冲直接推给界面。Base 是缓冲之前最后一条已落盘事件的序号，
+// 缓冲落盘后会成为序号 Base+1 的事件；Text 是整段缓冲（不是增量），推送丢了也能自我修正。
+// Text 未脱敏：交给界面之前必须先经 runner.SafeToolEvidence（与落盘时一致）。
+type LiveText struct {
+	Base int    `json:"base"`
+	Kind string `json:"kind"`
+	Text string `json:"text"`
 }
 
 var TaskSchema = strings.Replace(strings.Replace(taskProposalBaseSchema, `"reported","blocked","not_applicable"`, `"pending","in_progress","reported","blocked","not_applicable"`, 1), `"evidence":{"type":"array","items":{"type":"string"}}`, `"evidence":{"description":"Exact tool_use IDs observed in this task, including saved prior invocations, never descriptions, paths or invented IDs. Use [] when IDs are unavailable. reported requires successful results; blocked may reference failed results. Describe blockers in summary/text.","type":"array","items":{"type":"string"}}`, 1)

@@ -145,7 +145,7 @@ export function sessionText(session: AutomationSession, zh: boolean) {
   return session === 'continue' ? (zh ? '持续同一任务' : 'Same task') : session === 'bind' ? (zh ? '绑定已有任务' : 'Bound task') : (zh ? '每次新建任务' : 'New task each run')
 }
 
-export function runtimeText(runtime?: string) { return runtime === 'codex' ? 'Codex' : runtime === 'claude-code' || !runtime ? 'Claude Code' : runtime }
+export function runtimeText(runtime?: string) { return runtime === 'codex' ? 'Codex' : runtime === 'deepseek' ? 'DeepSeek' : runtime === 'grok' ? 'Grok' : runtime === 'claude-code' || !runtime ? 'Claude Code' : runtime }
 
 // 列表状态：停用 > 运行中 > 最近一次失败或待处理 > 正常。
 export function automationState(automation: Automation): 'disabled' | 'running' | 'failed' | 'action' | 'ok' {

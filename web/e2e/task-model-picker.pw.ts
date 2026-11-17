@@ -3,10 +3,11 @@ import type { Task } from '../src/task/model'
 
 const names: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
 
-// 已有任务的模型菜单：只能在任务自己的运行时内切换，其他运行时和推理服务说明需要新建任务。
+// 已有任务的模型菜单分两级：先选运行时，再选模型（可以中途切换运行时）；打开时停在当前运行时的模型列表。
+// 每个运行时的模型目录只读一次，点刷新才重新读。
 for (const width of [1440, 390]) {
  for (const runtime of ['claude-code', 'codex']) {
-  test(`任务模型菜单按运行时分组 ${runtime} ${width}`, async ({ page }, info) => {
+  test(`任务模型菜单先选运行时再选模型 ${runtime} ${width}`, async ({ page }, info) => {
    await page.setViewportSize({ width, height: 900 })
    await page.addInitScript(() => {
     localStorage.setItem('milo.locale', 'zh-CN')
@@ -39,26 +40,67 @@ for (const width of [1440, 390]) {
    await expect(trigger).toContainText(names[runtime])
    await trigger.click()
    const menu = page.locator('.model-catalog')
+   const other = runtime === 'claude-code' ? 'codex' : 'claude-code'
+   const rowsOf = (id: string) => id === 'claude-code' ? 6 : 2
    const selectedValue = runtime === 'claude-code' ? 'fable' : 'configured-model'
    const selectedName = runtime === 'claude-code' ? 'Fable' : 'configured-model'
    const configured = menu.getByRole('button', { name: selectedName, exact: true })
+   const level = (id: string) => menu.locator('section', { hasText: `${names[id]} · 本机` })
+   const runtimeRow = (id: string) => menu.getByRole('button', { name: `${names[id]}（本机）`, exact: true })
+   const back = menu.getByRole('button', { name: '返回运行时列表' })
+   const count = (id: string) => discovered.filter(path => path === `/api/model-settings/${id}/models`).length
+   // 打开时直接停在当前运行时的模型列表（第二级），只列这个运行时的模型，也只读这一个运行时的目录。
+   await expect(level(runtime).locator('.model-row')).toHaveCount(rowsOf(runtime))
+   await expect(level(other)).toHaveCount(0)
    await expect(configured).toBeVisible()
    expect(await menu.locator('.model-row-title b').evaluateAll(elements => elements.every(element => element.scrollWidth <= element.clientWidth))).toBe(true)
    await expect(menu.getByRole('textbox', { name: '搜索模型' })).toHaveCount(1)
-   const own = menu.locator('section', { hasText: `${names[runtime]} · 本机` })
-   await expect(own.locator('.model-row')).toHaveCount(runtime === 'claude-code' ? 6 : 2)
    if (runtime === 'claude-code') {
     await expect(menu.getByRole('button', { name: 'ark/gpt-6-astra', exact: true })).toBeVisible()
     await expect(menu.getByText('优选', { exact: true })).toHaveCount(0)
    }
-   // 另一个运行时不识别、不列出，只说明需要新建任务；Codex 任务也不能换成推理服务的模型。
-   const other = runtime === 'claude-code' ? 'codex' : 'claude-code'
-   await expect(menu.getByText(`这个任务由 ${names[runtime]} 执行，${names[other]} 的模型需要新建任务使用`)).toBeVisible()
-   await expect(menu.locator('section', { hasText: `${names[other]} · 本机` }).locator('.model-row')).toHaveCount(0)
-   if (runtime === 'codex') await expect(menu.getByText('这个任务由 Codex 执行，推理服务的模型需要新建任务使用')).toBeVisible()
-   expect(discovered.every(path => path.includes(runtime))).toBe(true)
+   expect([count(runtime), count(other)]).toEqual([1, 0])
+   // 返回第一级：每个运行时一行，第二行统一显示模型数（当前运行时只靠高亮区分）；这时才读其他运行时的目录。
+   await back.click()
+   await expect(runtimeRow(runtime)).toHaveAttribute('aria-pressed', 'true')
+   await expect(runtimeRow(runtime)).toContainText(`${rowsOf(runtime)} 个模型`)
+   await expect(runtimeRow(runtime)).not.toContainText(runtime === 'claude-code' ? 'Default (recommended)' : 'GPT-5.6')
+   await expect(runtimeRow(other)).toHaveAttribute('aria-pressed', 'false')
+   await expect(runtimeRow(other)).toContainText(`${rowsOf(other)} 个模型`)
+   await expect(menu.locator('.model-row:not(.model-runtime-row)')).toHaveCount(0)
+   expect([count('claude-code'), count('codex')]).toEqual([1, 1])
+   // 关上再打开：回到当前运行时的模型列表，目录不重新读取。
+   await trigger.click()
+   await expect(menu).toHaveCount(0)
+   await trigger.click()
+   await expect(level(runtime).locator('.model-row')).toHaveCount(rowsOf(runtime))
+   expect([count('claude-code'), count('codex')]).toEqual([1, 1])
+   // 键盘：左箭头回到第一级，上下选中运行时，右箭头进入。
+   await page.keyboard.press('ArrowLeft')
+   await expect(runtimeRow(other)).toBeVisible()
+   await runtimeRow(other).focus()
+   await page.keyboard.press('ArrowRight')
+   await expect(level(other).locator('.model-row')).toHaveCount(rowsOf(other))
+   // 点刷新只重新读这一个运行时。
+   await menu.getByRole('button', { name: `刷新 ${names[other]} 模型` }).click()
+   await expect.poll(() => count(other)).toBe(2)
+   await expect(level(other).locator('.model-row')).toHaveCount(rowsOf(other))
+   expect(count(runtime)).toBe(1)
    await expect(menu.getByRole('button', { name: '使用此模型' })).toHaveCount(0)
    await expect(menu.getByRole('button', { name: /自定义模型/ })).toHaveCount(0)
+   // 搜索跨所有运行时，结果平铺并标出所属运行时；清空后回到原来的层级。
+   const search = menu.getByRole('textbox', { name: '搜索模型' })
+   await search.fill('gpt')
+   const results = menu.locator('.model-search-results .model-row')
+   await expect(results).toHaveCount(2)
+   await expect(results.filter({ hasText: 'Claude Code · 本机' })).toHaveCount(1)
+   await expect(results.filter({ hasText: 'Codex · 本机' })).toHaveCount(1)
+   await search.fill('no-such-model')
+   await expect(menu.getByText('没有匹配的模型')).toBeVisible()
+   await search.fill('')
+   await expect(level(other).locator('.model-row')).toHaveCount(rowsOf(other))
+   await back.click()
+   await runtimeRow(runtime).click()
    const bounds = await menu.boundingBox()
    expect(bounds!.x).toBeGreaterThanOrEqual(0)
    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
@@ -67,7 +109,12 @@ for (const width of [1440, 390]) {
    await configured.click()
    await expect(trigger).toContainText(selectedName)
    await expect(menu).toHaveCount(0)
-   expect(writes).toEqual([{ path: '/api/tasks/model-task/manage', body: { action: 'set_model', model: selectedValue } }])
+   expect(writes).toEqual([{ path: '/api/tasks/model-task/manage', body: { action: 'set_model', model: selectedValue, runtime } }])
+   // 选完模型再打开菜单仍用缓存。
+   await trigger.click()
+   await expect(level(runtime).locator('.model-row')).toHaveCount(rowsOf(runtime))
+   await expect(configured).toHaveAttribute('aria-pressed', 'true')
+   expect([count('claude-code'), count('codex')]).toEqual(runtime === 'claude-code' ? [1, 2] : [2, 1])
    await page.reload()
    await expect(trigger).toContainText(selectedName)
   })

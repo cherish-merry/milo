@@ -144,11 +144,15 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole('heading', { name: '你想完成什么？' })).toBeVisible()
     await shot(page, 'empty', width)
     await page.getByRole('button', { name: '选择模型', exact: true }).click()
-    // 本机运行时在模型菜单里分组列出；不可用的运行时说明原因，没有可选的模型。
-    const unavailable = page.locator('.model-catalog section', { hasText: '尚未接入的模拟运行时' })
+    // 模型菜单第一级列出本机运行时；不可用的运行时就地说明原因，进入后也没有可选的模型。
+    await page.locator('.model-catalog').getByRole('button', { name: '返回运行时列表' }).click()
+    const unavailable = page.locator('.model-catalog .model-runtime-row', { hasText: '尚未接入的模拟运行时' })
     await expect(unavailable).toContainText('尚未接入任务协议')
-    await expect(unavailable.locator('.model-row')).toHaveCount(0)
     await shot(page, 'model-selector', width)
+    await unavailable.click()
+    const level = page.locator('.model-catalog section', { hasText: '尚未接入的模拟运行时' })
+    await expect(level).toContainText('尚未接入任务协议')
+    await expect(level.locator('.model-row')).toHaveCount(0)
     await page.keyboard.press('Escape')
     if (width === 390) await page.getByRole('button', { name: '展开或收起导航', exact: true }).click()
     await shot(page, 'sidebar', width)

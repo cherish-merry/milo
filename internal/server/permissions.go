@@ -33,6 +33,14 @@ type permissionRegistry struct {
 	mu          sync.Mutex
 	items       map[string]*permissionWait
 	generations map[string]uint64
+	// changed 在某个任务的待审批操作增减后调用（向界面推送）；为空时不通知。
+	changed func(taskID string)
+}
+
+func (p *permissionRegistry) notify(taskID string) {
+	if p.changed != nil {
+		p.changed(taskID)
+	}
 }
 
 func newPermissionRegistry() *permissionRegistry {
@@ -60,12 +68,14 @@ func (p *permissionRegistry) wait(ctx context.Context, t string, req runner.Prov
 	w := &permissionWait{pendingPermission: pendingPermission{ID: publicID, TaskID: t, SessionID: req.SessionID, ToolUseID: req.ToolUseID, Tool: req.Tool, Input: append(json.RawMessage(nil), req.Input...), Summary: permissionSummary(req), Reason: req.Reason, CreatedAt: time.Now().UTC()}, requestID: req.RequestID, done: make(chan runner.PermissionDecision, 1), ctx: ctx}
 	p.items[key] = w
 	p.mu.Unlock()
+	p.notify(t)
 	defer func() {
 		p.mu.Lock()
 		if p.items[key] == w {
 			delete(p.items, key)
 		}
 		p.mu.Unlock()
+		p.notify(t)
 	}()
 	select {
 	case decision := <-w.done:

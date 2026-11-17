@@ -23,7 +23,7 @@ type codexRPCMessage struct {
 
 // invokeCodexPermission uses Codex app-server's bidirectional JSON-RPC protocol.
 // Approval answers are one-shot only; imagePaths 由调用方写在工作区外的临时目录。
-func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, binary, workspace, session, prompt, model, effort, outputSchema, permissionMode string, resume bool, imagePaths []string, observe func(AgentProgress), approve ProviderPermissionHandler, inbox *TurnInbox) (AgentResponse, []byte, error) {
+func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, binary, workspace, session, prompt, model, effort, outputSchema, permissionMode string, resume bool, imagePaths []string, observe func(AgentProgress), approve ProviderPermissionHandler, inbox *TurnInbox, ask ProviderQuestionHandler) (AgentResponse, []byte, error) {
 	if approve == nil {
 		return AgentResponse{}, nil, errors.New("permission handler is required")
 	}
@@ -45,6 +45,8 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 	approvalPolicy, reviewer, sandbox := codexPermissionSettings(permissionMode)
 	var mu sync.Mutex
 	pending := map[string]context.CancelFunc{}
+	// questionIDs 标出 pending 里哪些是提问，serverRequest/resolved 只撤回提问。
+	questionIDs := map[string]bool{}
 	var workers sync.WaitGroup
 	initialized, threadReady, turnStarted := false, false, false
 	requestID := func(raw json.RawMessage) string { return string(raw) }
@@ -58,6 +60,9 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 	var sendInput func(any) error
 	var turnID, steerScratch string
 	steerID, steerOpen := steerBaseID, false
+	// streamed 记下已经按增量（item/agentMessage/delta、item/reasoning/summaryTextDelta）发给界面的条目，
+	// 条目完成时不再整段重发；lastStreamed 用于在同类的新一段前补空行，界面上仍分段显示。
+	streamed, lastStreamed, lastStreamedKind := map[string]bool{}, "", ""
 	steerReplies := map[string]chan error{}
 	var unread []string
 	finished := make(chan struct{})
@@ -288,9 +293,82 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 			}(message.Method, append(json.RawMessage(nil), message.ID...))
 			return nil
 		}
+		if message.Method == "item/tool/requestUserInput" && ask != nil {
+			// 运行器自带的提问：和审批一样异步等用户回答；参数不完整时按没有提问处理回空答案。
+			itemID, threadID, items, parseErr := parseCodexQuestions(message.Params)
+			if !turnStarted || parseErr != nil || threadID != response.SessionID {
+				return send(codexServerRequestReply(message.ID, message.Method))
+			}
+			id := requestID(message.ID)
+			questionCtx, cancel := context.WithCancel(processCtx)
+			mu.Lock()
+			if pending[id] != nil {
+				mu.Unlock()
+				cancel()
+				return errors.New("duplicate codex user input request")
+			}
+			pending[id] = cancel
+			questionIDs[id] = true
+			mu.Unlock()
+			workers.Add(1)
+			go func(rpcID json.RawMessage) {
+				defer workers.Done()
+				defer cancel()
+				answer, err := ask(questionCtx, ProviderQuestion{RequestID: id, SessionID: threadID, ToolUseID: itemID, Questions: items})
+				mu.Lock()
+				delete(pending, id)
+				delete(questionIDs, id)
+				mu.Unlock()
+				// 提问已被撤回、进程已退出或这一轮已结束：迟到的回答直接丢弃。
+				if questionCtx.Err() != nil {
+					return
+				}
+				_ = send(map[string]any{"id": rpcID, "result": codexQuestionResult(items, answer, err)})
+			}(append(json.RawMessage(nil), message.ID...))
+			return nil
+		}
+		if message.Method == "serverRequest/resolved" {
+			// Codex 自己了结了提问（例如非阻塞提问超时自动作答、这一轮被中断）：撤回问题卡。
+			var p struct {
+				RequestID json.RawMessage `json:"requestId"`
+			}
+			if json.Unmarshal(message.Params, &p) == nil {
+				id := requestID(p.RequestID)
+				mu.Lock()
+				if questionIDs[id] {
+					if cancel := pending[id]; cancel != nil {
+						cancel()
+					}
+					delete(pending, id)
+					delete(questionIDs, id)
+				}
+				mu.Unlock()
+			}
+			return nil
+		}
 		if len(message.ID) > 0 && message.Method != "" {
 			// 其余服务端请求必须立即应答，否则 app-server 会一直等到整轮超时。
 			return send(codexServerRequestReply(message.ID, message.Method))
+		}
+		if (message.Method == "item/agentMessage/delta" || message.Method == "item/reasoning/summaryTextDelta") && observe != nil {
+			// 正文和推理摘要逐段流式交给界面；整段仍在 item/completed 里作为本轮结果。
+			var p struct {
+				ItemID string `json:"itemId"`
+				Delta  string `json:"delta"`
+			}
+			if json.Unmarshal(message.Params, &p) == nil && p.Delta != "" {
+				kind := "text_delta"
+				if message.Method != "item/agentMessage/delta" {
+					kind = "thinking_delta"
+				}
+				text := p.Delta
+				if !streamed[p.ItemID] && lastStreamed != "" && lastStreamedKind == kind {
+					text = "\n\n" + text
+				}
+				streamed[p.ItemID], lastStreamed, lastStreamedKind = true, p.ItemID, kind
+				observe(AgentProgress{Kind: kind, SessionID: response.SessionID, Summary: text})
+			}
+			return nil
 		}
 		if message.Method == "thread/tokenUsage/updated" && observe != nil {
 			var p struct {
@@ -327,6 +405,7 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 			var p struct {
 				Item struct {
 					Type, ID, Text, Command, Status, AggregatedOutput string
+					Server, Tool                                      string
 					ExitCode                                          *int `json:"exitCode"`
 					Changes, Result, Error                            json.RawMessage
 				} `json:"item"`
@@ -335,10 +414,19 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 				types := map[string]string{"agentMessage": "agent_message", "commandExecution": "command_execution", "fileChange": "file_change", "mcpToolCall": "mcp_tool_call", "webSearch": "web_search"}
 				e := codexEvent{Type: "item.completed", ThreadID: response.SessionID}
 				e.Item.Type, e.Item.ID, e.Item.Text, e.Item.Command, e.Item.Status, e.Item.Output, e.Item.ExitCode, e.Item.Changes, e.Item.Result, e.Item.Error = types[p.Item.Type], p.Item.ID, p.Item.Text, p.Item.Command, p.Item.Status, p.Item.AggregatedOutput, p.Item.ExitCode, p.Item.Changes, p.Item.Result, p.Item.Error
+				e.Item.Server, e.Item.Tool = p.Item.Server, p.Item.Tool
 				if e.Item.Type == "agent_message" {
 					response.Result = e.Item.Text
 				}
-				emitCodexProgress(e, observe)
+				if (e.Item.Type == "agent_message" || e.Item.Type == "reasoning") && streamed[e.Item.ID] {
+					// 已经逐段流式发过，不再整段重发。
+					delete(streamed, e.Item.ID)
+				} else {
+					if e.Item.Type != "agent_message" && e.Item.Type != "reasoning" && e.Item.Type != "" {
+						lastStreamed, lastStreamedKind = "", ""
+					}
+					emitCodexProgress(e, observe)
+				}
 			}
 		}
 		if message.Method == "turn/completed" {
@@ -374,7 +462,18 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 		}
 		return nil
 	}
-	stderr, err := runner.RunDuplex(processCtx, binary, []string{"app-server", "--stdio"}, workspace, receive)
+	args := []string{"app-server", "--stdio"}
+	if ask != nil {
+		// 除了 Codex 自带的 requestUserInput（只在部分协作模式下可用），再接入 Milo 的 AskUser 工具，平时也能提问。
+		server, err := startAskToolServer(processCtx, session, ask)
+		if err != nil {
+			return response, nil, err
+		}
+		defer server.Close()
+		// -c 必须放在 app-server 之前：子命令自己带 -c 时，Codex 会丢掉子命令前的全部 -c（包括 developer_instructions 和自定义连接）。
+		args = append(codexAskToolArgs(server.URL), "app-server", "--stdio")
+	}
+	stderr, err := runner.RunDuplex(processCtx, binary, args, workspace, receive)
 	mu.Lock()
 	for _, cancel := range pending {
 		cancel()

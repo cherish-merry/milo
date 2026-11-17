@@ -89,9 +89,21 @@ type Service struct {
 	inboxes         map[string]*task.TaskInbox
 	turns           *turnRegistry
 	permissions     *permissionRegistry
+	questionsOnce   sync.Once
+	questions       *questionRegistry
 	auth            *authRegistry
 	larkAuthCommand authCommand
 	schedulerOnce   sync.Once
+	// slots 分配执行名额（全局并行上限、同一工作目录互斥，见 task_slots.go）；waiting 是正在排队的任务。
+	slotsOnce sync.Once
+	slots     *runSlots
+	waiting   map[string]bool
+	// runtimeCache 缓存本地 CLI 的发现结果（见 runtime_cache.go）。
+	// streamOnce/changes 是向界面推送任务变化的连接（见 task_stream.go）。
+	streamOnce       sync.Once
+	changes          *changeHub
+	runtimeCacheOnce sync.Once
+	runtimeCache     *runtimeCache
 	// automationMu 串行化自动化文件的读改写；automationJobs 是进程内仍在执行前置检查或脚本的运行。
 	automationMu   sync.Mutex
 	automationJobs map[string]bool
@@ -122,6 +134,9 @@ func NewWithAgent(dataDir, projectRoot string, agent runner.Agent) *Service {
 	settings := &runner.ModelSettingsStore{Root: dataDir}
 	agent = runner.WithAgentModelSettings(agent, settings)
 	service := &Service{modelSettings: settings, DataDir: dataDir, ProjectRoot: projectRoot, Agent: agent, Store: task.NewStore(dataDir), Now: time.Now, NewID: newUUID, active: map[string]bool{}, turns: &turnRegistry{jobs: map[string]context.CancelCauseFunc{}}, permissions: newPermissionRegistry(), auth: newAuthRegistry(), larkAuthCommand: runLarkAuthCommand}
+	service.changes = &changeHub{}
+	service.Store.Changed = service.publishTask
+	service.permissions.changed = service.publishPermissions
 	service.feishu = &feishuConnector{}
 	service.bridge = toolbridge.New()
 	home, _ := os.UserHomeDir()
@@ -155,6 +170,8 @@ func (s *Service) Handler() http.Handler {
 	s.registerTasks(mux)
 	s.registerAutomations(mux)
 	s.registerPermissionRoutes(mux)
+	s.registerQuestionRoutes(mux)
+	s.registerTaskStream(mux)
 	s.registerAuthRoutes(mux)
 	s.registerModelSettings(mux)
 	s.registerInference(mux)

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatFile, ChatImage } from '../model'
 import { ApiError } from '../api'
 import { taskAPI, type GateDecision } from './api'
+import { subscribeTaskStream, taskStreamConnected, type LiveText } from './taskStream'
 import type { Task, TaskSnapshot } from './model'
 import type { TaskPermissionMode } from './PermissionModePicker'
 const selectedKey = 'milo.task.selected'
@@ -14,6 +15,18 @@ export function mergeSnapshot(old: TaskSnapshot | undefined, next: TaskSnapshot)
   if (kept.length < from) return next
   return { ...next, task: { ...next.task, events: [...kept, ...next.task.events] } }
 }
+// 推送来的未落盘流式文字，附上收到的时间。
+type LiveItem = LiveText & { time: string }
+// withLive 把还没落盘的流式文字接在已取到的记录后面显示：序号用它落盘后的序号（base+1），
+// 正式事件到了就由它接替（同一个序号，界面不会重建这段文字）。只在任务执行中生效。
+export function withLive(snapshot: TaskSnapshot | undefined, live: { id: string; items: LiveItem[] } | undefined): TaskSnapshot | undefined {
+  if (!snapshot || !live || !snapshot.active || live.id !== snapshot.task.id || !live.items.length) return snapshot
+  const events = snapshot.task.events, last = events.at(-1)?.seq || 0
+  const pending = live.items.filter(item => item.base >= last && item.text)
+  if (!pending.length) return snapshot
+  const extra = pending.map(item => ({ seq: item.base + 1, time: item.time, kind: 'progress', progress: { Kind: item.kind === 'thinking_delta' ? 'thinking_delta' : 'text_delta', Tool: '', ToolUseID: '', Summary: item.text, Detail: '', IsError: false } }))
+  return { ...snapshot, task: { ...snapshot.task, events: [...events, ...extra] } }
+}
 export function useTasks(locale: string) {
   const [tasks, setTasks] = useState<Task[]>([]), [id, setId] = useState(() => localStorage.getItem(selectedKey) || '')
   // error 是用户操作的失败，保留到下一次操作；pollError 是后台刷新的失败，下一次刷新成功即清除。
@@ -21,36 +34,69 @@ export function useTasks(locale: string) {
   const generation = useRef(0), selected = useRef(id), operation = useRef(false), mounted = useRef(true), running = useRef(false)
   running.current = !!snapshot?.active
   const latest = useRef<TaskSnapshot | undefined>(undefined)
+  const [live, setLive] = useState<{ id: string; items: LiveItem[] }>()
   useEffect(() => { latest.current = snapshot }, [snapshot])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++ } }, [])
-  function select(next: string) { generation.current++; selected.current = next; setId(next); localStorage.setItem(selectedKey, next); setSnapshot(undefined); setError(''); setPollError('') }
+  function select(next: string) { generation.current++; selected.current = next; setId(next); localStorage.setItem(selectedKey, next); setSnapshot(undefined); setLive(undefined); setError(''); setPollError('') }
   function accept(value: TaskSnapshot) { setSnapshot(value); setTasks(old => [value.task, ...old.filter(t => t.id !== value.task.id)]) }
   useEffect(() => {
-    const abort = new AbortController(); let timer: ReturnType<typeof setTimeout>
-    // 列表与当前任务分开请求：当前任务被别处删除时列表照常刷新，并回到新建页。
-    // 运行中加快到 500ms，让流式文字和步骤更跟手；后台标签页只低频拉摘要列表，
-    // 任务结束的通知照常及时发出，完整任务等回到前台再拉。
-    async function poll() {
+    const abort = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined, listTimer: ReturnType<typeof setTimeout> | undefined
+    let inflight = false, againTask = false, againList = false, lastList = 0
+    // 列表与当前任务并行请求、互不等待；当前任务被别处删除时列表照常刷新，并回到新建页。
+    // 有推送连接（/api/stream）时任务一有变化就取：当前任务立即增量取，列表最多每秒一次；定时轮询只作兜底
+    // （运行中 3s、空闲 10s）。没有推送时与以前一样：运行中 500ms、空闲 1s。
+    // 后台标签页只低频拉摘要列表，任务结束的通知照常及时发出，完整任务等回到前台再拉。
+    async function poll(withTask = true, withList = true) {
+      if (inflight) { againTask ||= withTask; againList ||= withList; return }
+      inflight = true; clearTimeout(timer)
       const revision = generation.current, current = () => !abort.signal.aborted && revision === generation.current
-      let failure = ''
-      try { const list = await taskAPI.list(locale, abort.signal); if (current() && !operation.current) setTasks(list) }
-      catch (e) { failure = (e as Error).message }
-      if (!document.hidden) {
-        if (id) {
-          // 只取新增记录：计划版本变化或服务端判定不可续取时，后端会自动退回整份下发。
-          const cursor = latest.current
-          const since = cursor && cursor.task.id === id ? cursor.events_total || 0 : 0
-          try { const value = await taskAPI.get(id, locale, abort.signal, since, since ? cursor?.plan_revision || '' : ''); if (current() && !operation.current) setSnapshot(old => mergeSnapshot(old, value)) }
-          catch (e) {
-            if (current() && e instanceof ApiError && e.status === 404) { select(''); return }
-            failure ||= (e as Error).message
-          }
-        }
-        if (current()) { setPollError(failure); setLoading(false) }
+      let failure = '', gone = false
+      const requests: Promise<void>[] = []
+      if (withList) {
+        lastList = Date.now()
+        requests.push(taskAPI.list(locale, abort.signal).then(list => { if (current() && !operation.current) setTasks(list) }, e => { failure ||= (e as Error).message }))
       }
-      if (!abort.signal.aborted) timer = setTimeout(poll, document.hidden ? 3000 : running.current ? 500 : 1000)
+      if (withTask && id && !document.hidden) {
+        // 只取新增记录：计划版本变化或服务端判定不可续取时，后端会自动退回整份下发。
+        const cursor = latest.current
+        const since = cursor && cursor.task.id === id ? cursor.events_total || 0 : 0
+        requests.push(taskAPI.get(id, locale, abort.signal, since, since ? cursor?.plan_revision || '' : '').then(
+          value => { if (current() && !operation.current) setSnapshot(old => mergeSnapshot(old, value)) },
+          e => { if (current() && e instanceof ApiError && e.status === 404) gone = true; else failure ||= (e as Error).message }))
+      }
+      await Promise.all(requests)
+      inflight = false
+      if (gone) { select(''); return }
+      if (current()) { setPollError(failure); setLoading(false) }
+      if (abort.signal.aborted) return
+      if (againTask || againList) {
+        const task = againTask, list = againList
+        againTask = againList = false
+        void poll(task, list); return
+      }
+      const streaming = taskStreamConnected()
+      timer = setTimeout(poll, document.hidden ? 3000 : streaming ? (running.current ? 3000 : 10000) : running.current ? 500 : 1000)
     }
-    void poll(); return () => { abort.abort(); clearTimeout(timer) }
+    function pushed(task: boolean) {
+      if (document.hidden) return
+      const wait = lastList + 1000 - Date.now()
+      if (wait <= 0) { void poll(task, true); return }
+      if (task) void poll(true, false)
+      if (!listTimer) listTimer = setTimeout(() => { listTimer = undefined; void poll(false, true) }, wait)
+    }
+    const unsubscribe = subscribeTaskStream(event => {
+      if (event.kind === 'delta') {
+        // 流式文字直接显示，不必再取一次任务；落盘后的正式事件随 task 推送增量取回。
+        if (event.id !== id || document.hidden) return
+        const item = { ...event.live, time: new Date().toISOString() }
+        const last = latest.current?.task.id === id ? latest.current.task.events.at(-1)?.seq || 0 : 0
+        setLive(old => ({ id, items: [...(old?.id === id ? old.items : []).filter(entry => entry.base !== item.base && entry.base >= last), item].sort((a, b) => a.base - b.base) }))
+        return
+      }
+      if (event.kind === 'permissions') return
+      pushed(event.kind === 'resync' || event.id === id)
+    })
+    void poll(); return () => { abort.abort(); clearTimeout(timer); clearTimeout(listTimer); unsubscribe() }
   }, [id, locale])
   async function send(message: string, images: ChatImage[] = [], flowId?: string, runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string) {
     if (!id && !message.trim() && images.length && !files.length) { setError(locale === 'zh-CN' ? '新任务需要先写一句目标描述，图片可以一起发送。' : 'Describe the goal in a sentence to start a new task; images can be sent with it.'); return { ok: false, restoreDraft: true } }
@@ -136,10 +182,10 @@ export function useTasks(locale: string) {
     catch (e) { if (mounted.current && revision === generation.current) setError((e as Error).message) }
     finally { operation.current = false; if (mounted.current) setBusy(false) }
   }
-  async function setModel(model: string, effort?: string) {
+  async function setModel(model: string, effort?: string, runtime?: string) {
     if (!id || operation.current || snapshot?.active) return
     operation.current = true; const revision = ++generation.current; setBusy(true); setError('')
-    try { const value = await taskAPI.setModel(id, model, locale, effort); if (mounted.current && revision === generation.current) accept(value) }
+    try { const value = await taskAPI.setModel(id, model, locale, effort, runtime); if (mounted.current && revision === generation.current) accept(value) }
     catch (e) { if (mounted.current && revision === generation.current) setError((e as Error).message) }
     finally { operation.current = false; if (mounted.current) setBusy(false) }
   }
@@ -179,5 +225,8 @@ export function useTasks(locale: string) {
     catch (e) { if (mounted.current) setError((e as Error).message); return undefined }
     finally { operation.current = false; if (mounted.current) setBusy(false) }
   }
-  return { tasks, id, snapshot, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setFlow, setPermissionMode, setModel, setEffort, deleteWorkflow, approvePlan, resume, answerGate, skipStep, setCheck, dismissNewTask, startNewTask, saveAsFlow, draftFlow }
+  // 别处已拿到最新快照（如回答离线提问）时直接采用；只认当前选中的任务。
+  const view = useMemo(() => withLive(snapshot, live), [snapshot, live])
+  const applySnapshot = (value: TaskSnapshot) => { if (mounted.current && value?.task?.id === selected.current) accept(value) }
+  return { applySnapshot, tasks, id, snapshot: view, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setFlow, setPermissionMode, setModel, setEffort, deleteWorkflow, approvePlan, resume, answerGate, skipStep, setCheck, dismissNewTask, startNewTask, saveAsFlow, draftFlow }
 }
