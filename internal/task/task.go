@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/runner"
 )
 
 type TaskReferenceNode struct {
@@ -102,6 +103,10 @@ type Task struct {
 	FlowReference  *TaskFlowReference `json:"flow_reference,omitempty"`
 	// NodeApprovals 记录用户在界面上授权过的成果；存在任务记录里而不是任务文档，Agent 改不了。
 	NodeApprovals map[string]bool `json:"node_approvals,omitempty"`
+	// RuntimeSessions 是任务切换运行时后暂存的其他运行时的原生会话（见 SwitchTaskRuntime），不含当前会话。
+	RuntimeSessions map[string]TaskRuntimeSession `json:"runtime_sessions,omitempty"`
+	// runtimeSwitch 只在 SwitchTaskRuntime 保存切换的那一次为真，放行运行时的变更。
+	runtimeSwitch bool
 	// SkippedSteps 是用户确认跳过的参考环节；UncoveredSteps 只在投影里计算，列出还没安排成果也没确认跳过的环节。
 	SkippedSteps   []string          `json:"skipped_steps,omitempty"`
 	UncoveredSteps []UncoveredStep   `json:"uncovered_steps,omitempty"`
@@ -117,6 +122,11 @@ type Task struct {
 }
 
 const DefaultTaskPermissionMode = "auto"
+
+// SupportsFullAccess 判断运行时能否不设沙箱运行（权限模式 full）：Codex、DeepSeek（dsh）和 Grok 有这一档，Claude Code 没有。
+func SupportsFullAccess(runtime string) bool {
+	return runtime == "codex" || runtime == runner.DeepSeekRuntime || runtime == runner.GrokRuntime
+}
 
 func ValidTaskPermissionMode(mode string) bool {
 	return mode == "ask" || mode == "auto" || mode == "full"
@@ -201,16 +211,28 @@ func (f *Store) loadTaskMetadata(id string) (*Task, []byte, error) {
 
 // prepareTaskSave 在已持锁的前提下合并磁盘上的任务文档并校验不可变字段，返回磁盘上的元数据原文。
 func (f *Store) prepareTaskSave(t *Task) ([]byte, error) {
-	previous, raw, loadErr := f.loadTaskMetadata(t.ID)
+	return f.prepareTaskSaveWith(t, true)
+}
+
+// prepareTaskSaveWith 的 refresh 为假时不重读工作目录里的任务文档：执行中的观察者自己每 100ms
+// 和每个生命周期事件都会读，写流式事件时再读一遍是重复的（文档在远程设备上时每次都是一次往返）。
+// 磁盘记录里的文档与内存不同时仍会重读，合并顺序与以前一致。
+func (f *Store) prepareTaskSaveWith(t *Task, refresh bool) ([]byte, error) {
+	previous, loadErr := f.diskMetadata(t.ID)
+	var raw []byte
 	if loadErr == nil {
-		if len(previous.Document) > 0 && string(previous.Document) != string(t.Document) {
-			applyTaskDocument(t, previous.Document)
+		raw = previous.raw
+		if len(previous.document) > 0 && string(previous.document) != string(t.Document) {
+			applyTaskDocument(t, previous.document)
+			// 磁盘上的记录与内存不一致（例如观察者刚采纳了工作目录里的新文档）：照旧以工作目录为准重读一次。
+			refresh = true
 		}
-		if (previous.Workspace == nil) != (t.Workspace == nil) || previous.Workspace != nil && *previous.Workspace != *t.Workspace {
+		if (previous.workspace == nil) != (t.Workspace == nil) || previous.workspace != nil && *previous.workspace != *t.Workspace {
 			return nil, errors.New("task workspace is immutable")
 		}
-		if previous.Runtime != t.Runtime || previous.SessionRuntime != "" && previous.SessionRuntime != t.SessionRuntime {
-			return nil, errors.New("task runtime is immutable")
+		// 运行时只能经 SwitchTaskRuntime 在两轮之间切换；其他保存（例如切换前载入的旧副本）不能改动它。
+		if !t.runtimeSwitch && (previous.runtime != t.Runtime || previous.sessionRuntime != "" && previous.sessionRuntime != t.SessionRuntime) {
+			return nil, errors.New("task runtime changed; reload the task")
 		}
 	} else if !os.IsNotExist(loadErr) {
 		return nil, loadErr
@@ -218,7 +240,9 @@ func (f *Store) prepareTaskSave(t *Task) ([]byte, error) {
 	if t.SessionRuntime != "" && t.SessionRuntime != t.EffectiveRuntime() {
 		return nil, errors.New("session runtime does not match task runtime")
 	}
-	f.refreshTaskDocument(t)
+	if refresh {
+		f.refreshTaskDocument(t)
+	}
 	return raw, nil
 }
 
@@ -227,11 +251,20 @@ func (f *Store) writeTaskMetadata(t *Task) error {
 	if err != nil {
 		return err
 	}
+	// 产出副本存成单独的文件，task.json 只留摘要（见 task_artifact_store.go）。
+	if err = f.externalizeArtifacts(t); err != nil {
+		return err
+	}
 	data, err := marshalTaskMetadata(t)
 	if err != nil {
 		return err
 	}
-	return flow.SyncWrite(filepath.Join(dir, "task.json"), data, 0600)
+	if err = flow.SyncWrite(filepath.Join(dir, "task.json"), data, 0600); err != nil {
+		return err
+	}
+	f.rememberMetadata(t.ID, t, data)
+	f.changed(t.ID)
+	return nil
 }
 
 func (f *Store) SaveTask(t *Task) error {
@@ -441,6 +474,15 @@ func (f *Store) listTasks(load func(string) (*Task, error)) ([]Task, error) {
 // TaskEvent 追加一条事件：事件写入日志，任务元数据只在确实变化时重写。
 // 流式输出每秒产生多条事件，整份重写任务文件会反压运行器的输出，所以这条路径必须与对话长度无关。
 func (f *Store) TaskEvent(t *Task, e AutonomousEvent) error {
+	return f.taskEvent(t, e, true)
+}
+
+// taskEventObserved 供执行中的观察者写事件：观察者自己负责采纳任务文档的变化，这里不再重读文档。
+func (f *Store) taskEventObserved(t *Task, e AutonomousEvent) error {
+	return f.taskEvent(t, e, false)
+}
+
+func (f *Store) taskEvent(t *Task, e AutonomousEvent, refreshDocument bool) error {
 	e.Seq = len(t.Events) + 1
 	e.Time = f.Now().UTC()
 	unlock, err := flow.LockTaskStorage(f.Root, t.ID)
@@ -448,7 +490,7 @@ func (f *Store) TaskEvent(t *Task, e AutonomousEvent) error {
 		return err
 	}
 	defer unlock()
-	previous, err := f.prepareTaskSave(t)
+	previous, err := f.prepareTaskSaveWith(t, refreshDocument)
 	if err != nil {
 		return err
 	}

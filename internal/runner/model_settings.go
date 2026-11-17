@@ -46,7 +46,12 @@ type modelSettingsDisk struct {
 	Secret   string `json:"secret"`
 }
 
-func validModelRuntime(runtime string) bool { return runtime == "claude-code" || runtime == "codex" }
+func validModelRuntime(runtime string) bool {
+	return runtime == "claude-code" || runtime == "codex" || runtime == DeepSeekRuntime || runtime == GrokRuntime
+}
+
+// DeepSeekAPIKeyProvider 是 DeepSeek 运行时的 API key 连接：地址由 dsh 决定，Milo 只把密钥交给这次运行的 dsh。
+const DeepSeekAPIKeyProvider = "deepseek-api-key"
 
 func settingsValidation(message string) error {
 	return errors.Join(ErrModelSettingsValidation, errors.New(message))
@@ -65,6 +70,20 @@ func validateModelSettings(v ModelSettings) error {
 	if v.Provider == "native" {
 		if v.BaseURL != "" || v.APIKey != "" {
 			return settingsValidation("native provider does not accept base URL or API key")
+		}
+		return nil
+	}
+	// DeepSeek 和 Grok 的连接地址由各自的 CLI 决定，Milo 只保存 API key。
+	if v.Runtime == DeepSeekRuntime || v.Runtime == GrokRuntime {
+		provider := DeepSeekAPIKeyProvider
+		if v.Runtime == GrokRuntime {
+			provider = GrokAPIKeyProvider
+		}
+		if v.Provider != provider || v.BaseURL != "" {
+			return settingsValidation("unsupported provider for runtime")
+		}
+		if v.APIKey == "" {
+			return settingsValidation("custom provider requires an API key")
 		}
 		return nil
 	}

@@ -1,6 +1,6 @@
 import { ApiError, request as apiRequest } from '../api'
 import type { ChatFile, ChatImage } from '../model'
-import type { EventOrigin, Task, TaskSnapshot } from './model'
+import type { EventOrigin, Task, TaskQuestion, TaskSnapshot } from './model'
 import type { TaskPermissionMode } from './PermissionModePicker'
 async function request<T>(path: string, locale: string, body?: unknown, signal?: AbortSignal, workspace = false): Promise<T> {
   return apiRequest<T>(`/api/tasks${path}`, { signal, method: body === undefined ? 'GET' : 'POST', headers: { 'Accept-Language': locale, ...(body && typeof body === 'object' && 'workspace_id' in body || workspace ? { 'X-Milo-Workspace': '1' } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
@@ -12,6 +12,9 @@ export interface TaskPermission { id: string; tool: string; summary: string; rea
 export const taskAPI = {
   permissions: (id: string, locale: string, signal?: AbortSignal) => request<TaskPermission[]>(`/${encodeURIComponent(id)}/permissions`, locale, undefined, signal),
   answerPermission: (id: string, permissionID: string, decision: PermissionDecision, locale: string) => request<{ accepted: boolean; decision: PermissionDecision }>(`/${encodeURIComponent(id)}/permissions/${encodeURIComponent(permissionID)}/answer`, locale, { decision }),
+  questions: (id: string, locale: string, signal?: AbortSignal) => request<TaskQuestion[]>(`/${encodeURIComponent(id)}/questions`, locale, undefined, signal),
+  // 回答离线提问会发出一条新消息（可能开始新的一轮），返回任务快照；工作空间任务需要本机同源标记。
+  answerQuestion: (id: string, questionID: string, answers: Record<string, string[]>, skipped: boolean, locale: string) => request<TaskSnapshot | { accepted: boolean; skipped: boolean }>(`/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionID)}/answer`, locale, { answers, skipped }, undefined, true),
   manage: async (id: string, action: string, name: string | undefined, locale: string) => {
     try { return await request<TaskSnapshot | { deleted: boolean }>(`/${encodeURIComponent(id)}/manage`, locale, { action, name }) }
     catch (error) {
@@ -34,7 +37,7 @@ export const taskAPI = {
   deleteWorkflow: (id: string, nodeIDs: string[], locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'delete_workflow', node_ids: nodeIDs }),
   setPermissionMode: (id: string, permissionMode: TaskPermissionMode, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_permission_mode', permission_mode: permissionMode }),
   // 换模型时一并带上思考强度：新模型不支持原来的档位就清空，一次请求完成，不留中间状态。
-  setModel: (id: string, model: string, locale: string, effort?: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_model', model, ...(effort !== undefined ? { effort } : {}) }),
+  setModel: (id: string, model: string, locale: string, effort?: string, runtime?: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_model', model, ...(effort !== undefined ? { effort } : {}), ...(runtime ? { runtime } : {}) }),
   setEffort: (id: string, effort: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_effort', effort }),
   // 确认计划与继续执行会启动执行，工作空间任务需要本机同源标记。
   approvePlan: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'approve_plan' }, undefined, true),

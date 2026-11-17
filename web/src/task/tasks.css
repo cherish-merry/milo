@@ -35,6 +35,7 @@
 .task-sidebar nav .recent-trigger{padding:8px;flex:none;opacity:0;pointer-events:none}
 .task-list-row .recent-actions{flex:none}
 .task-list-row:hover .recent-trigger,.task-list-row:has(:focus-visible) .recent-trigger,.task-list-row .recent-trigger[aria-expanded=true]{opacity:1;pointer-events:auto}
+@media(hover:none){.task-sidebar nav .recent-trigger{opacity:.6;pointer-events:auto}}
 .task-sidebar nav .recent-trigger:hover{background:var(--milo-fill-strong)}
 .task-settings-entry{display:flex;align-items:center;gap:8px;width:100%;padding:12px 12px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;text-align:left}
 .task-list-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.task-list-heading>button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted)}.task-list-heading>button:hover,.task-list-heading>button:focus-visible{background:var(--milo-fill-strong);color:var(--ink)}

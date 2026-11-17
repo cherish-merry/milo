@@ -39,7 +39,8 @@ func (s *Service) taskActive(id string) bool {
 }
 
 func interruptedTaskProjection(t *task.Task, active bool) *task.Task {
-	if t == nil || t.Status != "running" || active {
+	// 排队中（queued）的任务在服务重启后同样没有执行者，按中断显示。
+	if t == nil || t.Status != "running" && t.Status != "queued" || active {
 		return t
 	}
 	t.Status = "interrupted"
@@ -80,6 +81,8 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 	type taskListItem struct {
 		task.Task
 		PendingPermissions int `json:"pending_permissions,omitempty"`
+		// PendingQuestions 是等用户回答的提问数（这一轮正在等的和没过时的离线提问，见 questions.go）。
+		PendingQuestions int `json:"pending_questions,omitempty"`
 	}
 	items := make([]taskListItem, len(tasks))
 	for i := range tasks {
@@ -87,6 +90,7 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 		if s.permissions != nil {
 			items[i].PendingPermissions = len(s.permissions.list(tasks[i].ID))
 		}
+		items[i].PendingQuestions = s.questionState().attention(tasks[i].ID)
 	}
 	writeJSON(w, 200, items)
 }
@@ -127,7 +131,7 @@ func (s *Service) getTask(w http.ResponseWriter, r *http.Request) {
 	active := s.taskActive(t.ID)
 	revision := task.TaskPlanRevision(t)
 	// 中断提示是投影时合成的记录，序号依赖完整对话，不能与增量混用。
-	synthetic := t.Status == "running" && !active
+	synthetic := (t.Status == "running" || t.Status == "queued") && !active
 	if skip > 0 && (synthetic || r.URL.Query().Get("plan_revision") != revision) {
 		if t, total, err = s.Store.LoadTaskFrom(t.ID, 0); err != nil {
 			writeLoadError(w, err)
@@ -140,7 +144,7 @@ func (s *Service) getTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t = interruptedTaskProjection(t, active)
 	w.Header().Set("ETag", task.TaskDocumentRevision(t.Document))
-	writeJSON(w, 200, map[string]any{"task": task.TaskProjection(t), "active": active, "queued": s.queuedMessages(t.ID), "resolved_reference": s.Store.ResolveTaskReference(t.FlowReference), "flow_update": s.Store.TaskFlowUpdate(t), "events_from": skip, "events_total": total, "plan_revision": revision})
+	writeJSON(w, 200, map[string]any{"task": task.TaskProjection(t), "active": active, "queued": s.queuedMessages(t.ID), "questions": s.questionList(t.ID), "resolved_reference": s.Store.ResolveTaskReference(t.FlowReference), "flow_update": s.Store.TaskFlowUpdate(t), "events_from": skip, "events_total": total, "plan_revision": revision})
 }
 func (s *Service) saveTaskDocument(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Store.LoadTask(r.PathValue("id"))
@@ -255,8 +259,8 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err)
 		return
 	}
-	if input.PermissionMode == "full" && runtimeID != "codex" {
-		writeError(w, 400, errors.New("full access is only supported by the Codex runtime"))
+	if input.PermissionMode == "full" && !task.SupportsFullAccess(runtimeID) {
+		writeError(w, 400, errors.New("full access is only supported by the Codex, DeepSeek and Grok runtimes"))
 		return
 	}
 	if err := s.validateLocation(input.Device, runtimeID); err != nil {
@@ -365,7 +369,7 @@ func (s *Service) taskMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if *input.Runtime != t.EffectiveRuntime() {
-			writeError(w, 409, errors.New("task runtime is immutable; start a new conversation to change runtime"))
+			writeError(w, 409, errors.New("消息里的运行时和任务当前的运行时不一致，请刷新后重试；切换运行时请在模型菜单里选择"))
 			return
 		}
 	}
@@ -518,6 +522,8 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		NodeIDs        []string `json:"node_ids,omitempty"`
 		PermissionMode string   `json:"permission_mode,omitempty"`
 		Model          *string  `json:"model,omitempty"`
+		// Runtime 随 set_model：和任务当前运行时不同时，在两轮之间切换运行时（见 task.Store.SwitchTaskRuntime）。
+		Runtime *string `json:"runtime,omitempty"`
 		// Effort 随 set_effort 设置思考强度，也可以随 set_model 一起改（新模型不支持原来的强度时清空）。
 		Effort   *string `json:"effort,omitempty"`
 		CheckID  string  `json:"check_id,omitempty"`
@@ -662,17 +668,48 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, errors.New("invalid task model"))
 			return
 		}
-		// 会话属于运行时，对话开始后不能换引擎：远程任务只在推理服务的模型间切换，本机任务只在本机模型间切换。
-		if err := runner.CheckRuntimeModel(t.EffectiveRuntime(), strings.TrimSpace(*input.Model)); err != nil {
+		if input.Effort != nil && !runner.ValidEffort(*input.Effort) {
+			writeError(w, http.StatusBadRequest, errors.New("invalid effort level"))
+			return
+		}
+		model := strings.TrimSpace(*input.Model)
+		// 换到另一个运行时（包括本机运行时和推理服务之间）：原生会话属于各自的运行时，
+		// 所以切换时暂存当前会话，新运行时从自己的会话开始（或续接它之前的会话），由 Milo 补上它没参与的对话。
+		// 执行中拿不到任务锁，走不到这里，所以不会在一轮进行时切换。
+		target := t.EffectiveRuntime()
+		if input.Runtime != nil && strings.TrimSpace(*input.Runtime) != "" {
+			target = strings.TrimSpace(*input.Runtime)
+		}
+		target = runner.TaskRuntimeFor(target, model)
+		if err := runner.CheckRuntimeModel(target, model); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		t.Model = strings.TrimSpace(*input.Model)
-		if input.Effort != nil {
-			if !runner.ValidEffort(*input.Effort) {
-				writeError(w, http.StatusBadRequest, errors.New("invalid effort level"))
+		if target != t.EffectiveRuntime() {
+			if _, err := s.taskProviders(r.Context()).Resolve(target); err != nil {
+				writeError(w, http.StatusBadRequest, err)
 				return
 			}
+			device := ""
+			if t.Workspace != nil {
+				device = t.Workspace.Device
+			}
+			if err := s.validateLocation(device, target); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			effort := ""
+			if input.Effort != nil {
+				effort = *input.Effort
+			}
+			if err := s.Store.SwitchTaskRuntime(t, target, model, effort); err != nil {
+				writeError(w, http.StatusInternalServerError, err)
+				return
+			}
+			break
+		}
+		t.Model = model
+		if input.Effort != nil {
 			t.Effort = *input.Effort
 		}
 	case "set_effort":
@@ -686,8 +723,8 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, errors.New("invalid task permission mode"))
 			return
 		}
-		if input.PermissionMode == "full" && t.EffectiveRuntime() != "codex" {
-			writeError(w, http.StatusBadRequest, errors.New("full access is only supported by the Codex runtime"))
+		if input.PermissionMode == "full" && !task.SupportsFullAccess(t.EffectiveRuntime()) {
+			writeError(w, http.StatusBadRequest, errors.New("full access is only supported by the Codex, DeepSeek and Grok runtimes"))
 			return
 		}
 		t.PermissionMode = input.PermissionMode

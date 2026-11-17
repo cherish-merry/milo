@@ -1,0 +1,74 @@
+/* 问题卡：沿用对话里卡片的纸面层次（16px 圆角、细线、淡阴影），靛蓝只用于选中、进度和主操作。 */
+.task-question-card{margin:20px 0;padding:16px 18px 14px;border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised);box-shadow:var(--milo-shadow-raised);color:var(--milo-text);animation:milo-rise-in var(--milo-motion-enter) var(--milo-ease-out) both;transition:opacity var(--milo-motion-exit) var(--milo-ease-in),translate var(--milo-motion-exit) var(--milo-ease-in),scale var(--milo-motion-exit) var(--milo-ease-in)}
+.task-question-card.is-leaving{opacity:0;translate:0 6px;scale:.98;pointer-events:none}
+.task-question-card.is-stale{background:var(--milo-page)}
+.task-question-card.is-stale .task-question-step{opacity:.7}
+
+.task-question-top{display:flex;align-items:center;gap:8px;min-height:22px;margin-bottom:10px}
+.task-question-eyebrow{color:var(--milo-text-3);font-size:var(--milo-fs-xs);font-weight:500}
+.task-question-tag{padding:1px 8px;border-radius:var(--milo-r-pill);background:var(--milo-accent-soft);color:var(--milo-accent-text);font-size:var(--milo-fs-xs);font-weight:600;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.task-question-progress{display:inline-flex;align-items:center;gap:8px;margin-left:auto;color:var(--milo-text-3);font-size:var(--milo-fs-xs);font-variant-numeric:tabular-nums}
+.task-question-dots{display:inline-flex;gap:4px}
+.task-question-dots i{width:6px;height:6px;border-radius:var(--milo-r-pill);background:var(--milo-fill-strong);transition:width var(--milo-motion-base) var(--milo-ease-out),background var(--milo-motion-base) var(--milo-ease-out)}
+.task-question-dots i.is-done{background:var(--milo-accent-line)}
+.task-question-dots i.is-current{width:16px;background:var(--milo-accent)}
+
+.task-question-note{display:flex;align-items:center;gap:6px;margin:0 0 10px;color:var(--milo-text-3);font-size:var(--milo-fs-xs);line-height:1.5}
+.task-question-note svg{flex:none}
+
+/* 题目区：高度由脚本按内容设定并过渡，切题时新内容按方向滑入。 */
+/* 留 3px 内边距给选项和输入框的聚焦光圈，不被裁掉。 */
+.task-question-stage{box-sizing:content-box;margin:-3px;padding:3px;overflow:hidden;transition:height var(--milo-motion-base) var(--milo-ease-out)}
+.task-question-step{margin:0;padding:0 1px 2px;border:0;min-width:0}
+.task-question-step.is-forward{animation:task-question-in-forward var(--milo-motion-base) var(--milo-ease-out) both}
+.task-question-step.is-back{animation:task-question-in-back var(--milo-motion-base) var(--milo-ease-out) both}
+@keyframes task-question-in-forward{from{opacity:0;translate:24px 0}}
+@keyframes task-question-in-back{from{opacity:0;translate:-24px 0}}
+.task-question-step legend{padding:0;color:var(--milo-text-strong);font-size:var(--milo-fs-lg);font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+.task-question-hint{margin:2px 0 0;color:var(--milo-text-3);font-size:var(--milo-fs-xs)}
+
+.task-question-options{display:grid;gap:6px;margin-top:12px}
+.task-question-option{position:relative;display:flex;align-items:flex-start;gap:12px;padding:11px 14px;border:1px solid var(--milo-line);border-radius:var(--milo-r-md);background:var(--milo-raised);cursor:pointer;transition:background var(--milo-motion-fast) var(--milo-ease-move),border-color var(--milo-motion-fast) var(--milo-ease-move),box-shadow var(--milo-motion-fast) var(--milo-ease-move)}
+.task-question-option:hover{background:var(--milo-fill-hover);border-color:var(--milo-line-strong)}
+.task-question-option:has(input:checked){border-color:var(--milo-accent-line);background:var(--milo-accent-softer)}
+.task-question-option:has(input:focus-visible){box-shadow:var(--milo-ring);border-color:var(--milo-accent-line)}
+fieldset:disabled .task-question-option{cursor:default}
+/* 原生控件保留给键盘和读屏，视觉上换成自绘的圆点/方框。 */
+.task-question-option input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:inherit}
+.task-question-mark{flex:none;display:grid;place-items:center;width:18px;height:18px;margin-top:1px;border:1.5px solid var(--milo-line-strong);border-radius:50%;background:var(--milo-raised);color:var(--milo-on-accent);transition:background var(--milo-motion-fast) var(--milo-ease-move),border-color var(--milo-motion-fast) var(--milo-ease-move),box-shadow var(--milo-motion-fast) var(--milo-ease-move)}
+.task-question-mark svg{opacity:0;scale:.6;transition:opacity var(--milo-motion-fast) var(--milo-ease-out),scale var(--milo-motion-fast) var(--milo-ease-spring)}
+.task-question-option:has(input[type=checkbox]) .task-question-mark{border-radius:5px}
+.task-question-option:has(input[type=radio]:checked) .task-question-mark{border-color:var(--milo-accent);box-shadow:inset 0 0 0 4px var(--milo-raised);background:var(--milo-accent)}
+.task-question-option:has(input[type=checkbox]:checked) .task-question-mark{border-color:var(--milo-accent);background:var(--milo-accent)}
+.task-question-option:has(input:checked) .task-question-mark svg{opacity:1;scale:1}
+.task-question-label{display:grid;gap:2px;min-width:0}
+.task-question-label b{color:var(--milo-text-strong);font-size:var(--milo-fs-md);font-weight:500;line-height:1.45;overflow-wrap:anywhere}
+.task-question-option:has(input:checked) .task-question-label b{font-weight:600}
+.task-question-label small{color:var(--milo-text-2);font-size:var(--milo-fs-xs);line-height:1.5;overflow-wrap:anywhere}
+
+/* 「其他」的输入框：选中时展开，未选中时不可聚焦也不进读屏。 */
+.task-question-other{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows var(--milo-motion-base) var(--milo-ease-out),opacity var(--milo-motion-fast) var(--milo-ease-out),visibility 0s linear var(--milo-motion-base)}
+.task-question-other>div{min-height:0;overflow:hidden;padding:0 1px}
+.task-question-other.is-open{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+.task-question-text{box-sizing:border-box;width:100%;height:40px;margin-top:8px;margin-bottom:2px;padding:8px 12px;border:1px solid var(--milo-line-strong);border-radius:var(--milo-r-sm);background:var(--milo-raised);color:var(--milo-text-strong);font:inherit;font-size:var(--milo-fs-md);transition:border-color var(--milo-motion-fast) var(--milo-ease-move),box-shadow var(--milo-motion-fast) var(--milo-ease-move)}
+.task-question-text::placeholder{color:var(--milo-text-4)}
+.task-question-text:focus{outline:none;border-color:var(--milo-accent);box-shadow:var(--milo-ring)}
+
+.task-question-actions{display:flex;align-items:center;gap:8px;margin-top:14px}
+.task-question-actions button{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:7px 14px;border-radius:var(--milo-r-sm);border:1px solid var(--milo-line-strong);background:var(--milo-raised);color:var(--milo-text);font:inherit;font-size:var(--milo-fs-sm);font-weight:600;cursor:pointer;transition:background var(--milo-motion-fast) var(--milo-ease-move),color var(--milo-motion-fast) var(--milo-ease-move),opacity var(--milo-motion-fast) var(--milo-ease-move)}
+.task-question-actions button:hover:not(:disabled){background:var(--milo-fill-hover)}
+.task-question-actions button:focus-visible{outline:none;box-shadow:var(--milo-ring)}
+.task-question-actions .task-question-submit{min-width:84px;border-color:transparent;background:var(--milo-accent);color:var(--milo-on-accent)}
+.task-question-actions .task-question-submit:hover:not(:disabled){background:var(--milo-accent-hover)}
+.task-question-actions .task-question-submit:active:not(:disabled){background:var(--milo-accent-press)}
+.task-question-actions .task-question-skip{margin-left:auto;border-color:transparent;background:transparent;color:var(--milo-text-3);font-weight:500}
+.task-question-actions .task-question-skip:hover:not(:disabled){color:var(--milo-text)}
+.task-question-actions button:disabled{opacity:.45;cursor:default}
+.task-question-error{margin:8px 0;color:var(--milo-danger);font-size:var(--milo-fs-sm)}
+
+@media(max-width:600px){
+  .task-question-card{padding:14px 14px 12px}
+  .task-question-tag{max-width:45%}
+  .task-question-option{padding:12px}
+  .task-question-actions .task-question-submit{flex:1}
+}

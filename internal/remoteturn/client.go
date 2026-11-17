@@ -190,6 +190,25 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 					}
 					_ = link.send(chanTurn, msgDecision, reply)
 				}()
+			case msgQuestion:
+				var question Question
+				if json.Unmarshal(data, &question) != nil {
+					return
+				}
+				// 和审批一样在单独的协程里等用户回答；这一轮结束（turnCtx）时提问随之撤回。
+				asks.Add(1)
+				go func() {
+					defer asks.Done()
+					reply := Answer{ID: question.ID, Skipped: true}
+					if r.QuestionHandler != nil {
+						answer, err := r.QuestionHandler(turnCtx, question.Request)
+						reply.Answers, reply.Skipped = answer.Answers, answer.Skipped
+						if err != nil {
+							reply.Answers, reply.Skipped, reply.Error = nil, true, err.Error()
+						}
+					}
+					_ = link.send(chanTurn, msgAnswer, reply)
+				}()
 			case msgDone:
 				var result Done
 				if json.Unmarshal(data, &result) == nil {
@@ -203,6 +222,7 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 	}()
 	start := Start{SessionID: r.SessionID, Resume: r.Resume, Model: model, Prompt: r.Prompt, Instructions: r.Instructions, Effort: r.Effort, Images: r.Images, PermissionMode: r.PermissionMode, Locale: r.Locale, Task: r.Task, OutputSchema: r.OutputSchema, Reporting: r.Reporting, RequirementReadiness: r.RequirementReadiness, MaxBudgetUSD: r.MaxBudgetUSD, Workspace: r.Workspace}
 	start.ReadRoots = local.SkillRoots
+	start.Questions = r.QuestionHandler != nil
 	if err = link.send(chanTurn, msgStart, start); err != nil {
 		return runner.AgentResponse{}, errConnectionLost
 	}

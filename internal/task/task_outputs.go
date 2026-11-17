@@ -158,7 +158,10 @@ func (t *Task) outputVersions(id string) []TaskArtifact {
 func storedArtifactBytes(t *Task) int {
 	total := 0
 	for _, artifact := range t.Artifacts {
-		total += len(artifact.Content)
+		// 副本可能已经存成文件（内存里不再有字节），按登记的大小计算。
+		if !artifact.Linked {
+			total += artifact.Size
+		}
 	}
 	return total
 }

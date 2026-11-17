@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Info, LayoutTemplate, Send, X } from 'lucide-react'
 import { useConfirmation } from '../Confirmation'
 import { WorkspacePicker, type TaskWorkspaceDirectory } from './WorkspacePicker'
-import { PermissionModePicker } from './PermissionModePicker'
+import { PermissionModePicker, supportsFullAccess } from './PermissionModePicker'
 import { ModelSelector, useTaskModels } from './ModelSelector'
 import { useTaskRuntimes } from './RuntimeSettings'
 import { automationAPI, automationInput, cronFromSchedule, describeSchedule, formatWhen, scheduleFromCron, weekdayName, weekdayOrder, type Automation, type AutomationInput, type Frequency, type ScheduleDraft } from './automation'
@@ -65,7 +65,7 @@ export function AutomationForm({ zh, automation, template, startWithTemplates, t
     {confirmation}
     <form onSubmit={event => void submit(event)}>
       <header className="automation-dialog-head">
-        <div><h2 id={`${id}-title`}>{automation ? (zh ? '编辑自动化' : 'Edit automation') : (zh ? '新建自动化' : 'New automation')}</h2><p>{zh ? '让 Claude Code 或 Codex 按计划运行 Prompt，也可以只在本机跑脚本。' : 'Run a prompt on a schedule with Claude Code or Codex, or just run a local script.'}</p></div>
+        <div><h2 id={`${id}-title`}>{automation ? (zh ? '编辑自动化' : 'Edit automation') : (zh ? '新建自动化' : 'New automation')}</h2><p>{zh ? '让 Claude Code、Codex、DeepSeek 或 Grok 按计划运行 Prompt，也可以只在本机跑脚本。' : 'Run a prompt on a schedule with Claude Code, Codex, DeepSeek or Grok, or just run a local script.'}</p></div>
         {!automation && <div className="automation-segmented" role="tablist" aria-label={zh ? '创建方式' : 'Start from'}><button type="button" role="tab" aria-selected={tab === 'blank'} onClick={() => setTab('blank')}>{zh ? '空白' : 'Blank'}</button><button type="button" role="tab" aria-selected={tab === 'templates'} onClick={() => setTab('templates')}><LayoutTemplate size={14} aria-hidden="true" />{zh ? '模板' : 'Templates'}</button></div>}
         <button type="button" className="skill-dialog-close" aria-label={zh ? '关闭' : 'Close'} disabled={busy} onClick={() => void leave()}><X size={18} /></button>
       </header>
@@ -107,7 +107,7 @@ export function AutomationForm({ zh, automation, template, startWithTemplates, t
           <footer>
             {bind ? <span className="automation-prompt-note">{zh ? '沿用所绑定任务的目录、运行器和模型' : 'Uses the bound task’s folder, runtime and model'}</span> : <WorkspacePicker value={workspace} choose={value => { setWorkspace(value); setTouched(true) }} locked={false} disabled={busy} zh={zh} />}
             {agent && !bind && <>
-              <ModelSelector zh={zh} runtimes={runtimes} models={models} value={{ runtime, model: input.model }} choose={choice => change({ runtime: choice.runtime, model: choice.model, permission_mode: choice.runtime !== 'codex' && input.permission_mode === 'full' ? 'auto' : input.permission_mode })} disabled={busy} />
+              <ModelSelector zh={zh} runtimes={runtimes} models={models} value={{ runtime, model: input.model }} choose={choice => change({ runtime: choice.runtime, model: choice.model, permission_mode: !supportsFullAccess(choice.runtime) && input.permission_mode === 'full' ? 'auto' : input.permission_mode })} disabled={busy} />
               <PermissionModePicker value={input.permission_mode} choose={permission_mode => change({ permission_mode })} runtime={runtime} locked={false} disabled={busy} zh={zh} />
             </>}
             <button type="submit" className="skill-primary automation-submit" disabled={busy}>{busy ? (zh ? '保存中…' : 'Saving…') : automation ? (zh ? '保存' : 'Save') : (zh ? '创建' : 'Create')}</button>

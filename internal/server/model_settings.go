@@ -18,8 +18,8 @@ func (s *Service) registerModelSettings(mux *http.ServeMux) {
 func (s *Service) getModelSettings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	store := runner.ModelSettingsStore{Root: s.DataDir}
-	values := make([]runner.ModelSettings, 0, 2)
-	for _, runtime := range []string{"claude-code", "codex"} {
+	values := make([]runner.ModelSettings, 0, 4)
+	for _, runtime := range []string{"claude-code", "codex", runner.DeepSeekRuntime, runner.GrokRuntime} {
 		value, err := store.Load(runtime)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, runner.ErrModelSettingsStorage)
@@ -53,5 +53,6 @@ func (s *Service) putModelSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err)
 		return
 	}
+	s.invalidateRuntimes()
 	writeJSON(w, http.StatusOK, value)
 }

@@ -38,9 +38,13 @@ func (f *Store) LocateTaskArtifact(taskID, artifactID string) (LocatedArtifact, 
 	if artifact == nil {
 		return LocatedArtifact{}, os.ErrNotExist
 	}
+	var content []byte
 	if !artifact.Linked {
-		digest := sha256.Sum256(artifact.Content)
-		if len(artifact.Content) != artifact.Size || hex.EncodeToString(digest[:]) != artifact.SHA256 {
+		if content, err = f.ArtifactContent(taskID, *artifact); err != nil {
+			return LocatedArtifact{}, errors.New("captured artifact integrity check failed")
+		}
+		digest := sha256.Sum256(content)
+		if len(content) != artifact.Size || hex.EncodeToString(digest[:]) != artifact.SHA256 {
 			return LocatedArtifact{}, errors.New("captured artifact integrity check failed")
 		}
 	}
@@ -80,7 +84,7 @@ func (f *Store) LocateTaskArtifact(taskID, artifactID string) (LocatedArtifact, 
 	path := filepath.Join(dir, name)
 	// 已写出过同一版本时直接复用；副本只读，避免使用者以为改了它就改了交付物。
 	if existing, err := ex.ReadFile(ctx, path, int64(artifact.Size)+1); err != nil || hex.EncodeToString(sha256Of(existing)) != artifact.SHA256 {
-		if err := ex.WriteFile(ctx, path, artifact.Content, 0o400); err != nil {
+		if err := ex.WriteFile(ctx, path, content, 0o400); err != nil {
 			return LocatedArtifact{}, err
 		}
 	}

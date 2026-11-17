@@ -63,6 +63,12 @@ type AutonomousEvent struct {
 	Steered bool `json:"steered,omitempty"`
 	// Ref 是 steer_read 事件指向的那条追加消息的 seq：Agent 已在这一轮里读到它。
 	Ref int `json:"ref,omitempty"`
+	// Runtime、PreviousRuntime、Model 和 Resumed 随 runtime_switched 记录切换到的运行时、原来的运行时、
+	// 新模型，以及是否续接了这个运行时之前的会话。
+	Runtime         string `json:"runtime,omitempty"`
+	PreviousRuntime string `json:"previous_runtime,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Resumed         bool   `json:"resumed,omitempty"`
 }
 
 // TextList 接受字符串数组，也接受 Agent 偶尔写成的单个字符串，避免一处格式偏差让整份计划无法读取。

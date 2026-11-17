@@ -8,7 +8,7 @@ import { answerText } from '../answerPresentation'
 import { safeEvidence } from '../toolEvidence'
 import type { TaskEvent } from './model'
 import { useRevealedText } from './textReveal'
-import { toolArgument, toolName } from './toolDisplay'
+import { isQuestionTool, toolArgument, toolName } from './toolDisplay'
 import './task-activity.css'
 
 const protocolKeys = ['milestones', 'evidence_ids', 'continue']
@@ -83,7 +83,8 @@ function applyTool(tools: Map<string, Operation>, p: NonNullable<TaskEvent['prog
     id: p.ToolUseID, tool: p.Tool || previous?.tool || '',
     summary: beat || resolved ? previous?.summary || p.Summary : p.Summary || previous?.summary,
     input: beat ? previous?.input : resolved ? p.InputEvidence || previous?.input : p.Detail || previous?.input,
-    detail: resolved ? p.Detail || p.Summary : previous?.detail,
+    // 拒绝事件常常不带说明：保留前面工具结果里的原始错误，不被空说明覆盖。
+    detail: resolved ? p.Detail || p.Summary || previous?.detail : previous?.detail,
     resolved: resolved || previous?.resolved || false,
     denied: p.Kind === 'denied' || previous?.denied,
     elapsed: beat ? Number(beat[1]) : previous?.elapsed,
@@ -202,7 +203,7 @@ function ActivityTool({ tool, active, zh, cwd }: { tool: Operation; active: bool
   return <div className={`activity-tool is-${state}`}>
     <button type="button" className="activity-line" aria-expanded={open} title={tool.tool} onClick={() => setOpen(!open)}>
       <span className="activity-dot" aria-hidden="true" />
-      <b>{toolName(tool.tool)}</b>
+      <b>{toolName(tool.tool, zh)}</b>
       {arg && <span className="activity-arg">{safeEvidence(arg)}</span>}
       {running && (tool.elapsed || 0) >= 5 && <span className="activity-meta">{duration((tool.elapsed || 0) * 1000, zh)}</span>}
       {tool.status === 'error' && <span className="activity-tag is-danger">{tool.denied ? (zh ? '已拒绝' : 'Denied') : (zh ? '失败' : 'Failed')}</span>}
@@ -212,7 +213,7 @@ function ActivityTool({ tool, active, zh, cwd }: { tool: Operation; active: bool
     {open && <div className="activity-evidence">
       {tool.input && <><small>{zh ? '参数 / 操作' : 'Arguments / operation'}</small><pre>{safeEvidence(tool.input)}</pre></>}
       {tool.detail && <><small>{zh ? '结果' : 'Result'}</small><pre>{safeEvidence(tool.detail)}</pre></>}
-      {!tool.resolved && <p className="muted">{running ? (zh ? '等待工具结果' : 'Waiting for tool result') : (zh ? '未记录结果' : 'No result recorded')}</p>}
+      {!tool.resolved && <p className="muted">{running ? (isQuestionTool(tool.tool) ? (zh ? '等待你在问题卡上回答' : 'Waiting for your answer on the question card') : zh ? '等待工具结果' : 'Waiting for tool result') : (zh ? '未记录结果' : 'No result recorded')}</p>}
     </div>}
   </div>
 }
@@ -310,7 +311,7 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
   let primary: string, arg = ''
   if (working) {
     if (retrying) primary = retrying
-    else if (runningTool) { primary = toolName(runningTool.tool); arg = toolArgument(runningTool.tool, runningTool.input, runningTool.summary, cwd) }
+    else if (runningTool) { primary = isQuestionTool(runningTool.tool) ? (zh ? '等待你回答' : 'Waiting for your answer') : toolName(runningTool.tool, zh); arg = toolArgument(runningTool.tool, runningTool.input, runningTool.summary, cwd) }
     else if (waitingAgents.length) { primary = zh ? `等待 ${waitingAgents.length} 个子 Agent` : `Waiting for ${waitingAgents.length} subagent${waitingAgents.length > 1 ? 's' : ''}`; arg = waitingAgents.map(([, agent]) => agent.description).filter(Boolean).join(' · ') }
     else primary = tail?.kind === 'thought' ? (zh ? '思考中…' : 'Thinking…') : (zh ? '处理中…' : 'Working…')
   } else if (cancelled) primary = zh ? `已停止 · ${toolList.length} 步操作` : `Stopped · ${toolList.length} steps`
@@ -376,6 +377,10 @@ export function taskTranscript(events: TaskEvent[], status?: string, updatedAt?:
     } else if (event.kind === 'user' || event.kind === 'scheduled' || event.kind === 'proposal' || event.kind === 'failed') {
       const text = event.kind === 'user' || event.kind === 'scheduled' ? event.text : conversationText(activitySummary(event.text || event.proposal?.text || '', false))
       rows.push(text === event.text ? event : { ...event, text })
+      group = undefined
+    } else if (event.kind === 'runtime_switched' || event.kind === 'queued') {
+      // 运行时切换、排队等执行名额是对话里的一条分隔提示，不并入执行过程。
+      rows.push(event)
       group = undefined
     } else if (event.kind === 'step' || event.kind === 'changes') {
       // 成果轮次的分隔与代码变更是独立行，不并入执行过程。

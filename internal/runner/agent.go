@@ -68,6 +68,9 @@ type AgentRequest struct {
 	Observe              func(AgentProgress)
 	// PermissionHandler 接收提供方真实审批请求；仅本次 task/session 有效。
 	PermissionHandler ProviderPermissionHandler
+	// QuestionHandler 接收运行器自带的提问（AskUserQuestion、requestUserInput）；为空时保持原行为：
+	// Claude 不开放提问工具，Codex 的提问回空答案。只在有 PermissionHandler 的交互通道上生效。
+	QuestionHandler ProviderQuestionHandler
 	// Tools 非空时不用运行器自带的文件和命令工具，改用转发回用户本机执行的工具（推理服务器上使用）。
 	Tools *ProxiedTools
 	// Gateway 非空时模型调用经推理服务器的模型网关发出（推理服务器上使用）。
@@ -119,7 +122,7 @@ var proxiedReadTools = []string{proxiedToolPrefix + "Read", proxiedToolPrefix + 
 // claudeToolArgs 返回工具相关参数和运行器的工作目录。
 func claudeToolArgs(r AgentRequest) ([]string, string, error) {
 	if r.Tools == nil {
-		return []string{"--tools", "Read,Glob,Grep,Bash,Write,Edit,Skill,Agent"}, r.Workspace, nil
+		return []string{"--tools", "Read,Glob,Grep,Bash,Write,Edit,Skill,Agent" + claudeQuestionTool(r)}, r.Workspace, nil
 	}
 	if r.Tools.MCPURL == "" || !filepath.IsAbs(r.Tools.HostDir) {
 		return nil, "", errors.New("proxied tools require a bridge URL and host directory")
@@ -131,7 +134,7 @@ func claudeToolArgs(r AgentRequest) ([]string, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	return []string{"--tools", "Skill,Agent", "--mcp-config", string(config), "--allowedTools", strings.Join(proxiedReadTools, ",")}, r.Tools.HostDir, nil
+	return []string{"--tools", "Skill,Agent" + claudeQuestionTool(r), "--mcp-config", string(config), "--allowedTools", strings.Join(proxiedReadTools, ",")}, r.Tools.HostDir, nil
 }
 
 type AgentResponse struct {
@@ -692,7 +695,7 @@ func summarizeToolUse(name string, input json.RawMessage) string {
 	var detail string
 	switch name {
 	case "Read", "Write", "Edit":
-		detail = first("file_path")
+		detail = first("file_path", "target_file")
 	case "Bash":
 		detail = first("command", "description")
 	case "Glob", "Grep":
@@ -872,7 +875,7 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 	}
 	if r.PermissionHandler != nil {
 		if duplex, ok := runner.(DuplexProcessRunner); ok {
-			response, stderr, err := invokeClaudePermission(ctx, duplex, binary, args, cwd, r.SessionID, r.Prompt, r.PermissionMode, r.Images, r.Observe, r.PermissionHandler, r.Inbox)
+			response, stderr, err := invokeClaudePermission(ctx, duplex, binary, args, cwd, r.SessionID, r.Prompt, r.PermissionMode, r.Images, r.Observe, r.PermissionHandler, r.Inbox, r.QuestionHandler)
 			if response.SessionID != "" && response.SessionID != r.SessionID {
 				return AgentResponse{}, errors.New("claude returned unexpected session")
 			}

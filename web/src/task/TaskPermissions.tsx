@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../api'
 import { taskAPI, type PermissionDecision, type TaskPermission } from './api'
+import { subscribeTaskStream, taskStreamConnected } from './taskStream'
 
 const permissionInstance = (permission: TaskPermission) => `${permission.id}:${permission.created_at}`
 
@@ -19,19 +20,31 @@ export function TaskPermissions({ taskID, active, zh }: { taskID: string; active
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const abort = new AbortController()
+    let inflight = false, again = false
+    // 有推送连接时待审批操作一变化就取，定时轮询放慢到 5s 兜底；没有推送时与以前一样每 750ms 取一次。
     async function poll() {
+      if (inflight) { again = true; return }
+      inflight = true
+      if (timer) clearTimeout(timer)
       try {
         const rows = await taskAPI.permissions(taskID, locale, abort.signal)
         if (!cancelled) { setPending(rows.filter(row => !dismissed.current.has(permissionInstance(row)))); setPollError('') }
       } catch (e) {
         if (!cancelled) { setPending([]); setPollError(zh ? '无法获取待授权操作，未授予任何权限。正在重试。' : 'Unable to load pending operations. No permission granted. Retrying.') }
       } finally {
-        if (!cancelled && active) timer = setTimeout(poll, 750)
+        inflight = false
+        if (!cancelled && active) {
+          if (again) { again = false; void poll() }
+          else timer = setTimeout(poll, taskStreamConnected() ? 5000 : 750)
+        }
       }
     }
+    const unsubscribe = active ? subscribeTaskStream(event => {
+      if (event.kind === 'resync' || event.kind === 'permissions' && event.id === taskID) void poll()
+    }) : undefined
     if (active) void poll()
     else setPending([])
-    return () => { cancelled = true; mounted.current = false; abort.abort(); if (timer) clearTimeout(timer) }
+    return () => { cancelled = true; mounted.current = false; abort.abort(); if (timer) clearTimeout(timer); unsubscribe?.() }
   }, [taskID, locale, active, zh])
   async function answer(permission: TaskPermission, decision: PermissionDecision) {
     const instance = permissionInstance(permission)

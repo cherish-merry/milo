@@ -29,15 +29,18 @@ func (s *Service) runTaskScheduler() {
 // use the same path. Missed intervals collapse into one due execution. Every
 // write happens under the task's execution lease on a freshly loaded record, so
 // the scheduler never overwrites a running turn's snapshot.
+//
+// 扫描只读每个任务 task.json 里的调度字段并按文件身份缓存（ListTaskSchedules），不再完整载入任务和事件；
+// 真正启动或修改计划时仍在租约内重新载入完整记录。
 func (s *Service) reconcileTaskSchedules() {
-	tasks, err := s.Store.ListTasks()
+	tasks, err := s.Store.ListTaskSchedules()
 	if err != nil {
 		return
 	}
 	now := s.Now().UTC()
 	for i := range tasks {
 		t := &tasks[i]
-		if t.Archived || s.taskActive(t.ID) {
+		if t.Archived || len(t.Schedules) == 0 || s.taskActive(t.ID) {
 			continue
 		}
 		for _, schedule := range t.Schedules {

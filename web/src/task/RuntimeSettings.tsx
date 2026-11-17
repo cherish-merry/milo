@@ -32,7 +32,8 @@ export function useTaskRuntimes() {
   const [refreshIndex, setRefreshIndex] = useState(0)
   useEffect(() => {
     const abort = new AbortController(); setLoading(true); setError('')
-    request<{ runtimes: RuntimeInfo[] }>('/api/runtimes', { signal: abort.signal }).then(value => { if (!Array.isArray(value?.runtimes)) throw new Error('invalid discovery response'); if (!abort.signal.aborted) setRuntimes(value.runtimes) }).catch(() => { if (!abort.signal.aborted) { setRuntimes([]); setError('discovery_failed') } }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
+    // 首次加载用后端缓存的探测结果；用户点刷新时带 refresh=1 让后端重新探测本地 CLI。
+    request<{ runtimes: RuntimeInfo[] }>(refreshIndex > 0 ? '/api/runtimes?refresh=1' : '/api/runtimes', { signal: abort.signal }).then(value => { if (!Array.isArray(value?.runtimes)) throw new Error('invalid discovery response'); if (!abort.signal.aborted) setRuntimes(value.runtimes) }).catch(() => { if (!abort.signal.aborted) { setRuntimes([]); setError('discovery_failed') } }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
     return () => abort.abort()
   }, [refreshIndex])
   function choose(value: string) { setDraft(value); save(draftKey, value) }

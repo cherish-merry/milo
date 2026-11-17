@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronDown, Cloud, LayoutGrid, Monitor, Pencil, RefreshCw, Search } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Monitor, Pencil, RefreshCw, Search, type LucideIcon } from 'lucide-react'
 import { request } from '../api'
 import { isWindows } from '../platform'
 import { ModelSettingsDialog, type ModelConfig, type Runtime } from './ModelSettings'
-import { useDiscoveredModels, type DiscoveredModel } from './useDiscoveredModels'
+import { invalidateDiscoveredModels, modelConfigKey, temporaryScope, useDiscoveredModels, type DiscoveredModel, type DiscoveryScope } from './useDiscoveredModels'
 import { InferenceServiceDialog, isServiceModel, serviceRuntime, useServiceModels, type ServiceModel } from './InferenceService'
 import { runtimeReason, type RuntimeController, type RuntimeInfo } from './RuntimeSettings'
 import { EffortPicker } from './EffortPicker'
@@ -17,13 +17,13 @@ const emptyConfig = (runtime: string): ModelConfig => ({ runtime: runtime as Run
 
 // 新任务按运行时各记一个模型草稿，并读取各运行时的自定义连接。
 export function useTaskModels() {
-  const [configs, setConfigs] = useState<ModelConfig[]>([])
+  const [configs, setConfigs] = useState<ModelConfig[]>([]), [loaded, setLoaded] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({}), [efforts, setEfforts] = useState<Record<string, string>>({})
   useEffect(() => {
     const abort = new AbortController()
     const timer = window.setTimeout(() => request<{ runtimes: ModelConfig[] }>('/api/model-settings', { signal: abort.signal }).then(value => {
       if (!abort.signal.aborted && Array.isArray(value.runtimes)) setConfigs(value.runtimes)
-    }).catch(() => {}), 0)
+    }).catch(() => {}).finally(() => { if (!abort.signal.aborted) setLoaded(true) }), 0)
     return () => { window.clearTimeout(timer); abort.abort() }
   }, [])
   function value(runtime: string) { return drafts[runtime] ?? stored(draftKey(runtime)) }
@@ -38,8 +38,10 @@ export function useTaskModels() {
     setEfforts(current => ({ ...current, [runtime]: value }))
     store(effortKey(runtime), value)
   }
-  function save(config: ModelConfig) { setConfigs(items => [...items.filter(item => item.runtime !== config.runtime), config]) }
-  return { configs, value, choose, effort, chooseEffort, save }
+  // 保存了新的连接设置（包括只换了密钥）：这个运行时的模型目录作废，下次显示时重新读取。
+  function save(config: ModelConfig) { setConfigs(items => [...items.filter(item => item.runtime !== config.runtime), config]); invalidateDiscoveredModels(config.runtime) }
+  // loaded：连接设置已读到（或读取失败）。在此之前不识别模型，免得配置一到缓存键就变、同一目录读两遍。
+  return { configs, loaded, value, choose, effort, chooseEffort, save }
 }
 export type ModelController = ReturnType<typeof useTaskModels>
 
@@ -47,10 +49,9 @@ export type ModelController = ReturnType<typeof useTaskModels>
 // 本机模型属于各自的运行时，用的是该运行时 CLI 的登录或自定义连接。
 // effort 只在需要随模型一起改时给出：新模型不支持当前思考强度时为空串。
 export type ModelChoice = { runtime: string; model: string; effort?: string }
-type Source = 'all' | 'service' | 'local'
 type Discovered = ReturnType<typeof useDiscoveredModels>
 
-const fallbackName = (id: string) => id === 'codex' ? 'Codex' : id === 'claude-code' ? 'Claude Code' : id
+export const fallbackName = (id: string) => id === 'codex' ? 'Codex' : id === 'claude-code' ? 'Claude Code' : id === 'deepseek' ? 'DeepSeek' : id === 'grok' ? 'Grok' : id === 'remote' ? 'Milo 推理服务' : id
 
 function formatWindow(tokens?: number) {
   if (!tokens) return ''
@@ -73,32 +74,84 @@ function localSelected(value: ModelChoice, runtime: string, model: DiscoveredMod
   return value.model ? value.model === model.value || value.model === model.resolved_model : model.value === defaultModel
 }
 
-type RowProps = { id: string; name: string; selected: boolean; onSelect: () => void; model?: ServiceModel; note?: string; warning?: string; zh: boolean }
-function ModelRow({ id, name, selected, onSelect, model, note, warning, zh }: RowProps) {
+
+// 行默认只占一行：模型名和价格档。说明只在选中的行展开，其余行的说明放进悬停提示和朗读描述，列表更紧凑。
+// detail 是始终显示的第二行（搜索结果里标出所属运行时）；recent 标出这个运行时上次用的模型。
+type RowProps = { id: string; name: string; selected: boolean; onSelect: () => void; model?: ServiceModel; note?: string; detail?: string; recent?: boolean; warning?: string; zh: boolean }
+function ModelRow({ id, name, selected, onSelect, model, note, detail, recent, warning, zh }: RowProps) {
+  const description = model?.description || note
   // 可访问名称只用模型名，价格档、说明和窗口作为描述朗读。warning 表示这个模型现在无法运行，行不可选。
-  return <button type="button" className="model-row" aria-pressed={selected} aria-label={name} aria-describedby={id} title={warning ? `${name} · ${warning}` : name} disabled={!!warning} onClick={onSelect}>
+  return <button type="button" className="model-row" data-nav="" data-recent={recent || undefined} aria-pressed={selected} aria-label={name} aria-describedby={id} title={[name, warning || description].filter(Boolean).join(' · ')} disabled={!!warning} onClick={onSelect}>
     <span className="model-row-main">
       <span className="model-row-title"><b>{name}</b>{model?.price && <span className="model-row-price" aria-hidden="true">{model.price}</span>}</span>
-      {warning ? <small className="model-row-warning"><AlertTriangle size={12} aria-hidden="true" />{warning}</small> : (model?.description || note) && <small>{model?.description || note}</small>}
-      <span id={id} hidden>{[warning, model?.price && (zh ? `价格档 ${model.price.length}` : `Price tier ${model.price.length}`), model?.description || note, model?.context_window && (zh ? `上下文 ${formatWindow(model.context_window)}` : `${formatWindow(model.context_window)} context`)].filter(Boolean).join('，')}</span>
+      {warning ? <small className="model-row-warning"><AlertTriangle size={12} aria-hidden="true" />{warning}</small> : detail ? <small>{detail}</small> : selected && description ? <small>{description}</small> : null}
+      <span id={id} hidden>{[warning, detail, model?.price && (zh ? `价格档 ${model.price.length}` : `Price tier ${model.price.length}`), description, model?.context_window && (zh ? `上下文 ${formatWindow(model.context_window)}` : `${formatWindow(model.context_window)} context`), recent && !selected && (zh ? '上次使用' : 'Last used')].filter(Boolean).join('，')}</span>
     </span>
-    <span className="model-row-meta">{model?.context_window ? <span title={zh ? '上下文窗口' : 'Context window'}>{formatWindow(model.context_window)}</span> : null}{selected && <Check size={16} aria-label={zh ? '已选择' : 'Selected'} />}</span>
+    <span className="model-row-meta">{recent && !selected && <span className="model-row-recent" aria-hidden="true">{zh ? '上次使用' : 'Last used'}</span>}{model?.context_window ? <span title={zh ? '上下文窗口' : 'Context window'}>{formatWindow(model.context_window)}</span> : null}{selected && <Check size={16} aria-label={zh ? '已选择' : 'Selected'} />}</span>
   </button>
 }
 
-function Section({ title, label, actions, children }: { title: string; label: string; actions?: ReactNode; children: ReactNode }) {
-  return <section aria-label={label}><h3><span>{title}</span>{actions && <span className="model-section-actions">{actions}</span>}</h3>{children}</section>
+// 第一级的一行：一个运行时，第二行是它当前（或上次）用的模型，或者它不可用的原因。
+// direct 表示这个运行时只有一个可选模型，点一下直接选中，不再进入第二级。
+type RuntimeRowProps = { id: string; icon: LucideIcon; title: string; label: string; detail: string; warning?: boolean; active: boolean; direct: boolean; onOpen: () => void; zh: boolean }
+function RuntimeRow({ id, icon: Icon, title, label, detail, warning, active, direct, onOpen, zh }: RuntimeRowProps) {
+  return <button type="button" className="model-row model-runtime-row" data-nav="" data-runtime="" aria-pressed={active} aria-label={label} aria-describedby={id} title={`${title} · ${detail}`} onClick={onOpen}>
+    <Icon className="model-runtime-icon" size={16} aria-hidden="true" />
+    <span className="model-row-main">
+      <span className="model-row-title"><b>{title}</b></span>
+      <small id={id} className={warning ? 'model-row-warning' : undefined}>{warning && <AlertTriangle size={12} aria-hidden="true" />}{detail}</small>
+    </span>
+    <span className="model-row-meta">{direct ? active && <Check size={16} aria-label={zh ? '已选择' : 'Selected'} /> : <ChevronRight className="model-runtime-chevron" size={16} aria-hidden="true" />}</span>
+  </button>
 }
 
-// 一个本机运行时的模型：各自识别，状态（未安装、未登录、版本不兼容）就地说明。
-function RuntimeSection({ info, value, select, query, task, locked, lockNote, shared, configure, configKey, taskID, workspaceID, zh, refreshRuntimes, runtimesLoading }: { info: RuntimeInfo; value: ModelChoice; select: (choice: ModelChoice, efforts?: string[]) => void; query: string; task: boolean; locked: boolean; lockNote: string; shared?: Discovered; configure: () => void; configKey: string; taskID?: string; workspaceID?: string; zh: boolean; refreshRuntimes: () => void; runtimesLoading: boolean }) {
-  const base = useId()
+// 第二级的标题：返回第一级的箭头、运行时名称，以及这个运行时的刷新、配置操作。
+function LevelHeader({ title, back, actions, zh }: { title: string; back: () => void; actions?: ReactNode; zh: boolean }) {
+  return <header className="model-level-header">
+    <button type="button" className="model-level-back" aria-label={zh ? '返回运行时列表' : 'Back to runtimes'} title={zh ? '返回' : 'Back'} onClick={back}><ChevronLeft size={16} aria-hidden="true" /></button>
+    <h3>{title}</h3>
+    {actions && <span className="model-section-actions">{actions}</span>}
+  </header>
+}
+
+const modelCount = (count: number, zh: boolean) => zh ? `${count} 个模型` : `${count} ${count === 1 ? 'model' : 'models'}`
+const loadingCount = (zh: boolean) => zh ? '正在读取…' : 'Loading…'
+const noMatch = (zh: boolean) => <p className="model-catalog-note model-search-empty">{zh ? '没有匹配的模型' : 'No matching models'}</p>
+
+// 一个本机运行时的模型目录：各自识别；当前运行时的识别结果（shared）与按钮共用，不重复启动 CLI。
+type LocalProps = { info: RuntimeInfo; discovery: DiscoveryScope | undefined; configKey: string; locked: boolean; shared?: Discovered }
+function useRuntimeModels({ info, discovery, configKey, locked, shared }: LocalProps) {
   const ready = info.available && info.task_capable
-  const own = useDiscoveredModels(info.id, taskID, workspaceID, configKey, ready && !locked && !shared)
-  const list = shared || own
-  const rows = list.models.filter(model => !query || [model.display_name, model.value, model.resolved_model].some(field => field?.toLowerCase().includes(query)))
-  const missing = !isServiceModel(value.model) && value.runtime === info.id && !!value.model && !list.loading && !list.models.some(model => localSelected(value, info.id, model, list.defaultModel))
-  const name = info.name || fallbackName(info.id)
+  const own = useDiscoveredModels(info.id, discovery, configKey, !!discovery && ready && !locked && !shared)
+  return { ready, list: shared || own, name: info.name || fallbackName(info.id) }
+}
+// remembered 是这个运行时上次选的模型（新任务的草稿）；空串表示一直用默认模型。
+const rememberedModel = (model: DiscoveredModel, remembered: string, defaultModel: string) => remembered ? model.value === remembered || model.resolved_model === remembered : model.value === defaultModel
+
+// 第一级：本机运行时一行，状态（未安装、未登录、版本不兼容）就地说明。
+function LocalRuntimeEntry(props: LocalProps & { value: ModelChoice; lockNote: string; open: (runtime: string) => void; select: (choice: ModelChoice, efforts?: string[]) => void; zh: boolean }) {
+  const { info, value, locked, lockNote, open, select, discovery, zh } = props
+  const base = useId()
+  const { ready, list, name } = useRuntimeModels(props)
+  const active = !isServiceModel(value.model) && value.runtime === info.id
+  // 第二行统一显示模型数；目录还没读到时显示中性的占位，不可用、读取失败时就地说明原因。
+  const reason = locked ? lockNote : !ready ? runtimeReason(info, zh) : list.failed ? (zh ? '无法读取本地模型，进入后可刷新重试' : 'Could not read local models. Open to refresh.') : ''
+  const env = !reason && list.missingEnv && list.models.some(model => unavailable(model, list.missingEnv)) ? missingEnvNote(list.missingEnv, zh) : ''
+  const detail = reason || (list.loading || !discovery ? loadingCount(zh) : [modelCount(list.models.length, zh), env].filter(Boolean).join(' · '))
+  const only = list.models.length === 1 ? list.models[0] : undefined
+  const missing = active && !!value.model && !list.models.some(model => localSelected(value, info.id, model, list.defaultModel))
+  const direct = !!only && ready && !locked && !list.loading && !list.failed && !missing && !unavailable(only, list.missingEnv)
+  return <RuntimeRow id={`${base}-detail`} icon={Monitor} title={`${name} · ${zh ? '本机' : 'local'}`} label={zh ? `${name}（本机）` : `${name} on this computer`} detail={detail} warning={(!locked && !ready) || list.failed || !!env} active={active} direct={direct} zh={zh}
+    onOpen={() => { if (direct && only) select({ runtime: info.id, model: only.value }, only.efforts ?? []); else open(info.id) }} />
+}
+
+// 第二级：一个本机运行时的全部模型。
+function LocalRuntimeModels(props: LocalProps & { value: ModelChoice; remembered: string; select: (choice: ModelChoice, efforts?: string[]) => void; task: boolean; lockNote: string; configure: () => void; back: () => void; zh: boolean; refreshRuntimes: () => void; runtimesLoading: boolean }) {
+  const { info, value, remembered, select, task, locked, lockNote, configure, back, zh, refreshRuntimes, runtimesLoading } = props
+  const base = useId()
+  const { ready, list, name } = useRuntimeModels(props)
+  const active = !isServiceModel(value.model) && value.runtime === info.id
+  const missing = active && !!value.model && !list.loading && !list.models.some(model => localSelected(value, info.id, model, list.defaultModel))
   // 每行都标出用哪条连接（本机配置或 Milo 自定义连接），各运行时一致，避免误以为同一份凭据。
   const custom = list.models.some(model => model.connection === 'custom')
   const connectionLabel = (model: DiscoveredModel) => !model.connection ? undefined : model.connection === 'custom' ? (zh ? 'Milo 自定义连接' : 'Milo custom connection') : (zh ? `本机 ${name} 配置` : `${name}'s own config`)
@@ -108,30 +161,49 @@ function RuntimeSection({ info, value, select, query, task, locked, lockNote, sh
     {!task && ready && <button type="button" aria-label={zh ? `配置 ${name} 自定义模型` : `Configure a custom ${name} model`} title={zh ? '配置自定义模型' : 'Configure custom model'} onClick={configure}><Pencil size={13} /></button>}
     <button type="button" aria-label={zh ? `刷新 ${name} 模型` : `Refresh ${name} models`} title={zh ? '刷新' : 'Refresh'} disabled={list.loading || runtimesLoading} onClick={() => { if (ready) list.refresh(); else refreshRuntimes() }}><RefreshCw size={13} /></button>
   </>
-  return <Section title={`${name} · ${zh ? '本机' : 'local'}`} label={zh ? `${name}（本机）` : `${name} on this computer`} actions={actions}>
+  // 新任务里切到别的运行时时，标出上次在那里选的模型（没选过就不标）。
+  const recent = (model: DiscoveredModel) => !task && !active && !!remembered && rememberedModel(model, remembered, list.defaultModel)
+  return <section aria-label={zh ? `${name}（本机）` : `${name} on this computer`}>
+    <LevelHeader title={`${name} · ${zh ? '本机' : 'local'}`} back={back} actions={actions} zh={zh} />
     {locked ? <p className="model-catalog-note">{lockNote}</p>
-      : !ready ? <p className="model-catalog-note">{runtimeReason(info, zh)}</p>
+      : !ready ? <p className="model-catalog-note model-catalog-warning"><AlertTriangle size={14} aria-hidden="true" /><span>{runtimeReason(info, zh)}</span></p>
       : list.loading ? <p className="model-catalog-note" role="status">{zh ? '正在读取本地模型…' : 'Reading local models…'}</p>
       : list.failed ? <p className="model-catalog-note" role="alert">{zh ? '无法读取本地模型，请刷新重试。当前选择未改变。' : 'Could not read local models. Refresh to retry. Your selection is unchanged.'}</p>
       : <>
         {list.missingEnv && <p className="model-catalog-note model-catalog-warning" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>{zh ? `本机 ${name} 配置要求环境变量 ${list.missingEnv}，Milo 后端环境和登录 shell 里都没有，走本机配置的模型暂不可用。${fix}${custom ? '，或改用 Milo 自定义连接的模型' : ''}。` : `${name}'s own config needs the environment variable ${list.missingEnv}, which is in neither Milo's environment nor your login shell, so models on that config can't run. ${fix}${custom ? ', or use a model on the Milo custom connection' : ''}.`}</span></p>}
         {missing && <ModelRow id={`${base}-missing`} name={value.model} selected onSelect={() => select(value)} note={zh ? '当前模型 · 未在本次列表中发现' : 'Current model · not found in this list'} zh={zh} />}
-        {rows.map((model, index) => <ModelRow key={model.value} id={`${base}-${index}`} name={localModelName(model)} selected={localSelected(value, info.id, model, list.defaultModel)} onSelect={() => select({ runtime: info.id, model: model.value }, model.efforts ?? [])} note={rowNote(model)} warning={unavailable(model, list.missingEnv) ? missingEnvNote(list.missingEnv, zh) : undefined} zh={zh} />)}
-        {query && !rows.length && <p className="model-catalog-note">{zh ? '没有匹配的模型' : 'No matching models'}</p>}
+        {list.models.map((model, index) => <ModelRow key={model.value} id={`${base}-${index}`} name={localModelName(model)} selected={localSelected(value, info.id, model, list.defaultModel)} recent={recent(model)} onSelect={() => select({ runtime: info.id, model: model.value }, model.efforts ?? [])} note={rowNote(model)} warning={unavailable(model, list.missingEnv) ? missingEnvNote(list.missingEnv, zh) : undefined} zh={zh} />)}
       </>}
-  </Section>
+  </section>
 }
 
-export function ModelSelector({ zh, runtimes, models, value, choose, effort, task = false, active = false, disabled, taskID, workspaceID }: { zh: boolean; runtimes: RuntimeController; models: ModelController; value: ModelChoice; choose: (choice: ModelChoice) => void; effort?: { value: string; choose: (effort: string) => void }; task?: boolean; active?: boolean; disabled: boolean; taskID?: string; workspaceID?: string }) {
+// 搜索结果：这个本机运行时里匹配的模型，每行标出所属运行时；没有匹配就不占位。
+function LocalRuntimeSearch(props: LocalProps & { value: ModelChoice; query: string; select: (choice: ModelChoice, efforts?: string[]) => void; zh: boolean }) {
+  const { info, value, query, select, locked, zh } = props
+  const base = useId()
+  const { ready, list, name } = useRuntimeModels(props)
+  if (locked || !ready || list.failed) return null
+  const label = `${name} · ${zh ? '本机' : 'local'}`
+  if (list.loading) return <p className="model-catalog-note" role="status">{zh ? `正在读取 ${name} 的模型…` : `Reading ${name} models…`}</p>
+  const rows = list.models.filter(model => [model.display_name, model.value, model.resolved_model].some(field => field?.toLowerCase().includes(query)))
+  return <>{rows.map((model, index) => <ModelRow key={model.value} id={`${base}-${index}`} name={localModelName(model)} detail={label} selected={localSelected(value, info.id, model, list.defaultModel)} onSelect={() => select({ runtime: info.id, model: model.value }, model.efforts ?? [])} warning={unavailable(model, list.missingEnv) ? missingEnvNote(list.missingEnv, zh) : undefined} zh={zh} />)}</>
+}
+
+type Motion = 'none' | 'forward' | 'back' | 'fade'
+
+// 两级选择：第一级列运行时，第二级列这个运行时的模型；打开时直接停在当前运行时的模型列表。搜索跨所有运行时。
+export function ModelSelector({ zh, runtimes, models, value, choose, effort, task = false, active = false, disabled, discovery = temporaryScope }: { zh: boolean; runtimes: RuntimeController; models: ModelController; value: ModelChoice; choose: (choice: ModelChoice) => void; effort?: { value: string; choose: (effort: string) => void }; task?: boolean; active?: boolean; disabled: boolean; discovery?: DiscoveryScope }) {
   const [open, setOpen] = useState(false), [connecting, setConnecting] = useState(false), [editing, setEditing] = useState('')
-  const [source, setSource] = useState<Source>('all'), [query, setQuery] = useState('')
-  const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), base = useId()
+  const [query, setQuery] = useState(''), [view, setView] = useState(''), [motion, setMotion] = useState<Motion>('none'), [height, setHeight] = useState<number>()
+  const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), level = useRef<HTMLDivElement>(null), focusRows = useRef(false), keyboard = useRef(false), base = useId()
   const service = useServiceModels()
   const usingService = isServiceModel(value.model)
-  const configKey = (id: string) => { const config = models.configs.find(item => item.runtime === id); return JSON.stringify([config?.provider, config?.base_url, config?.model]) }
+  const configKey = (id: string) => modelConfigKey(models.configs.find(item => item.runtime === id))
+  // 连接设置读到之前不识别模型（见 useTaskModels 的 loaded）。
+  const scope = models.loaded ? discovery : undefined
   // 当前本机运行时的模型识别同时供按钮名称和菜单使用，不重复启动 CLI。
   const currentInfo = runtimes.runtimes.find(item => item.id === value.runtime)
-  const current = useDiscoveredModels(value.runtime, taskID, workspaceID, configKey(value.runtime), !usingService && !!currentInfo?.available && !!currentInfo.task_capable)
+  const current = useDiscoveredModels(value.runtime, scope, configKey(value.runtime), !!scope && !usingService && !!currentInfo?.available && !!currentInfo.task_capable)
   const serviceSelection = usingService ? service.models.find(model => model.value === value.model) : undefined
   const localSelection = usingService ? undefined : current.models.find(model => localSelected(value, value.runtime, model, current.defaultModel))
   const label = usingService ? serviceSelection?.display_name || value.model.slice('service:'.length) : (localSelection && localModelName(localSelection)) || value.model || (zh ? '默认模型' : 'Default model')
@@ -139,54 +211,126 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, tas
   const warning = localSelection && unavailable(localSelection, current.missingEnv) ? missingEnvNote(current.missingEnv, zh) : ''
   useEffect(() => { if (!open) return; function outside(event: PointerEvent) { if (!root.current?.contains(event.target as Node)) setOpen(false) }; document.addEventListener('pointerdown', outside); return () => document.removeEventListener('pointerdown', outside) }, [open])
   useEffect(() => { if (disabled) { setOpen(false); setConnecting(false); setEditing('') } }, [disabled])
-  function toggle() { if (!open) { setQuery(''); setSource('all') } setOpen(!open) }
+  // 打开时直接进入当前运行时的模型列表：大多数时候只是换模型，一步完成。
+  function toggle() { if (!open) { setQuery(''); setMotion('none'); setView(usingService ? serviceRuntime : value.runtime); focusRows.current = false } setOpen(!open) }
   // efforts 是所选模型支持的思考强度：不支持当前档位时随模型一起清空；未知（undefined）时保持不变。
   function select(choice: ModelChoice, efforts?: string[]) {
     if (disabled) return
     const keep = !effort?.value || efforts === undefined || efforts.includes(effort.value)
     choose(effort && !keep ? { ...choice, effort: '' } : choice); setOpen(false); trigger.current?.focus()
   }
+  // 用键盘在列表里切换层级时，新层级接着聚焦到行上；用鼠标点时焦点回到搜索框，可以直接输入搜索。
+  function go(next: string) { focusRows.current = keyboard.current && !!list.current?.contains(document.activeElement); setMotion(next ? 'forward' : 'back'); setView(next) }
   // 没选模型时用的是 CLI 的默认模型：Claude Code 的目录里它叫 default。
   const effortModel = usingService ? undefined : localSelection ?? (!value.model ? current.models.find(model => model.value === 'default') : undefined)
   const efforts = effortModel?.efforts ?? []
   // 模型目录更新后当前档位不再受支持（例如换了 CLI 版本）：回到默认，避免把 CLI 不认的档位传下去。
   useEffect(() => { if (effort?.value && effortModel && !efforts.includes(effort.value) && !disabled) effort.choose('') }, [effort, effortModel, efforts, disabled])
-  // 已有任务的会话属于它的运行时：只能在同一运行时的模型间切换，其他运行时不识别、不列出。
-  const lockedTo = (id: string) => task && id !== value.runtime
+  // 已有任务也可以换运行时：Milo 暂存原来的会话，新运行时下一轮从 Milo 转述的对话接着做（见后端 SwitchTaskRuntime）。
+  const lockedTo = (_id: string) => false
   const runtimeLabel = currentInfo?.name || fallbackName(value.runtime)
   const lockNote = (what: string) => zh ? `这个任务由 ${runtimeLabel} 执行，${what}需要新建任务使用` : `This task runs on ${runtimeLabel}. Start a new task to use ${what}.`
   const needle = query.trim().toLowerCase()
   const serviceRows = service.models.filter(model => !needle || [model.display_name, model.id, model.description, model.group].some(field => field?.toLowerCase().includes(needle)))
-  const hint = active ? (zh ? '正在执行，请先停止或等待本轮结束后切换模型。' : 'Wait for this turn to finish or stop execution before changing models.') : (zh ? '切换仅影响当前任务的下一轮执行，保留会话和已有成果。换模型后的第一次调用要把整段对话重新读一遍（不走缓存），对话越长越贵。' : 'Changes apply to the next turn of this task, preserving the session and existing results. The first call after a model change re-reads the whole conversation without the cache, so it costs more on long conversations.')
-  const sources: { id: Source; label: string; icon: typeof Cloud }[] = [
-    { id: 'all', label: zh ? '全部模型' : 'All models', icon: LayoutGrid },
-    { id: 'service', label: zh ? 'Milo 推理服务' : 'Milo inference service', icon: Cloud },
-    { id: 'local', label: zh ? '本机运行时' : 'Runtimes on this computer', icon: Monitor },
-  ]
+  const hint = active ? (zh ? '正在执行，请先停止或等待本轮结束后切换模型。' : 'Wait for this turn to finish or stop execution before changing models.') : (zh ? '切换仅影响当前任务的下一轮执行，保留已有成果。换模型后的第一次调用要把整段对话重新读一遍（不走缓存），对话越长越贵。换到其他运行时（如 Claude Code、Codex、DeepSeek、Grok）时，Milo 会把之前的对话转述给它接着做；切回原来的运行时会续接它原来的会话。' : 'Changes apply to the next turn of this task, preserving existing results. The first call after a model change re-reads the whole conversation without the cache, so it costs more on long conversations. When you switch to another runtime (Claude Code, Codex, DeepSeek, Grok), Milo relays the conversation so far; switching back resumes that runtime’s earlier session.')
   const serviceTitle = zh ? 'Milo 推理服务' : 'Milo inference service'
+  const localRuntimes = runtimes.runtimes.filter(info => info.id !== serviceRuntime)
+  const viewInfo = localRuntimes.find(info => info.id === view)
+  const searching = !!needle
+  const levelKey = searching ? 'search' : view === serviceRuntime ? `models:${serviceRuntime}` : viewInfo ? `models:${viewInfo.id}` : 'runtimes'
+  const localProps = (info: RuntimeInfo): LocalProps => ({ info, discovery: scope, configKey: configKey(info.id), locked: lockedTo(info.id), shared: info.id === value.runtime && !usingService ? current : undefined })
+  const localLockNote = (info: RuntimeInfo) => lockNote(zh ? `${info.name || fallbackName(info.id)} 的模型` : `${info.name || fallbackName(info.id)} models`)
+  const connect = () => { setOpen(false); setConnecting(true) }
+
+  // 弹层高度跟着当前层级的内容平滑变化；第一次量出高度前保持自然高度，打开时不做动画。
+  useLayoutEffect(() => {
+    if (!open) { setHeight(undefined); return }
+    const element = level.current
+    if (!element) return
+    const measure = () => setHeight(element.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [open, levelKey])
+  // 换了层级：滚回顶部并露出选中的行；键盘操作时把焦点交给新层级的行，避免焦点落到页面上。
+  useLayoutEffect(() => {
+    if (!open || !list.current) return
+    list.current.scrollTop = 0
+    const rows = [...list.current.querySelectorAll<HTMLButtonElement>('[data-nav]:not(:disabled)')]
+    const target = rows.find(row => row.getAttribute('aria-pressed') === 'true') || rows.find(row => row.hasAttribute('data-recent'))
+    target?.scrollIntoView({ block: 'nearest' })
+    if (focusRows.current) { (target || rows[0] || input.current)?.focus({ preventScroll: true }); focusRows.current = false }
+    else if (!root.current?.contains(document.activeElement)) input.current?.focus({ preventScroll: true })
+  }, [open, levelKey])
+
+  // 键盘：上下在搜索框和各行之间移动，Enter 选中（搜索时在输入框里直接选第一个结果），右箭头进入运行时，左箭头返回。
+  function navigate(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing || !list.current) return
+    const rows = [...list.current.querySelectorAll<HTMLButtonElement>('[data-nav]:not(:disabled)')]
+    const focused = document.activeElement
+    const inInput = focused === input.current
+    const index = rows.findIndex(row => row === focused)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!rows.length) return
+      const down = event.key === 'ArrowDown'
+      if (index < 0) { (down ? rows[0] : rows[rows.length - 1]).focus(); return }
+      const next = index + (down ? 1 : -1)
+      if (next < 0) input.current?.focus(); else rows[Math.min(next, rows.length - 1)].focus()
+    } else if (event.key === 'Enter' && inInput && searching) {
+      event.preventDefault(); rows[0]?.click()
+    } else if (event.key === 'ArrowRight' && index >= 0 && rows[index].hasAttribute('data-runtime')) {
+      event.preventDefault(); rows[index].click()
+    } else if (event.key === 'ArrowLeft' && !searching && levelKey !== 'runtimes' && !(inInput && query)) {
+      event.preventDefault(); go('')
+    }
+  }
+
+  // 第一级里推理服务这一行统一显示模型数；servicePick 只用来在第二级标出上次用的模型。
+  const servicePick = usingService ? value.model : task ? '' : models.value(serviceRuntime)
+  const serviceDetail = lockedTo(serviceRuntime) ? lockNote(zh ? '推理服务的模型' : 'inference service models')
+    : service.loading ? loadingCount(zh)
+    : service.error ? service.error
+    : !service.configured ? (zh ? '连接后使用团队共用的模型，不需要本机的 API key' : 'Connect to use the team’s shared models without a local API key')
+    : modelCount(service.models.length, zh)
+  const serviceOnly = service.configured && !service.loading && !service.error && service.models.length === 1 ? service.models[0] : undefined
+  const serviceRecent = !task && !usingService && isServiceModel(servicePick) ? servicePick : ''
+  const serviceActions = service.configured && !lockedTo(serviceRuntime) ? <button type="button" aria-label={zh ? '刷新推理服务模型' : 'Refresh service models'} title={zh ? '刷新' : 'Refresh'} disabled={service.loading} onClick={service.refresh}><RefreshCw size={13} /></button> : undefined
+
+  const content = searching ? <div className="model-search-results" role="group" aria-label={zh ? '搜索结果' : 'Search results'}>
+      {service.configured && !lockedTo(serviceRuntime) && serviceRows.map((model, index) => <ModelRow key={model.value} id={`${base}-search-${index}`} name={model.display_name} detail={serviceTitle} selected={value.model === model.value} onSelect={() => select({ runtime: serviceRuntime, model: model.value }, [])} model={model} zh={zh} />)}
+      {localRuntimes.map(info => <LocalRuntimeSearch key={info.id} {...localProps(info)} value={value} query={needle} select={select} zh={zh} />)}
+      {noMatch(zh)}
+    </div>
+    : levelKey === `models:${serviceRuntime}` ? <section aria-label={serviceTitle}>
+      <LevelHeader title={serviceTitle} back={() => go('')} actions={serviceActions} zh={zh} />
+      {lockedTo(serviceRuntime) ? <p className="model-catalog-note">{lockNote(zh ? '推理服务的模型' : 'inference service models')}</p>
+        : service.loading ? <p className="model-catalog-note" role="status">{zh ? '正在读取推理服务的模型…' : 'Loading service models…'}</p>
+        : service.error ? <p className="model-catalog-note" role="alert">{service.error}</p>
+        : !service.configured ? <button type="button" className="model-catalog-cta" onClick={connect}><Cloud size={16} aria-hidden="true" /><span><b>{zh ? '连接推理服务' : 'Connect the inference service'}</b><small>{zh ? '使用团队共用的模型，不需要本机的 API key' : 'Use the team’s shared models without a local API key'}</small></span></button>
+        : serviceRows.map((model, index) => <ModelRow key={model.value} id={`${base}-service-${index}`} name={model.display_name} selected={value.model === model.value} recent={model.value === serviceRecent} onSelect={() => select({ runtime: serviceRuntime, model: model.value }, [])} model={model} zh={zh} />)}
+    </section>
+    : viewInfo ? <LocalRuntimeModels {...localProps(viewInfo)} value={value} remembered={models.value(viewInfo.id)} select={select} task={task} lockNote={localLockNote(viewInfo)} configure={() => { setOpen(false); setEditing(viewInfo.id) }} back={() => go('')} zh={zh} refreshRuntimes={runtimes.refresh} runtimesLoading={runtimes.loading} />
+    : <section aria-label={zh ? '运行时' : 'Runtimes'}>
+      <h3><span>{zh ? '运行时' : 'Runtimes'}</span></h3>
+      <RuntimeRow id={`${base}-service-detail`} icon={Cloud} title={serviceTitle} label={serviceTitle} detail={serviceDetail} warning={!!service.error} active={usingService} direct={!!serviceOnly} zh={zh}
+        onOpen={() => { if (serviceOnly) select({ runtime: serviceRuntime, model: serviceOnly.value }, []); else if (!service.configured && !service.loading && !service.error && !lockedTo(serviceRuntime)) connect(); else go(serviceRuntime) }} />
+      {runtimes.loading ? <p className="model-catalog-note" role="status">{zh ? '正在检测本机运行时…' : 'Detecting local runtimes…'}</p>
+        : runtimes.error ? <p className="model-catalog-note" role="alert">{zh ? '无法检测本机运行时，请刷新重试。' : 'Could not detect local runtimes. Refresh to retry.'}</p>
+        : localRuntimes.map(info => <LocalRuntimeEntry key={info.id} {...localProps(info)} value={value} lockNote={localLockNote(info)} open={go} select={select} zh={zh} />)}
+    </section>
+
   return <><div className="model-picker model-selector" ref={root} title={task ? hint : undefined} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); trigger.current?.focus() } }}>
     <button ref={trigger} type="button" className="model-trigger" disabled={disabled} aria-expanded={open} aria-label={warning ? (zh ? `选择模型（当前模型不可用：${warning}）` : `Choose model (current model unavailable: ${warning})`) : (zh ? '选择模型' : 'Choose model')} title={warning || undefined} onClick={toggle}>
       {usingService && <Cloud size={14} aria-hidden="true" />}{warning && <AlertTriangle className="model-trigger-warning" size={14} aria-hidden="true" />}<span>{label}</span>{!usingService && <small className="model-trigger-runtime">{runtimeLabel}</small>}<ChevronDown size={14} aria-hidden="true" />
     </button>
-    {open && !disabled && <div className="model-menu model-catalog" aria-label={zh ? '模型' : 'Models'}>
-      <label className="model-catalog-search"><Search size={16} aria-hidden="true" /><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder={zh ? '搜索模型…' : 'Search models…'} aria-label={zh ? '搜索模型' : 'Search models'} /></label>
-      <div className="model-catalog-body">
-        <nav className="model-sources" aria-label={zh ? '模型来源' : 'Model sources'}>{sources.map(item => <button type="button" key={item.id} aria-pressed={source === item.id} aria-label={item.label} title={item.label} onClick={() => setSource(item.id)}><item.icon size={18} aria-hidden="true" /></button>)}</nav>
-        <div className="model-catalog-list">
-          {source !== 'local' && <Section title={serviceTitle} label={serviceTitle} actions={service.configured && !lockedTo(serviceRuntime) ? <button type="button" aria-label={zh ? '刷新推理服务模型' : 'Refresh service models'} title={zh ? '刷新' : 'Refresh'} disabled={service.loading} onClick={service.refresh}><RefreshCw size={13} /></button> : undefined}>
-            {lockedTo(serviceRuntime) ? <p className="model-catalog-note">{lockNote(zh ? '推理服务的模型' : 'inference service models')}</p>
-              : service.loading ? <p className="model-catalog-note" role="status">{zh ? '正在读取推理服务的模型…' : 'Loading service models…'}</p>
-              : service.error ? <p className="model-catalog-note" role="alert">{service.error}</p>
-              : !service.configured ? <button type="button" className="model-catalog-cta" onClick={() => { setOpen(false); setConnecting(true) }}><Cloud size={16} aria-hidden="true" /><span><b>{zh ? '连接推理服务' : 'Connect the inference service'}</b><small>{zh ? '使用团队共用的模型，不需要本机的 API key' : 'Use the team’s shared models without a local API key'}</small></span></button>
-              : <>{serviceRows.map((model, index) => <ModelRow key={model.value} id={`${base}-service-${index}`} name={model.display_name} selected={value.model === model.value} onSelect={() => select({ runtime: serviceRuntime, model: model.value }, [])} model={model} zh={zh} />)}
-                {needle && !serviceRows.length && <p className="model-catalog-note">{zh ? '没有匹配的模型' : 'No matching models'}</p>}</>}
-          </Section>}
-          {source !== 'service' && (runtimes.loading ? <p className="model-catalog-note" role="status">{zh ? '正在检测本机运行时…' : 'Detecting local runtimes…'}</p>
-            : runtimes.error ? <p className="model-catalog-note" role="alert">{zh ? '无法检测本机运行时，请刷新重试。' : 'Could not detect local runtimes. Refresh to retry.'}</p>
-            : runtimes.runtimes.filter(info => info.id !== serviceRuntime).map(info => <RuntimeSection key={info.id} info={info} value={value} select={select} query={needle} task={task} locked={lockedTo(info.id)} lockNote={lockNote(zh ? `${info.name || fallbackName(info.id)} 的模型` : `${info.name || fallbackName(info.id)} models`)} shared={info.id === value.runtime && !usingService ? current : undefined} configure={() => { setOpen(false); setEditing(info.id) }} configKey={configKey(info.id)} taskID={taskID} workspaceID={workspaceID} zh={zh} refreshRuntimes={runtimes.refresh} runtimesLoading={runtimes.loading} />))}
-        </div>
+    {open && !disabled && <div className="model-menu model-catalog" aria-label={zh ? '模型' : 'Models'} onKeyDown={event => { keyboard.current = true; navigate(event) }} onPointerDown={() => { keyboard.current = false }}>
+      <label className="model-catalog-search"><Search size={16} aria-hidden="true" /><input ref={input} autoFocus value={query} onChange={event => { const next = event.target.value; if (!!next.trim() !== searching) setMotion('fade'); setQuery(next) }} placeholder={zh ? '搜索全部模型…' : 'Search all models…'} aria-label={zh ? '搜索模型' : 'Search models'} /></label>
+      <div ref={list} className={`model-catalog-list${height === undefined ? '' : ' is-sized'}`} style={height === undefined ? undefined : { height }}>
+        <div ref={level} key={levelKey} className={`model-level${motion === 'none' ? '' : ` is-${motion}`}`}>{content}</div>
       </div>
-      <footer className="model-catalog-footer"><button type="button" onClick={() => { setOpen(false); setConnecting(true) }}><Cloud size={16} aria-hidden="true" />{service.configured ? (zh ? '推理服务设置' : 'Inference service settings') : (zh ? '连接推理服务' : 'Connect inference service')}</button></footer>
+      <footer className="model-catalog-footer"><button type="button" onClick={connect}><Cloud size={16} aria-hidden="true" />{service.configured ? (zh ? '推理服务设置' : 'Inference service settings') : (zh ? '连接推理服务' : 'Connect inference service')}</button></footer>
     </div>}
     {connecting && <InferenceServiceDialog zh={zh} close={() => setConnecting(false)} saved={result => {
       setConnecting(false); service.refresh()

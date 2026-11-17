@@ -17,6 +17,14 @@ type Store struct {
 	Exec executor.Resolver
 	// Prompts 是 Debug 模式下的 Prompt 覆盖；为空时使用内置 Prompt。
 	Prompts *prompt.PromptStore
+	// Changed 在任务记录或事件写入后调用（服务端据此向界面推送变化）；为空时不通知。不得阻塞。
+	Changed func(taskID string)
+}
+
+func (f *Store) changed(id string) {
+	if f.Changed != nil {
+		f.Changed(id)
+	}
 }
 
 func NewStore(root string) *Store {

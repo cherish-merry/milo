@@ -27,9 +27,10 @@ type TaskArtifact struct {
 	Size       int       `json:"size"`
 	EvidenceID string    `json:"evidence_id"`
 	CreatedAt  time.Time `json:"created_at"`
-	// 捕获的字节与证据原子地存于任务记录中。
+	// 捕获的字节：旧记录内嵌在任务记录里（captured_content）；新记录存在 artifacts/<sha256>，Stored 为真（见 task_artifact_store.go）。
 	// 它们不包含在 API 投影或提示词中，也绝不从工作区重新读取。
 	Content []byte `json:"captured_content,omitempty"`
+	Stored  bool   `json:"stored,omitempty"`
 }
 
 func TaskProjection(t *Task) Task {
@@ -128,7 +129,7 @@ func TaskProjection(t *Task) Task {
 		}
 	}
 	for i := range projected.Artifacts {
-		projected.Artifacts[i].Content = nil
+		projected.Artifacts[i].Content, projected.Artifacts[i].Stored = nil, false
 	}
 	return projected
 }
@@ -145,11 +146,16 @@ func (f *Store) OpenTaskArtifact(taskID, artifactID string) (TaskArtifact, io.Re
 			continue
 		}
 		if !artifact.Linked {
-			digest := sha256.Sum256(artifact.Content)
-			if len(artifact.Content) != artifact.Size || hex.EncodeToString(digest[:]) != artifact.SHA256 {
+			content, err := f.ArtifactContent(taskID, artifact)
+			if err != nil {
 				return TaskArtifact{}, nil, 0, errors.New("captured artifact integrity check failed")
 			}
-			return artifact, io.NopCloser(bytes.NewReader(artifact.Content)), int64(len(artifact.Content)), nil
+			digest := sha256.Sum256(content)
+			if len(content) != artifact.Size || hex.EncodeToString(digest[:]) != artifact.SHA256 {
+				return TaskArtifact{}, nil, 0, errors.New("captured artifact integrity check failed")
+			}
+			artifact.Content = content
+			return artifact, io.NopCloser(bytes.NewReader(content)), int64(len(content)), nil
 		}
 		workspace, err := f.TaskExecutionDirectory(t)
 		if err != nil {

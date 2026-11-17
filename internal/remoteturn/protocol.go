@@ -38,6 +38,9 @@ const (
 	msgProgress = "progress"
 	msgAsk      = "permission"
 	msgDecision = "decision"
+	// 运行器向用户提问：推理服务器发 question，客户端回 answer（Start.Questions 表示客户端能回答）。
+	msgQuestion = "question"
+	msgAnswer   = "answer"
 	msgDone     = "done"
 	msgCancel   = "cancel"
 	// 执行中插话：推理服务器开始执行时发 steerable 表示支持，客户端随后可以发 steer，推理服务器逐条回 steer_reply；
@@ -94,12 +97,28 @@ type Start struct {
 	Workspace            string             `json:"workspace"`
 	// ReadRoots 是客户端在工作目录之外开放读取的目录（技能）。
 	ReadRoots []string `json:"read_roots,omitempty"`
+	// Questions 表示客户端能回答运行器的提问；旧版客户端不带，推理服务器就不开放提问工具。
+	Questions bool `json:"questions,omitempty"`
 }
 
 // Ask 是推理服务器转来的真实审批请求，由客户端交给用户确认。
 type Ask struct {
 	ID      string                           `json:"id"`
 	Request runner.ProviderPermissionRequest `json:"request"`
+}
+
+// Question 是推理服务器转来的运行器提问，由客户端交给用户回答。
+type Question struct {
+	ID      string                  `json:"id"`
+	Request runner.ProviderQuestion `json:"request"`
+}
+
+// Answer 是用户对一次提问的回答（以 QuestionItem.ID 为键）；Skipped 表示跳过，Error 表示没能拿到回答。
+type Answer struct {
+	ID      string              `json:"id"`
+	Answers map[string][]string `json:"answers,omitempty"`
+	Skipped bool                `json:"skipped,omitempty"`
+	Error   string              `json:"error,omitempty"`
 }
 
 type Decision struct {

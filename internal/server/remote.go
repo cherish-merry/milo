@@ -42,7 +42,7 @@ func (s *Service) validateLocation(device, runtime string) error {
 		return err
 	}
 	if runtime != task.LegacyTaskRuntime {
-		return errors.New("远程执行目前只支持 Claude Code：Codex 无法把命令和文件操作转发到你的设备")
+		return errors.New("远程执行目前只支持 Claude Code：Codex、DeepSeek 和 Grok 无法把命令和文件操作转发到你的设备")
 	}
 	return nil
 }

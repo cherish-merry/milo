@@ -54,6 +54,7 @@ code, pre, kbd, samp { font-family: var(--milo-font-mono); }
    出错红、等你处理琥珀；亮起时轻弹一下。 */
 .task-app .task-list-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--milo-accent); animation: milo-pop var(--milo-motion-enter) var(--milo-ease-spring); }
 .task-app .task-list-dot.is-running { box-shadow: 0 0 0 3px var(--milo-accent-soft); animation: milo-breathe 1.4s ease-in-out infinite; }
+.task-app .task-list-dot.is-queued { background: transparent; box-shadow: inset 0 0 0 1.5px var(--milo-accent); }
 .task-app .task-list-dot.is-error { background: var(--milo-danger); }
 .task-app .task-list-dot.is-action { background: var(--milo-warning); box-shadow: 0 0 0 3px var(--milo-warning-soft); }
 @media (prefers-reduced-motion: reduce) { .task-app .task-list-dot { animation: none; } }
