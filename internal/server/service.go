@@ -71,6 +71,8 @@ type Service struct {
 	DiscoverRuntimes func(context.Context) task.TaskProviders
 	modelSettings    *runner.ModelSettingsStore
 	DataDir          string
+	// features 是功能开关（见 feature_settings.go）。
+	features *featureStore
 	// BaseDir 是默认数据目录，自定义目录的指向记在这里（见 internal/datadir）；为空时与 DataDir 相同。
 	BaseDir string
 	// DataDirWarning 说明启动时自定义数据目录为何没能使用。
@@ -136,6 +138,8 @@ func NewWithAgent(dataDir, projectRoot string, agent runner.Agent) *Service {
 	service := &Service{modelSettings: settings, DataDir: dataDir, ProjectRoot: projectRoot, Agent: agent, Store: task.NewStore(dataDir), Now: time.Now, NewID: newUUID, active: map[string]bool{}, turns: &turnRegistry{jobs: map[string]context.CancelCauseFunc{}}, permissions: newPermissionRegistry(), auth: newAuthRegistry(), larkAuthCommand: runLarkAuthCommand}
 	service.changes = &changeHub{}
 	service.Store.Changed = service.publishTask
+	service.features = newFeatureStore(dataDir)
+	service.Store.Outcomes = func() bool { return service.features.Get().Outcomes }
 	service.permissions.changed = service.publishPermissions
 	service.feishu = &feishuConnector{}
 	service.bridge = toolbridge.New()
@@ -201,6 +205,7 @@ func (s *Service) Handler() http.Handler {
 	s.registerMiloHub(mux)
 	s.registerSkills(mux)
 	s.registerDataDirSettings(mux)
+	s.registerFeatureSettings(mux)
 	s.registerSkillTransfer(mux)
 	s.registerMiloHubAssets(mux)
 	s.registerFlowHistory(mux)

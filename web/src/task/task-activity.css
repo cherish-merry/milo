@@ -59,7 +59,7 @@ button[aria-expanded=true] > .activity-chevron { transform: rotate(90deg); }
 
 /* 子 Agent：一行概括（描述 + 步数 + 状态），展开后沿竖线列出它自己的步骤和交回的结论 */
 .activity-subagent-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--milo-text-2); }
-.activity-subagent-body .activity-tool + .activity-tool { margin-top: 0; }
+.activity-subagent-body .activity-tool + .activity-tool, .activity-group-body .activity-tool + .activity-tool { margin-top: 0; }
 .activity-subagent-conclusion { max-height: 320px; overflow: auto; margin: 0 0 4px; padding: 8px 12px; border-radius: var(--milo-r-sm); background: var(--milo-inset); color: var(--milo-text-2); font-size: var(--milo-fs-sm); line-height: 1.65; overflow-wrap: anywhere; }
 .activity-subagent-conclusion > :first-child { margin-top: 0; }
 .activity-subagent-conclusion > :last-child { margin-bottom: 0; }

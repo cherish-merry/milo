@@ -3,7 +3,8 @@ import { request } from '../api'
 
 // connection：native 走 CLI 自己的配置和登录，custom 走 Milo 设置里的自定义连接。
 // efforts 是模型支持的思考强度（由低到高），default_effort 是 CLI 目录标注的默认档。
-export type DiscoveredModel = { value: string; display_name: string; resolved_model?: string; connection?: 'native' | 'custom'; efforts?: string[]; default_effort?: string }
+// connection_id、connection_host：自定义连接的模型走哪一条连接（修改时按 id 打开，主机用来区分同名模型）。
+export type DiscoveredModel = { value: string; display_name: string; resolved_model?: string; connection?: 'native' | 'custom'; connection_id?: string; connection_host?: string; efforts?: string[]; default_effort?: string }
 // missing_env：CLI 自身配置要求、但后端环境和登录 shell 里都没有的环境变量，这时走 native 连接的模型无法运行。
 type ModelList = { models: DiscoveredModel[]; default_model: string; missing_env?: string }
 
@@ -29,7 +30,8 @@ export function discoveryScope(task?: { id: string; workspace?: ScopeWorkspace }
 }
 
 // modelConfigKey 是影响目录结果的连接配置（提供方、地址、默认模型、是否有密钥）；配置变了就是另一份目录。
-export const modelConfigKey = (config?: { provider?: string; base_url?: string; model?: string; has_api_key?: boolean }) => JSON.stringify([config?.provider || 'native', config?.base_url || '', config?.model || '', !!config?.has_api_key])
+// 多条自定义连接（Claude Code、Codex）也算在内：新增、修改任何一条，目录都要重新读。
+export const modelConfigKey = (config?: { provider?: string; base_url?: string; model?: string; has_api_key?: boolean; connections?: { id: string; base_url: string; model: string; has_api_key: boolean }[] }) => JSON.stringify([config?.provider || 'native', config?.base_url || '', config?.model || '', !!config?.has_api_key, (config?.connections ?? []).map(item => [item.id, item.base_url, item.model, item.has_api_key])])
 
 type Entry = { data?: ModelList; failed?: boolean; loading: boolean; at: number }
 

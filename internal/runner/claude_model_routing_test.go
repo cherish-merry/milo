@@ -94,9 +94,9 @@ func TestClaudeDiscoveryMarksConnections(t *testing.T) {
 	want := []RuntimeModel{
 		{Value: "default", DisplayName: "Default", Connection: ConnectionNative},
 		{Value: "opus", DisplayName: "Opus", ResolvedModel: "claude-opus-5-5", Connection: ConnectionNative},
-		{Value: "glm-5", DisplayName: "glm-5", Connection: ConnectionCustom},
+		{Value: "glm-5", DisplayName: "glm-5", Connection: ConnectionCustom, ConnectionHost: "gateway.example.com"},
 	}
-	if models.DefaultModel != "glm-5" || !reflect.DeepEqual(models.Models, want) {
+	if models.DefaultModel != "glm-5" || !reflect.DeepEqual(withoutConnectionIDs(t, models.Models), want) {
 		t.Fatalf("catalog = %+v", models)
 	}
 
@@ -114,7 +114,7 @@ func TestClaudeDiscoveryMarksConnections(t *testing.T) {
 func TestClaudeDiscoveryKeepsCustomModelWhenNativeFails(t *testing.T) {
 	failing := &claudeCatalogRunner{fail: true}
 	models, err := customClaudeAgent(t, failing, "glm-5").DiscoverModels(context.Background(), t.TempDir())
-	if err != nil || !reflect.DeepEqual(models.Models, []RuntimeModel{{Value: "glm-5", DisplayName: "glm-5", Connection: ConnectionCustom}}) {
+	if err != nil || !reflect.DeepEqual(withoutConnectionIDs(t, models.Models), []RuntimeModel{{Value: "glm-5", DisplayName: "glm-5", Connection: ConnectionCustom, ConnectionHost: "gateway.example.com"}}) {
 		t.Fatalf("catalog = %+v, error = %v", models, err)
 	}
 	if _, err := (ClaudeCodeAgent{Runner: failing}).DiscoverModels(context.Background(), t.TempDir()); !errors.Is(err, ErrModelDiscovery) {

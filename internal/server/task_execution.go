@@ -123,8 +123,12 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 		unlock()
 		return err
 	}
-	// 同一设备上的同一目录同一时间只让一个任务执行（见 runSlots）。
-	workspaceKey := t.Device() + "\x00" + directory
+	// 打开目录锁（MILO_WORKSPACE_LOCK=1）时，同一设备上的同一目录同一时间只让一个任务执行（见 runSlots）；
+	// 默认不锁，同目录的任务可以并行。
+	workspaceKey := ""
+	if workspaceLockEnabled() {
+		workspaceKey = t.Device() + "\x00" + directory
+	}
 	if _, err = providers.Resolve(t.EffectiveRuntime()); err != nil {
 		unlock()
 		return err

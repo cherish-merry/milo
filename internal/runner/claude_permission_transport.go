@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -255,7 +256,14 @@ func invokeClaudePermission(ctx context.Context, runner DuplexProcessRunner, bin
 		switch message.Type {
 		case "control_response":
 			if message.Response.RequestID != initializeID || initialized {
-				return errors.New("unexpected provider control response")
+				// Milo 只主动发 initialize；CLI 额外回的 control_response（如对权限/提问回答的确认）
+				// 不影响本轮，记录原文便于排查，跳过而不是中断流。
+				raw := string(line)
+				if len(raw) > 2000 {
+					raw = raw[:2000] + "...(truncated)"
+				}
+				log.Printf("claude: ignoring unexpected control_response: %s", raw)
+				return nil
 			}
 			if message.Response.Subtype != "success" {
 				return errors.New("provider initialization rejected")

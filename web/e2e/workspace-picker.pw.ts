@@ -35,9 +35,10 @@ for (const mobile of [false, true]) test(`工作空间完整交互 ${mobile ? '�
   await expect(page.getByRole('button', { name: '移除图片 1' })).toBeVisible()
   // 运行时随模型一起选：选 Codex 的模型，新任务就由 Codex 执行。
   await page.getByRole('button', { name: '选择模型', exact: true }).click()
-  // 打开时停在当前运行时的模型列表；返回第一级，Codex 只有一个模型，点运行时就直接选中。
+  // 打开时停在当前运行时的模型列表；返回第一级，点 Codex 进入它的模型列表（即使只有一个模型）再选。
   await page.locator('.model-catalog').getByRole('button', { name: '返回运行时列表' }).click()
   await page.locator('.model-catalog').getByRole('button', { name: 'Codex（本机）', exact: true }).click()
+  await page.locator('.model-catalog').getByRole('button', { name: 'GPT Codex', exact: true }).click()
   await expect(page.getByRole('button', { name: '选择模型', exact: true })).toContainText('GPT Codex')
   await expect(input).toHaveValue('保留这份草稿')
   await expect(page.getByRole('button', { name: '移除图片 1' })).toBeVisible()

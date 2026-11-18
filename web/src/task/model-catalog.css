@@ -61,3 +61,11 @@
 .model-runtime-row:hover .model-runtime-chevron{transform:translateX(2px)}
 .model-row-recent{font-size:11px;color:var(--muted)}
 .model-search-results:has(.model-row,[role=status]) .model-search-empty{display:none}
+.model-custom-entry{position:relative;display:flex;align-items:center}
+.model-custom-entry>.model-row{flex:1;min-width:0;padding-right:44px}
+.model-row-edit{position:absolute;top:50%;right:8px;display:grid;place-items:center;width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;opacity:0;transform:translateY(-50%);transition:opacity 150ms ease-out,background-color 150ms ease-out,color 150ms ease-out}
+.model-custom-entry:hover .model-row-edit,.model-custom-entry:focus-within .model-row-edit{opacity:1}
+.model-row-edit:hover,.model-row-edit:focus-visible{background:var(--soft);color:var(--ink)}
+@media(hover:none){.model-row-edit{opacity:1}}
+@media(max-width:600px){.model-row-edit{width:44px;height:44px;right:4px}.model-custom-entry>.model-row{padding-right:52px}}
+@media(prefers-reduced-motion:reduce){.model-row-edit{transition:none}}

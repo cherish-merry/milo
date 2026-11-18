@@ -73,6 +73,9 @@ type TaskSchedule struct {
 }
 
 type Task struct {
+	// Mode 是任务创建时定下的模式：chat 只做对话；空值是成果模式（拆解计划、展示成果、参考 Flow），
+	// 也是开关出现之前所有旧任务的模式。创建后不再随设置变化，避免同一会话中途换规则。
+	Mode       string              `json:"mode,omitempty"`
 	Schedules  []TaskSchedule      `json:"schedules,omitempty"`
 	Automation *TaskAutomationLink `json:"automation,omitempty"`
 	Outputs    []TaskOutput        `json:"outputs,omitempty"`
@@ -123,6 +126,12 @@ type Task struct {
 
 const DefaultTaskPermissionMode = "auto"
 
+// TaskModeChat 是基础对话模式：不要求 Agent 维护计划和成果，不挂参考 Flow。
+const TaskModeChat = "chat"
+
+// ChatOnly 判断任务是否是基础对话模式。
+func (t *Task) ChatOnly() bool { return t.Mode == TaskModeChat }
+
 // SupportsFullAccess 判断运行时能否不设沙箱运行（权限模式 full）：Codex、DeepSeek（dsh）和 Grok 有这一档，Claude Code 没有。
 func SupportsFullAccess(runtime string) bool {
 	return runtime == "codex" || runtime == runner.DeepSeekRuntime || runtime == runner.GrokRuntime
@@ -154,6 +163,9 @@ func (f *Store) CreateTaskInWorkspace(goal, runtime string, workspace *TaskWorks
 		return nil, errors.New("task goal is required")
 	}
 	t := &Task{Workspace: workspace, Runtime: runtime, ID: f.NewID(), Goal: goal, Status: "idle", CreatedAt: f.Now().UTC(), UpdatedAt: f.Now().UTC(), Events: []AutonomousEvent{}, Plan: []MilestoneUpdate{}}
+	if !f.OutcomesEnabled() {
+		t.Mode = TaskModeChat
+	}
 	dir, err := f.TaskDir(t.ID)
 	if err != nil {
 		return nil, err
@@ -268,6 +280,10 @@ func (f *Store) writeTaskMetadata(t *Task) error {
 }
 
 func (f *Store) SaveTask(t *Task) error {
+	// 对话模式的任务不挂参考 Flow：调用方无论从哪里带来参考（复制、自动化、新建时选的 Flow），这里统一去掉。
+	if t.ChatOnly() {
+		t.FlowReference = nil
+	}
 	unlock, err := flow.LockTaskStorage(f.Root, t.ID)
 	if err != nil {
 		return err

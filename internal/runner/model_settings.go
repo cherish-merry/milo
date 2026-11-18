@@ -23,6 +23,9 @@ type ModelSettings struct {
 	Model     string `json:"model"`
 	HasAPIKey bool   `json:"has_api_key"`
 	APIKey    string `json:"-"`
+	// Connections 是 Claude Code、Codex 的 Milo 自定义连接，每条有自己的地址、模型和密钥（见 model_connections.go）。
+	// 有连接时 Provider、BaseURL、Model、HasAPIKey 是第一条连接，兼容只认一条连接的旧调用方；DeepSeek、Grok 没有这个列表。
+	Connections []ModelConnection `json:"connections,omitempty"`
 }
 
 type ModelSettingsUpdate struct {
@@ -44,6 +47,8 @@ type modelSettingsDisk struct {
 	BaseURL  string `json:"base_url"`
 	Model    string `json:"model"`
 	Secret   string `json:"secret"`
+	// Connections 是多条自定义连接（第 2 版格式）；旧文件只有上面一条，读取时按一条连接迁移（见 loadConnections）。
+	Connections []modelConnectionDisk `json:"connections,omitempty"`
 }
 
 func validModelRuntime(runtime string) bool {
@@ -93,8 +98,12 @@ func validateModelSettings(v ModelSettings) error {
 	if v.APIKey == "" {
 		return settingsValidation("custom provider requires an API key")
 	}
-	u, err := url.Parse(v.BaseURL)
-	if err != nil || len(v.BaseURL) > 4096 || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(v.BaseURL, "#") || u.Opaque != "" {
+	return validateBaseURL(v.BaseURL)
+}
+
+func validateBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 4096 || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") || u.Opaque != "" {
 		return settingsValidation("invalid base URL")
 	}
 	host := strings.ToLower(u.Hostname())
@@ -151,17 +160,20 @@ func (s ModelSettingsStore) Load(runtime string) (ModelSettings, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 32768 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxModelSettingsFile {
 		return ModelSettings{}, ErrModelSettingsStorage
 	}
 	var disk modelSettingsDisk
-	dec := json.NewDecoder(io.LimitReader(f, 32769))
+	dec := json.NewDecoder(io.LimitReader(f, maxModelSettingsFile+1))
 	if dec.Decode(&disk) != nil {
 		return ModelSettings{}, ErrModelSettingsStorage
 	}
 	var extra any
 	if dec.Decode(&extra) != io.EOF {
 		return ModelSettings{}, ErrModelSettingsStorage
+	}
+	if multiConnectionRuntime(runtime) {
+		return settingsFromDisk(runtime, disk)
 	}
 	v.Provider = disk.Provider
 	v.BaseURL = disk.BaseURL
@@ -200,6 +212,9 @@ func (s ModelSettingsStore) Save(runtime string, input ModelSettingsUpdate) (Mod
 	if err != nil {
 		return ModelSettings{}, err
 	}
+	if multiConnectionRuntime(runtime) {
+		return s.saveFirstConnection(dir, runtime, old, input)
+	}
 	key := old.APIKey
 	if input.APIKey != "" {
 		key = input.APIKey
@@ -215,13 +230,24 @@ func (s ModelSettingsStore) Save(runtime string, input ModelSettingsUpdate) (Mod
 	if err := validateModelSettings(v); err != nil {
 		return ModelSettings{}, err
 	}
-	data, err := json.Marshal(modelSettingsDisk{Provider: v.Provider, BaseURL: v.BaseURL, Model: v.Model, Secret: v.APIKey})
+	if err := writeModelSettingsDisk(dir, runtime, modelSettingsDisk{Provider: v.Provider, BaseURL: v.BaseURL, Model: v.Model, Secret: v.APIKey}); err != nil {
+		return ModelSettings{}, err
+	}
+	return v, nil
+}
+
+// maxModelSettingsFile 是设置文件的大小上限：多条连接各带一个密钥，比单条连接时放宽。
+const maxModelSettingsFile = 1 << 20
+
+// writeModelSettingsDisk 原子地写入一个运行时的设置文件（仅本人可读写）。调用方持有设置锁。
+func writeModelSettingsDisk(dir, runtime string, disk modelSettingsDisk) error {
+	data, err := json.Marshal(disk)
 	if err != nil {
-		return ModelSettings{}, ErrModelSettingsStorage
+		return ErrModelSettingsStorage
 	}
 	f, err := os.CreateTemp(dir, ".settings-*")
 	if err != nil {
-		return ModelSettings{}, ErrModelSettingsStorage
+		return ErrModelSettingsStorage
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
@@ -239,9 +265,9 @@ func (s ModelSettingsStore) Save(runtime string, input ModelSettingsUpdate) (Mod
 		err = os.Rename(f.Name(), filepath.Join(dir, runtime+".json"))
 	}
 	if err != nil {
-		return ModelSettings{}, ErrModelSettingsStorage
+		return ErrModelSettingsStorage
 	}
-	return v, nil
+	return nil
 }
 
 func baseURLOrigin(raw string) string {

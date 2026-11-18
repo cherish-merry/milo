@@ -19,6 +19,13 @@ type Store struct {
 	Prompts *prompt.PromptStore
 	// Changed 在任务记录或事件写入后调用（服务端据此向界面推送变化）；为空时不通知。不得阻塞。
 	Changed func(taskID string)
+	// Outcomes 返回成果模式（Beta）是否开启，新建任务据此决定模式；为空时视为开启，保持嵌入方和测试的原有行为。
+	Outcomes func() bool
+}
+
+// OutcomesEnabled 判断新建任务是否使用成果模式。
+func (f *Store) OutcomesEnabled() bool {
+	return f.Outcomes == nil || f.Outcomes()
 }
 
 func (f *Store) changed(id string) {

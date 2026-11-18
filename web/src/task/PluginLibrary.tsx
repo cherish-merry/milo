@@ -12,8 +12,9 @@ export function usePluginTab() {
 }
 
 // 插件页的一级分区：技能来自运行器 CLI 的安装目录，Flow 来自本地库和 MiloHub，连接器是内置的三方平台认证（首版只有飞书）。
-export function PluginTabs({ tab, choose, zh }: { tab: PluginTab; choose: (value: PluginTab) => void; zh: boolean }) {
-  const tabs: { id: PluginTab; label: string }[] = [{ id: 'skills', label: zh ? '技能' : 'Skills' }, { id: 'connectors', label: zh ? '连接器' : 'Connectors' }, { id: 'flows', label: 'Flow' }]
+export function PluginTabs({ tab, choose, zh, flows = true }: { tab: PluginTab; choose: (value: PluginTab) => void; zh: boolean; flows?: boolean }) {
+  // Flow 只属于成果模式（Beta）：开关关闭时不显示这一页。
+  const tabs: { id: PluginTab; label: string }[] = [{ id: 'skills', label: zh ? '技能' : 'Skills' }, { id: 'connectors', label: zh ? '连接器' : 'Connectors' }, ...(flows ? [{ id: 'flows' as const, label: 'Flow' }] : [])]
   return <div className="plugin-tabs" role="tablist" aria-label={zh ? '插件分区' : 'Plugin sections'}>{tabs.map((item, index) => <button key={item.id} type="button" id={`plugin-tab-${item.id}`} role="tab" aria-selected={tab === item.id} aria-controls={`plugin-panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onClick={() => choose(item.id)} onKeyDown={event => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()

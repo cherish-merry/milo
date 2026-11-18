@@ -44,9 +44,10 @@ for (const width of [1440, 390]) {
   const bounds = await menu.boundingBox()
   expect(bounds!.x).toBeGreaterThanOrEqual(0)
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
-  // 选本机 Codex：它只有一个模型，点运行时就直接选中，按钮标出运行时；再搜索换成推理服务的模型：只显示模型名。
+  // 选本机 Codex：即使只有一个模型，点运行时也先进入它的模型列表，再选模型；按钮标出运行时。再搜索换成推理服务的模型：只显示模型名。
   await menu.getByRole('button', { name: '返回运行时列表' }).click()
   await menu.getByRole('button', { name: 'Codex（本机）', exact: true }).click()
+  await menu.getByRole('button', { name: 'GPT-5.6', exact: true }).click()
   await expect(trigger).toContainText('GPT-5.6')
   await expect(page.locator('.model-trigger-runtime')).toHaveText('Codex')
   await trigger.click()
