@@ -32,7 +32,7 @@ for (const width of [1440, 390]) {
     if (path === '/api/model-settings') return route.fulfill({ json: { runtimes: [{ runtime, provider: 'native', base_url: '', model: '', has_api_key: false }] } })
     if (path.startsWith('/api/model-settings/') && path.endsWith('/models')) discovered.push(path)
     if (path === '/api/model-settings/claude-code/models') return route.fulfill({ json: { default_model: 'default', models: [{ value: 'default', display_name: 'Default (recommended)' }, { value: 'opus', display_name: 'Opus 5' }, { value: 'fable', display_name: 'Fable' }, { value: 'sonnet', display_name: 'Sonnet 5' }, { value: 'haiku', display_name: 'Haiku 4.5' }, { value: 'ark/gpt-6-astra', display_name: 'ark/gpt-6-astra' }] } })
-    if (path === '/api/model-settings/codex/models') return route.fulfill({ json: { default_model: 'gpt-5.6', models: [{ value: 'gpt-5.6', display_name: 'GPT-5.6' }, { value: 'configured-model', display_name: 'configured-model' }] } })
+    if (path === '/api/model-settings/codex/models') return route.fulfill({ json: { default_model: 'gpt-5.6', models: [{ value: 'gpt-5.6', display_name: 'GPT-5.6' }, { value: 'configured-model', display_name: 'configured-model', connection: 'custom' }] } })
     return route.fulfill({ json: [] })
    })
    await page.goto('/')
@@ -87,7 +87,12 @@ for (const width of [1440, 390]) {
    await expect(level(other).locator('.model-row')).toHaveCount(rowsOf(other))
    expect(count(runtime)).toBe(1)
    await expect(menu.getByRole('button', { name: '使用此模型' })).toHaveCount(0)
+   // 进入运行时后才能新增、修改自定义模型（已有任务里也可以，连接设置是全局的）：标题栏刷新左边是新增按钮，自定义连接的模型行带修改按钮。
+   await expect(level(other).getByRole('button', { name: '新增自定义模型', exact: true })).toHaveCount(1)
+   await expect(level(other).getByRole('button', { name: /^修改自定义模型/ })).toHaveCount(other === 'codex' ? 1 : 0)
+   await back.click()
    await expect(menu.getByRole('button', { name: /自定义模型/ })).toHaveCount(0)
+   await runtimeRow(other).click()
    // 搜索跨所有运行时，结果平铺并标出所属运行时；清空后回到原来的层级。
    const search = menu.getByRole('textbox', { name: '搜索模型' })
    await search.fill('gpt')

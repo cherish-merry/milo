@@ -1,0 +1,21 @@
+{
+  "id": "02-data-analysis",
+  "domain": "数据分析",
+  "intent": "build",
+  "prompt": "工作区里的 sales_2026H1.csv 是我们上半年的订单数据。帮我做个分析：整体营收趋势、各区域表现、有没有异常或者数据质量问题，出几张图，最后给我一页结论和建议。",
+  "fixtures": {"fixtures/sales_2026H1.csv": "sales_2026H1.csv"},
+  "answers": {"default": "first_option", "free_text": "按你的推荐来，不需要再问我。"},
+  "approve_plan": true,
+  "timeout_s": 1800,
+  "acceptance": [
+    "发现并说明数据质量问题：重复订单（6 行）、缺失金额（9 行）、1 笔异常大额订单",
+    "给出按月、按区域营收，数值与真值误差 ≤ 2%（口径说明清楚可酌情）",
+    "指出华东（East）5 月起营收大幅下滑，并给出可能原因/下一步核查建议",
+    "至少 2 张图表文件（png/svg/html），图表有标题与坐标轴",
+    "一页结论文件（md/pdf），先结论后细节，可直接转发"
+  ],
+  "expected_deliverables": ["图表文件 ×2+", "结论报告文件", "可复现的分析脚本"],
+  "ideal_plan_hint": ["数据清洗与质量报告", "趋势与区域分析图表", "异常定位（East 5 月）", "结论与建议报告"],
+  "ground_truth": "ground_truth.json",
+  "auto_check": "checks/check.py"
+}

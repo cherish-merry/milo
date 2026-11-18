@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { MarkdownContent } from '../MarkdownContent'
@@ -218,6 +218,36 @@ function ActivityTool({ tool, active, zh, cwd }: { tool: Operation; active: bool
   </div>
 }
 
+// 连续的几步工具操作收成一行「N 步操作 Bash×2 · Read」，点开看每一步；正在执行的那一组自动展开，
+// 执行完自动收起，用户手动点过之后不再自动切换。只有一步的不分组，子 Agent 单独成行。
+function ActivityToolGroup({ tools, active, zh, cwd }: { tools: Operation[]; active: boolean; zh: boolean; cwd?: string }) {
+  const running = active && tools.some(tool => !tool.resolved)
+  const [open, setOpen] = useState(running)
+  const toggled = useRef(false), wasRunning = useRef(running)
+  useEffect(() => {
+    if (wasRunning.current === running) return
+    wasRunning.current = running
+    if (!toggled.current) setOpen(running)
+  }, [running])
+  const counts = new Map<string, number>()
+  for (const tool of tools) { const name = toolName(tool.tool, zh); counts.set(name, (counts.get(name) || 0) + 1) }
+  const kinds = [...counts].map(([name, n]) => n > 1 ? `${name}×${n}` : name).join(' · ')
+  const failed = tools.filter(tool => tool.status === 'error').length
+  const unfinished = !active && tools.some(tool => !tool.resolved)
+  const state = running ? 'running' : unfinished ? 'unfinished' : failed ? 'error' : 'done'
+  return <div className={`activity-tool activity-group is-${state}`}>
+    <button type="button" className="activity-line" aria-expanded={open} onClick={() => { toggled.current = true; setOpen(!open) }}>
+      <span className="activity-dot" aria-hidden="true" />
+      <b>{zh ? `${tools.length} 步操作` : `${tools.length} steps`}</b>
+      <span className="activity-arg">{kinds}</span>
+      {failed > 0 && <span className="activity-tag is-danger">{zh ? `失败 ${failed}` : `${failed} failed`}</span>}
+      {unfinished && <span className="activity-tag">{zh ? '未完成' : 'Unfinished'}</span>}
+      <ChevronRight className="activity-chevron" size={12} aria-hidden="true" />
+    </button>
+    {open && <div className="activity-evidence activity-group-body">{tools.map(tool => <ActivityTool key={tool.id} tool={tool} active={active} zh={zh} cwd={cwd} />)}</div>}
+  </div>
+}
+
 function ActivitySubagent({ call, agent, active, zh, cwd }: { call?: Operation; agent: Subagent; active: boolean; zh: boolean; cwd?: string }) {
   const [open, setOpen] = useState(false)
   const state = subagentState(agent, call, active)
@@ -279,10 +309,23 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
   }
   const tail = visible.at(-1)
   const render = (piece: Piece) => {
-    if (piece.kind === 'tools') return piece.ids.map(id => {
-      const agent = subagents.get(id)
-      return agent ? <ActivitySubagent key={id} call={tools.get(id)} agent={agent} active={active} zh={zh} cwd={cwd} /> : <ActivityTool key={id} tool={tools.get(id)!} active={active} zh={zh} cwd={cwd} />
-    })
+    if (piece.kind === 'tools') {
+      // 子 Agent 单独成行；其余连续的工具两步以上收成一组。组的 key 取第一步的 ID，后续步骤并进来时不重建。
+      const rows: ReactNode[] = []
+      let run: Operation[] = []
+      const flush = () => {
+        if (run.length === 1) rows.push(<ActivityTool key={run[0].id} tool={run[0]} active={active} zh={zh} cwd={cwd} />)
+        else if (run.length > 1) rows.push(<ActivityToolGroup key={run[0].id} tools={run} active={active} zh={zh} cwd={cwd} />)
+        run = []
+      }
+      for (const id of piece.ids) {
+        const agent = subagents.get(id)
+        if (agent) { flush(); rows.push(<ActivitySubagent key={id} call={tools.get(id)} agent={agent} active={active} zh={zh} cwd={cwd} />) }
+        else run.push(tools.get(id)!)
+      }
+      flush()
+      return rows
+    }
     if (piece.kind === 'user') return <ActivityUserMessage key={piece.key} event={piece.event} read={read.has(piece.key)} active={active} zh={zh} />
     if (piece.kind === 'thought') return <ActivityThought key={piece.key} text={piece.text} live={active && piece === tail} zh={zh} />
     return <ActivityText key={piece.key} text={conversationText(activitySummary(piece.text))} streaming={active} tail={active && piece === tail} />

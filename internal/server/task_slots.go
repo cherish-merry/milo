@@ -3,28 +3,31 @@ package server
 import (
 	"context"
 	"os"
-	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 )
 
-// defaultParallelTasks 是同时执行的任务轮次上限：每一轮要起一个运行器进程（Node 写的 CLI 常驻几百 MB），
-// 并行太多会互相抢 CPU、内存和模型限流。MILO_MAX_PARALLEL_TASKS 可以改，0 或负数表示不限。
+// defaultParallelTasks 是同时执行的任务轮次上限。默认不限（0），和以前一样多个任务可以并行；
+// 担心并行太多抢 CPU、内存或模型限流时，用 MILO_MAX_PARALLEL_TASKS=N（N>0）打开上限。
 func defaultParallelTasks() int {
-	if value, err := strconv.Atoi(os.Getenv("MILO_MAX_PARALLEL_TASKS")); err == nil {
+	if value, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MILO_MAX_PARALLEL_TASKS"))); err == nil && value > 0 {
 		return value
 	}
-	limit := runtime.NumCPU() / 2
-	if limit < 2 {
-		limit = 2
-	}
-	if limit > 4 {
-		limit = 4
-	}
-	return limit
+	return 0
 }
 
-// runSlots 分配执行名额：全局最多 limit 个轮次同时执行；同一工作目录同一时间只允许一个任务执行，
+// workspaceLockEnabled 报告是否让同一工作目录同一时间只执行一个任务。默认关闭，允许同目录并行；
+// 代价是并行任务的 git 前后快照可能把对方的改动记到自己名下。MILO_WORKSPACE_LOCK=1 打开。
+func workspaceLockEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("MILO_WORKSPACE_LOCK"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// runSlots 分配执行名额：limit>0 时全局最多 limit 个轮次同时执行；传入非空 workspace（打开目录锁时）则同一工作目录同一时间只允许一个任务执行，
 // 否则两个任务的 git 前后快照会把对方的改动记到自己名下，运行器也会互相改坏文件。
 // 排队按先来后到，但被同一目录挡住的任务不挡后面目录空闲的任务。
 type runSlots struct {

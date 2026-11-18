@@ -22,6 +22,9 @@ type RuntimeModel struct {
 	DisplayName   string `json:"display_name"`
 	ResolvedModel string `json:"resolved_model,omitempty"`
 	Connection    string `json:"connection,omitempty"`
+	// ConnectionID、ConnectionHost 标出自定义连接的模型走哪一条连接（id 用于修改这条连接，主机用于区分同名模型）。
+	ConnectionID   string `json:"connection_id,omitempty"`
+	ConnectionHost string `json:"connection_host,omitempty"`
 	// Efforts 是模型支持的思考强度，按 CLI 给出的顺序（由低到高）；为空表示不支持选择。
 	Efforts []string `json:"efforts,omitempty"`
 	// DefaultEffort 是 CLI 目录标注的默认强度；本机配置可能另有设置，未知时为空。
@@ -47,34 +50,33 @@ type claudeConnection struct {
 	runner ProcessRunner
 	// custom 表示走 Milo 自定义连接。
 	custom bool
-	// customModel 是自定义连接对应的目录标识：配置的模型，没配模型时是默认模型；没有自定义连接时为空。
-	customModel string
 }
 
 // connection 与 Codex 一致：自定义连接只属于它配置的模型（没配模型时属于默认模型），
-// 不指定模型时也走自定义连接；选目录里的其他模型时沿用本机 Claude Code 自己的配置和登录，
-// 避免把自定义连接的地址和密钥用到别的模型上。
+// 不指定模型时走第一条自定义连接；milo-custom:<id> 指定某一条；选目录里的其他模型时沿用本机 Claude Code 自己的配置和登录，
+// 避免把自定义连接的地址和密钥用到别的模型上（见 ModelSettings.ResolveConnection）。
 func (a ClaudeCodeAgent) connection(model string, runner ProcessRunner) (claudeConnection, error) {
 	if runner == nil {
 		runner = OSProcessRunner{}
 	}
-	configuredModel, configuredRunner, err := configuredModelRunner(a.Settings, "claude-code", "", runner)
+	settings, err := loadModelSettings(a.Settings, "claude-code")
 	if err != nil {
 		return claudeConnection{}, err
 	}
 	model = strings.TrimSpace(model)
-	if _, custom := configuredRunner.(modelConfiguredRunner); custom {
-		customModel := configuredModel
-		if customModel == "" {
-			customModel = claudeDefaultModel
+	custom, ok, err := settings.ResolveConnection(model, claudeDefaultModel)
+	if err != nil {
+		return claudeConnection{}, err
+	}
+	if ok {
+		configured, err := connectionRunner("claude-code", custom, runner)
+		if err != nil {
+			return claudeConnection{}, err
 		}
-		if model == "" || model == customModel {
-			return claudeConnection{model: configuredModel, runner: configuredRunner, custom: true, customModel: customModel}, nil
-		}
-		return claudeConnection{model: model, runner: runner, customModel: customModel}, nil
+		return claudeConnection{model: custom.Model, runner: configured, custom: true}, nil
 	}
 	if model == "" {
-		model = configuredModel
+		model = nativeModelOf(settings)
 	}
 	if model == "" {
 		model = a.Model
@@ -86,34 +88,30 @@ func (a ClaudeCodeAgent) DiscoverModels(ctx context.Context, workspace string) (
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	// 目录总是用本机 Claude Code 自己的配置读取；自定义连接配置的模型另外补进来。
-	defaults, err := a.connection("", a.Runner)
+	settings, err := loadModelSettings(a.Settings, "claude-code")
 	if err != nil {
 		return RuntimeModels{}, ErrModelDiscovery
 	}
-	model, runner, customModel := defaults.model, defaults.runner, defaults.customModel
+	model := nativeModelOf(settings)
+	if model == "" {
+		model = a.Model
+	}
+	runner := a.Runner
+	if runner == nil {
+		runner = OSProcessRunner{}
+	}
 	result := RuntimeModels{DefaultModel: model}
-	if defaults.custom {
-		result.DefaultModel = customModel
-		model, runner = a.Model, a.Runner
-		if runner == nil {
-			runner = OSProcessRunner{}
-		}
+	custom := settings.Connections
+	if len(custom) > 0 {
+		// 不指定模型时走第一条连接，默认模型就是它。
+		result.DefaultModel = connectionValues(custom, claudeDefaultModel)[0]
 	}
 	result.Models = a.nativeModels(ctx, workspace, model, runner)
-	if result.Models == nil && customModel == "" {
+	if result.Models == nil && len(custom) == 0 {
 		return RuntimeModels{}, ErrModelDiscovery
 	}
 	// 本机目录读不到时，自定义连接的模型仍然能用。
-	if customModel != "" {
-		for index := range result.Models {
-			if result.Models[index].Value == customModel {
-				result.Models[index].Connection = ConnectionCustom
-			}
-		}
-		if !containsRuntimeModel(result.Models, customModel) {
-			result.Models = append(result.Models, RuntimeModel{Value: customModel, DisplayName: customModel, Connection: ConnectionCustom})
-		}
-	}
+	mergeCustomModels(&result, custom, claudeDefaultModel)
 	return result, nil
 }
 
@@ -195,17 +193,12 @@ func (a ClaudeCodeAgent) nativeModels(ctx context.Context, workspace, model stri
 func (a CodexAgent) DiscoverModels(ctx context.Context, workspace string) (RuntimeModels, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	model, customModel := "", ""
-	if a.Settings != nil {
-		config, err := a.Settings.Load("codex")
-		if err != nil {
-			return RuntimeModels{}, ErrModelDiscovery
-		}
-		model = config.Model
-		if config.Provider != "native" {
-			customModel = config.Model
-		}
+	settings, err := loadModelSettings(a.Settings, "codex")
+	if err != nil {
+		return RuntimeModels{}, ErrModelDiscovery
 	}
+	custom := settings.Connections
+	model := settings.Model
 	runner := a.Runner
 	if runner == nil {
 		runner = OSProcessRunner{}
@@ -298,21 +291,14 @@ func (a CodexAgent) DiscoverModels(ctx context.Context, workspace string) (Runti
 	})
 	if !complete || len(result.Models) == 0 || (err != nil && ctx.Err() != nil) {
 		// 原生连接缺变量、目录也读不到时，自定义连接的模型仍然能用。
-		if result.MissingEnv == "" || customModel == "" {
+		if result.MissingEnv == "" || len(custom) == 0 {
 			return RuntimeModels{}, ErrModelDiscovery
 		}
 		result.Models = nil
 	}
 	// 自定义连接配置的模型不一定在官方目录里，仍需可选；同名的目录模型也改走自定义连接（见 CodexAgent.connection）。
-	if customModel != "" {
-		for index := range result.Models {
-			if result.Models[index].Value == customModel {
-				result.Models[index].Connection = ConnectionCustom
-			}
-		}
-		if !containsRuntimeModel(result.Models, customModel) {
-			result.Models = append(result.Models, RuntimeModel{Value: customModel, DisplayName: customModel, Connection: ConnectionCustom})
-		}
+	if len(custom) > 0 {
+		mergeCustomModels(&result, custom, "")
 	} else if result.DefaultModel != "" && !containsRuntimeModel(result.Models, result.DefaultModel) {
 		result.Models = append(result.Models, RuntimeModel{Value: result.DefaultModel, DisplayName: result.DefaultModel, Connection: ConnectionNative})
 	}

@@ -439,3 +439,28 @@ func TestCodexRequestUserInputFallsBackToEmptyAnswers(t *testing.T) {
 		})
 	}
 }
+
+// CLI 在收到提问回答后可能额外回一条 control_response，不应中断这一轮。
+func TestClaudeUnexpectedControlResponseAfterAnswerIsIgnored(t *testing.T) {
+	ask := func(context.Context, ProviderQuestion) (QuestionAnswer, error) {
+		return QuestionAnswer{Answers: map[string][]string{"q1": {"Postgres"}}}, nil
+	}
+	response, err := claudeQuestionTurn(t, ask, nil, func(feed func(string) error, next func() map[string]any, _ func() map[string]any) {
+		if err := feed(claudeAskLine); err != nil {
+			t.Fatal(err)
+		}
+		if decision := controlDecision(t, next()); decision["behavior"] != "allow" {
+			t.Fatalf("decision = %v", decision)
+		}
+		if err := feed(`{"type":"control_response","response":{"subtype":"success","request_id":"r1"}}`); err != nil {
+			t.Fatalf("unexpected control_response aborted the turn: %v", err)
+		}
+		if err := feed(`{"type":"control_response","response":{"subtype":"success","request_id":"milo-initialize"}}`); err != nil {
+			t.Fatalf("repeated initialize response aborted the turn: %v", err)
+		}
+		finishClaude(t, feed)
+	})
+	if err != nil || response.Result != "好了" {
+		t.Fatalf("response = %+v, %v", response, err)
+	}
+}

@@ -1,0 +1,7 @@
+{
+  "id": "C1-meeting-notes",
+  "first_message": "帮我做个记周会的小网页：每周记议题、结论、待办，能按周翻看。",
+  "fixture": "empty",
+  "timeout_s": 3600,
+  "max_user_decisions": 30
+}

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -33,43 +32,6 @@ func modelCommandEnvironment(ctx context.Context) []string {
 		}
 	}
 	return env
-}
-
-func configuredModelRunner(store *ModelSettingsStore, runtime, fallback string, runner ProcessRunner) (string, ProcessRunner, error) {
-	if runner == nil {
-		runner = OSProcessRunner{}
-	}
-	if store == nil {
-		return fallback, runner, nil
-	}
-	config, err := store.Load(runtime)
-	if err != nil {
-		return "", nil, err
-	}
-	model := config.Model
-	if model == "" {
-		model = fallback
-	}
-	if config.Provider == "native" {
-		return model, runner, nil
-	}
-	env := modelProcessEnvironment{}
-	var prefix []string
-	switch config.Provider {
-	case "anthropic":
-		env["ANTHROPIC_API_KEY"] = config.APIKey
-		env["ANTHROPIC_BASE_URL"] = config.BaseURL
-		// 显式 API 连接不混用宿主 OAuth 或云提供方选择。
-		for _, key := range []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
-			env[key] = ""
-		}
-	case "openai-responses":
-		env["MILO_MODEL_API_KEY"] = config.APIKey
-		prefix = []string{"-c", `model_provider="milo"`, "-c", `model_providers.milo.name="Milo"`, "-c", "model_providers.milo.base_url=" + strconv.Quote(openAIResponsesBaseURL(config.BaseURL)), "-c", `model_providers.milo.env_key="MILO_MODEL_API_KEY"`, "-c", `model_providers.milo.wire_api="responses"`, "-c", `model_providers.milo.requires_openai_auth=false`}
-	default:
-		return "", nil, ErrModelSettingsValidation
-	}
-	return model, modelConfiguredRunner{runner: runner, env: env, prefix: prefix, secret: config.APIKey}, nil
 }
 
 // tomlString 把文本写成 TOML 基本字符串，供 codex -c key=value 使用：JSON 的转义（\n、\"、\uXXXX）在 TOML 里同样有效。

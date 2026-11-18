@@ -539,6 +539,12 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if chatOnlyActions[input.Action] {
+		if t, err := s.Store.LoadTask(id); err == nil && t.ChatOnly() {
+			writeError(w, http.StatusConflict, errChatOnlyTask)
+			return
+		}
+	}
 	// 确认计划与继续执行需要和执行登记原子衔接，由执行入口自己取得租约。
 	if input.Action == "approve_plan" {
 		s.confirmPlan(w, r, id)

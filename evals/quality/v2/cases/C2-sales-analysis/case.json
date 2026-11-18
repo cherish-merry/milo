@@ -1,0 +1,7 @@
+{
+  "id": "C2-sales-analysis",
+  "first_message": "看一下上季度销售为什么没达标。",
+  "fixture": "sales",
+  "timeout_s": 3600,
+  "max_user_decisions": 30
+}

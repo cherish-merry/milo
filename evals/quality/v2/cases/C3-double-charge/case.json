@@ -1,0 +1,7 @@
+{
+  "id": "C3-double-charge",
+  "first_message": "用户反馈偶尔会重复扣款，查一下。",
+  "fixture": "shop-c3",
+  "timeout_s": 5400,
+  "max_user_decisions": 30
+}

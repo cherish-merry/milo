@@ -68,8 +68,57 @@ func TestRunSlotsSerializeWorkspaceAndLimit(t *testing.T) {
 	}
 }
 
-// 同一目录里同时发起的两个任务依次执行，代码变更不会记到对方名下。
+// 默认不限并行数、不锁目录；两个开关都要显式打开。
+func TestParallelDefaultsAreUnlimited(t *testing.T) {
+	t.Setenv("MILO_MAX_PARALLEL_TASKS", "")
+	t.Setenv("MILO_WORKSPACE_LOCK", "")
+	if got := defaultParallelTasks(); got != 0 {
+		t.Fatalf("default limit = %d, want unlimited", got)
+	}
+	if workspaceLockEnabled() {
+		t.Fatal("workspace lock should be off by default")
+	}
+	for value, want := range map[string]int{"3": 3, "0": 0, "-1": 0, "x": 0} {
+		t.Setenv("MILO_MAX_PARALLEL_TASKS", value)
+		if got := defaultParallelTasks(); got != want {
+			t.Fatalf("MILO_MAX_PARALLEL_TASKS=%q -> %d, want %d", value, got, want)
+		}
+	}
+	t.Setenv("MILO_WORKSPACE_LOCK", "1")
+	if !workspaceLockEnabled() {
+		t.Fatal("MILO_WORKSPACE_LOCK=1 should enable the lock")
+	}
+	// 不限时、不传目录时，多少个都直接拿到名额。
+	slots := &runSlots{}
+	var releases []func()
+	for i := 0; i < 8; i++ {
+		release, err := slots.acquire(context.Background(), "", func(slotBusy) { t.Fatal("unlimited slots must not queue") })
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
+	}
+	for _, release := range releases {
+		release()
+	}
+}
+
+// 默认同一目录里的两个任务并行执行，不排队。
+func TestParallelTasksInSameWorkspaceRunConcurrentlyByDefault(t *testing.T) {
+	t.Setenv("MILO_MAX_PARALLEL_TASKS", "")
+	t.Setenv("MILO_WORKSPACE_LOCK", "")
+	runSameWorkspacePair(t, false)
+}
+
+// 打开目录锁时，同一目录里同时发起的两个任务依次执行，代码变更不会记到对方名下。
 func TestParallelTasksInSameWorkspaceKeepChangesApart(t *testing.T) {
+	t.Setenv("MILO_MAX_PARALLEL_TASKS", "")
+	t.Setenv("MILO_WORKSPACE_LOCK", "1")
+	runSameWorkspacePair(t, true)
+}
+
+func runSameWorkspacePair(t *testing.T, locked bool) {
+	t.Helper()
 	base := t.TempDir()
 	repo, _ := filepath.EvalSymlinks(t.TempDir())
 	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"}} {
@@ -126,18 +175,22 @@ func TestParallelTasksInSameWorkspaceKeepChangesApart(t *testing.T) {
 			data, _ := json.Marshal(event.Changes)
 			for _, field := range strings.Split(string(data), "\"") {
 				if strings.HasPrefix(field, "agent-") && strings.HasSuffix(field, ".txt") {
-					if !strings.HasPrefix(field, own) {
+					if locked && !strings.HasPrefix(field, own) {
 						t.Fatalf("task %s was credited with %s", id, field)
 					}
 					seen = true
 				}
 			}
 		}
-		if !seen {
+		if locked && !seen {
 			t.Fatalf("task %s lost its own change", id)
 		}
 	}
-	if queued != 1 {
-		t.Fatalf("exactly one task should have queued, got %d", queued)
+	want := 0
+	if locked {
+		want = 1
+	}
+	if queued != want {
+		t.Fatalf("expected %d queued task(s), got %d", want, queued)
 	}
 }

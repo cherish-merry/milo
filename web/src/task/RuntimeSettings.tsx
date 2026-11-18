@@ -5,6 +5,7 @@ import { Avatar, useAccount } from '../Account'
 import { PromptSettings } from './PromptSettings'
 import { UsageSettings } from './UsageStats'
 import { DataDirSettings } from './DataDirSettings'
+import { BetaSettings } from './features'
 import { InferenceServiceDialog, preferServiceModel, serviceRuntime, useServiceModels } from './InferenceService'
 import { useConfirmation } from '../Confirmation'
 import { LanguageSelect } from '../LanguageSelect'
@@ -71,7 +72,7 @@ export function RuntimeSettings({ controller, close, zh }: { controller: Runtime
     <main className="runtime-settings" aria-labelledby="runtime-settings-title">
       <div className="settings-content">
         <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '用量' : 'Usage') : (zh ? '通用' : 'General')}</h1>{section === 'general' && <p>{zh ? '个性化你的 Milo 工作区。' : 'Personalize your Milo workspace.'}</p>}{section === 'usage' && <p>{zh ? '你在 Milo 推理服务上的用量。' : 'Your usage of the Milo inference service.'}</p>}</header>
-        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><DataDirSettings zh={zh}/><MiloHubSettings zh={zh}/></>}
+        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/><BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><DataDirSettings zh={zh}/><MiloHubSettings zh={zh}/></>}
       </div>
     </main>{confirmation}
   </div>

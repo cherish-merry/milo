@@ -26,27 +26,42 @@ type CodexAgent struct {
 
 // codexConnection 是一轮调用用的连接。
 type codexConnection struct {
-	// model 是设置里的模型：自定义连接配置的模型，或原生连接的默认模型。
+	// model 是传给 --model 的模型：自定义连接配置的模型，或原生连接的默认模型。
 	model  string
 	runner ProcessRunner
+	// custom 表示走 Milo 自定义连接：这时总是用连接配置的模型（所选值可能是 milo-custom:<id>）。
+	custom bool
 	// alternative 是走原生连接时可以改用的自定义连接模型；没有自定义连接时为空。
 	alternative string
 }
 
-// 自定义连接只属于它配置的模型。显式选择其他模型时沿用 Codex 原生连接，
+// 自定义连接只属于它配置的模型（milo-custom:<id> 指定某一条，见 ModelSettings.ResolveConnection）。显式选择其他模型时沿用 Codex 原生连接，
 // 避免本地目录发现的模型误用自定义 provider 的地址和凭据；原生连接要求的变量先补齐（见 codex_credentials.go）。
 func (a CodexAgent) connection(ctx context.Context, model string, runner ProcessRunner) (codexConnection, error) {
-	configuredModel, configuredRunner, err := configuredModelRunner(a.Settings, "codex", "", runner)
+	if runner == nil {
+		runner = OSProcessRunner{}
+	}
+	settings, err := loadModelSettings(a.Settings, "codex")
 	if err != nil {
 		return codexConnection{}, err
 	}
-	_, custom := configuredRunner.(modelConfiguredRunner)
-	if custom && (model == "" || model == configuredModel) {
-		return codexConnection{model: configuredModel, runner: configuredRunner}, nil
+	custom, ok, err := settings.ResolveConnection(model, "")
+	if err != nil {
+		return codexConnection{}, err
 	}
-	connection := codexConnection{model: configuredModel, runner: runner}
-	if custom {
-		connection.alternative = configuredModel
+	if ok {
+		configured, err := connectionRunner("codex", custom, runner)
+		if err != nil {
+			return codexConnection{}, err
+		}
+		return codexConnection{model: custom.Model, runner: configured, custom: true}, nil
+	}
+	connection := codexConnection{model: nativeModelOf(settings), runner: runner}
+	for _, c := range settings.Connections {
+		if c.Model != "" {
+			connection.alternative = c.Model
+			break
+		}
 	}
 	native, err := withCodexNativeEnvironment(ctx, runner)
 	if missing, ok := err.(*MissingEnvironmentError); ok {
@@ -118,7 +133,7 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 		return AgentResponse{}, connectionErr
 	}
 	runner, alternative = connection.runner, connection.alternative
-	if r.Model == "" {
+	if connection.custom || r.Model == "" {
 		r.Model = connection.model
 	}
 	// Task 必须维护工作区内的 task.json 与交付文件；显式限定为工作区可写，

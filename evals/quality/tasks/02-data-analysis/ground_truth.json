@@ -1,0 +1,26 @@
+{
+  "rows_total": 811,
+  "duplicate_order_rows": 6,
+  "missing_amount_rows": 9,
+  "outlier_order_amount": 22743.0,
+  "outlier_order_id": "O10805",
+  "revenue_total_clean": 266436.68,
+  "revenue_by_region": {
+    "East": 51820.47,
+    "North": 83619.2,
+    "South": 65076.34,
+    "West": 65920.67
+  },
+  "revenue_by_month": {
+    "1": 41454.5,
+    "2": 38017.57,
+    "3": 68193.83,
+    "4": 47142.94,
+    "5": 33723.29,
+    "6": 37904.55
+  },
+  "top_region": "North",
+  "east_may_vs_apr_pct": -65.4,
+  "tolerance_pct": 2.0,
+  "note": "真值按“按 order_id 去重 + 剔除 amount 缺失”口径；若 Agent 用其他口径但说明清楚，评委可酌情给分。"
+}

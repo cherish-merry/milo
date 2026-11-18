@@ -1,0 +1,7 @@
+{
+  "id": "C4-partial-refund",
+  "first_message": "支持部分退款：退款金额可以小于订单金额，库存按退回的商品恢复，退款后通知用户。",
+  "fixture": "shop-c4",
+  "timeout_s": 5400,
+  "max_user_decisions": 30
+}

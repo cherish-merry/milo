@@ -133,3 +133,51 @@ func TestTaskReferenceBrief(t *testing.T) {
 		t.Fatal("a changed reference needs a new key")
 	}
 }
+
+func TestChatModeInstructionBlocks(t *testing.T) {
+	task := &Task{ID: "11111111-1111-4111-8111-111111111111", Mode: TaskModeChat}
+	reference := &TaskFlowReference{FlowID: "f", Version: "1", Name: "需求", Nodes: []TaskReferenceNode{{ID: "a", Title: "评审"}}}
+	blocks := taskInstructionBlocks(nil, task, "/repo", reference, "", "zh-CN")
+	if len(blocks) != 1 {
+		t.Fatalf("chat task should not receive the reference Flow, got %d blocks", len(blocks))
+	}
+	rules := blocks[0].text
+	for _, want := range []string{"## 回复", "## 工作方式", "「【无更新】」", "auth_required", "## 运行环境"} {
+		if !strings.Contains(rules, want) {
+			t.Fatalf("chat rules are missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"## 成果", "proposed", "plan[]"} {
+		if strings.Contains(rules, unwanted) {
+			t.Fatalf("chat rules should not mention %q", unwanted)
+		}
+	}
+}
+
+func TestCreateTaskModeFollowsOutcomesSwitch(t *testing.T) {
+	store := NewStore(t.TempDir())
+	outcomes := false
+	store.Outcomes = func() bool { return outcomes }
+	chat, err := store.CreateTaskInWorkspace("你好", "claude-code", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !chat.ChatOnly() {
+		t.Fatalf("mode = %q, want chat while the switch is off", chat.Mode)
+	}
+	chat.FlowReference = &TaskFlowReference{FlowID: "f", Version: "1", Name: "需求"}
+	if err = store.SaveTask(chat); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, _ := store.LoadTask(chat.ID); loaded.FlowReference != nil || !loaded.ChatOnly() {
+		t.Fatalf("chat task kept a Flow reference or lost its mode: %+v", loaded)
+	}
+	outcomes = true
+	full, err := store.CreateTaskInWorkspace("拆一下", "claude-code", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.ChatOnly() {
+		t.Fatal("task created with the switch on should use outcomes mode")
+	}
+}

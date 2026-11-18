@@ -25,3 +25,5 @@
 .inference-url-row button{flex:none}
 .model-settings-dialog .account-signin p{margin:0}
 .model-settings-dialog p.inference-or{margin:var(--milo-space-5) 0 0;text-align:center;font-size:var(--milo-fs-sm)}
+.model-settings-dialog .model-delete{margin-right:auto;color:var(--milo-danger);border-color:var(--milo-danger-line)}
+.model-settings-dialog .model-delete:hover{background:var(--milo-danger-soft)}

@@ -149,7 +149,12 @@ func taskInstructionBlocks(store *prompt.PromptStore, t *Task, workspace string,
 	if t.EffectiveRuntime() == codexRuntime {
 		codex = "true"
 	}
-	rules := prompt.Text(store, "session_rules", "workspace", workspace, "task_dir", taskDir, "language", runner.LocaleName(locale), "codex", codex, "marker", marker)
+	// 对话模式用精简的规则：不要求维护计划和成果，也不下发参考 Flow。
+	rulesKey := "session_rules"
+	if t.ChatOnly() {
+		rulesKey, reference = "chat_rules", nil
+	}
+	rules := prompt.Text(store, rulesKey, "workspace", workspace, "task_dir", taskDir, "language", runner.LocaleName(locale), "codex", codex, "marker", marker)
 	blocks := []instructionBlock{{name: "contract", key: contextHash(rules)[:12], text: rules}}
 	if reference != nil {
 		blocks = append(blocks, instructionBlock{name: "reference", key: taskReferenceKey(reference), text: strings.TrimSpace(TaskReferenceBrief(store, reference, taskDir))})

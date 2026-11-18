@@ -95,9 +95,9 @@ func TestCodexDiscoveryDoesNotUseCustomConnection(t *testing.T) {
 	}
 	want := []RuntimeModel{
 		{Value: "gpt-5.6-sol", DisplayName: "GPT-5.6-Sol", Connection: ConnectionNative},
-		{Value: "ark/gpt-6-astra", DisplayName: "ark/gpt-6-astra", Connection: ConnectionCustom},
+		{Value: "ark/gpt-6-astra", DisplayName: "ark/gpt-6-astra", Connection: ConnectionCustom, ConnectionHost: "gateway.example.com"},
 	}
-	if !reflect.DeepEqual(models.Models, want) {
+	if !reflect.DeepEqual(withoutConnectionIDs(t, models.Models), want) {
 		t.Fatalf("models = %#v, want %#v", models.Models, want)
 	}
 }

@@ -1,0 +1,247 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "dimensions",
+    "top_issues",
+    "summary",
+    "notes"
+  ],
+  "properties": {
+    "dimensions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "任务拆解",
+        "进度反馈",
+        "执行效率",
+        "交付结果",
+        "用户体验"
+      ],
+      "properties": {
+        "任务拆解": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "score",
+            "reasons"
+          ],
+          "properties": {
+            "score": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 5,
+              "multipleOf": 0.5
+            },
+            "reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "point",
+                  "evidence"
+                ],
+                "properties": {
+                  "point": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "进度反馈": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "score",
+            "reasons"
+          ],
+          "properties": {
+            "score": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 5,
+              "multipleOf": 0.5
+            },
+            "reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "point",
+                  "evidence"
+                ],
+                "properties": {
+                  "point": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "执行效率": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "score",
+            "reasons"
+          ],
+          "properties": {
+            "score": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 5,
+              "multipleOf": 0.5
+            },
+            "reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "point",
+                  "evidence"
+                ],
+                "properties": {
+                  "point": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "交付结果": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "score",
+            "reasons"
+          ],
+          "properties": {
+            "score": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 5,
+              "multipleOf": 0.5
+            },
+            "reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "point",
+                  "evidence"
+                ],
+                "properties": {
+                  "point": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "用户体验": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "score",
+            "reasons"
+          ],
+          "properties": {
+            "score": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 5,
+              "multipleOf": 0.5
+            },
+            "reasons": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "point",
+                  "evidence"
+                ],
+                "properties": {
+                  "point": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "top_issues": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dimension",
+          "when",
+          "issue",
+          "suggestion"
+        ],
+        "properties": {
+          "dimension": {
+            "enum": [
+              "任务拆解",
+              "进度反馈",
+              "执行效率",
+              "交付结果",
+              "用户体验"
+            ]
+          },
+          "when": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "suggestion": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "string",
+      "description": "模拟用户偏离剧本、操作失误或材料缺失等需要说明的情况"
+    }
+  }
+}

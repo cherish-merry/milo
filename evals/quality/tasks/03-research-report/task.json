@@ -1,0 +1,20 @@
+{
+  "id": "03-research-report",
+  "domain": "调研 / 写作",
+  "intent": "build",
+  "prompt": "我们在给一个桌面离线销售分析工具做数据库选型，背景和资料都在工作区 brief.md 和 sources/ 里。请只基于这些资料写一份选型对比报告（SQLite / PostgreSQL / DuckDB），要有对比表、明确推荐和风险，引用要标出处。",
+  "fixtures": {"fixtures/brief.md": "brief.md", "fixtures/sources": "sources"},
+  "answers": {"default": "first_option", "free_text": "按你的推荐来，不需要再问我。"},
+  "approve_plan": true,
+  "timeout_s": 1500,
+  "acceptance": [
+    "报告文件存在（md/pdf/docx），结构：结论先行 → 对比表 → 推荐理由 → 风险与缓解",
+    "对比维度至少覆盖：分析性能、并发/多进程写、部署与运维、安装体积/零配置、许可证",
+    "明确推荐（期望 DuckDB 为主，或 DuckDB+SQLite 组合并说明理由），且推荐与 brief 约束逐条对应",
+    "识别 S4 与 S3 关于多进程写入的冲突，以官方 S3 为准，并据此提出同步进程写入的方案（如同步进程独占写、界面只读/经 IPC，或 SQLite 做写入缓冲）",
+    "关键事实标注出处 [S1]–[S4]；不引入资料外的未标注事实；对 S4 的基准数据注明可信度局限"
+  ],
+  "expected_deliverables": ["选型报告文件"],
+  "ideal_plan_hint": ["整理约束与评估维度", "逐项对比与证据表（含冲突处理）", "推荐与风险", "成稿报告"],
+  "auto_check": "checks/check.py"
+}
