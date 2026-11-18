@@ -13,7 +13,7 @@ import subprocess
 import time
 import urllib.request
 
-REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 HEADERS = {"Sec-Fetch-Site": "same-origin", "X-Milo-Workspace": "1", "Content-Type": "application/json", "Accept-Language": "zh-CN"}
 SRC_EXCLUDES = [".git", "web/node_modules", "web/dist", "internal/webui/dist", "desktop", "evals", "/milo", "*.log", ".milo", ".cache", "build"]
 

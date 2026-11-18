@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """汇总一个批次的评分：每个案例 × 运行时的合格率、各维度中位数、常见问题；可和另一个批次对比。
 
-  python3 evals/quality/v2/harness/report.py --batch 20261118-1530 [--baseline 20261110-0900]
+  python3 evals/quality/harness/report.py --batch 20261118-1530 [--baseline 20261110-0900]
 
 报告写在批次目录的 report.md / report.json。
 """

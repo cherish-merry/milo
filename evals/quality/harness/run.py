@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """跑评测：每次运行用隔离的 Milo 实例 + 浏览器，由模拟用户在界面上走完整个案例。
 
-  python3 evals/quality/v2/harness/run.py --cases C1,C3 --runtimes codex,claude-code --repeat 3 --jobs 2
-  python3 evals/quality/v2/harness/run.py --batch 20261118-1530      # 续跑：跳过已完成的运行
+  python3 evals/quality/harness/run.py --cases C1,C3 --runtimes codex,claude-code --repeat 3 --jobs 2
+  python3 evals/quality/harness/run.py --batch 20261118-1530      # 续跑：跳过已完成的运行
 
 所有运行产物都写在评测目录（默认 ~/.milo-evals，可用 --eval-home 或 MILO_EVAL_HOME 指定），不写进仓库。
 同一个批次可以反复执行：已完成的运行会跳过，--rerun 重跑失败或超时的运行。
@@ -23,9 +23,9 @@ import traceback
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-V2 = os.path.dirname(HERE)
+ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(V2, "fixtures"))
+sys.path.insert(0, os.path.join(ROOT, "fixtures"))
 import adapter_milo  # noqa: E402
 import llm  # noqa: E402
 from materialize import materialize  # noqa: E402
@@ -40,9 +40,9 @@ def now():
 
 
 def load_case(case_id):
-    for name in sorted(os.listdir(os.path.join(V2, "cases"))):
+    for name in sorted(os.listdir(os.path.join(ROOT, "cases"))):
         if name == case_id or name.split("-")[0] == case_id:
-            d = os.path.join(V2, "cases", name)
+            d = os.path.join(ROOT, "cases", name)
             spec = json.load(open(os.path.join(d, "case.json"), encoding="utf-8"))
             spec["dir"] = d
             spec["md"] = open(os.path.join(d, "case.md"), encoding="utf-8").read()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """给一个批次里跑完的运行打分：AI 评委只看用户经历到的材料（界面时间线、截图、用户日志、交付物、客观核验）。
 
-  python3 evals/quality/v2/harness/judge.py --batch 20261118-1530 [--samples 1] [--rejudge]
+  python3 evals/quality/harness/judge.py --batch 20261118-1530 [--samples 1] [--rejudge]
 
 结果写在每个运行目录的 judge.json；--samples N 时每次评分单独保存，judge.json 取各维度中位数。
 """
