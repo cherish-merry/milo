@@ -104,7 +104,7 @@ func TestTurnsCarryRulesOnceAndFactsEveryTurn(t *testing.T) {
 		t.Fatalf("first turn should carry only the request:\n%s", first)
 	}
 	instructions := h.agent.instructions[0]
-	for _, want := range []string{"# Milo 会话规则", "## 计划与执行", "## 成果", "## task.json", "「自动化运行」", "# 已连接的平台"} {
+	for _, want := range []string{"# Milo 会话规则", "## 清单", "## 执行", "## task.json", "「自动化运行」", "# 已连接的平台"} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("session instructions are missing %q", want)
 		}
