@@ -99,13 +99,13 @@ func TestInstructionBlocks(t *testing.T) {
 	}
 	rules := blocks[0].text
 	namespace := ".milo/tasks/" + task.ID + "/"
-	for _, want := range []string{"# Milo 会话规则", "任务工作目录：/repo。", "应用语言是 简体中文", "`" + namespace + "task.json`", "## 回复", "## 计划与执行", "「【无更新】」", "## 成果", "## task.json", namespace + "deliverables/", "## 运行环境"} {
+	for _, want := range []string{"# Milo 会话规则", "工作目录：/repo。", "应用语言是 简体中文", "`" + namespace + "task.json`", "## 回复", "## 清单", "「【无更新】」", "## 执行", "## task.json", namespace + "deliverables/", "## 运行环境"} {
 		if !strings.Contains(rules, want) {
 			t.Fatalf("session rules are missing %q", want)
 		}
 	}
 	// 子 Agent 不能碰的是整个 .milo 目录，不只是本任务的目录；Codex 那一节只给 Codex。
-	if !strings.Contains(rules, "子 Agent 不碰 `.milo` 目录") || strings.Contains(rules, "{{") || strings.Contains(rules, "codex-file-citation") {
+	if !strings.Contains(rules, "子 Agent 不碰 `.milo`") || strings.Contains(rules, "{{") || strings.Contains(rules, "codex-file-citation") {
 		t.Fatal("session rules left placeholders or carry the Codex section")
 	}
 	if !strings.Contains(blocks[1].text, "`"+namespace+"reference-flow.json`") {
