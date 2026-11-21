@@ -1,6 +1,6 @@
 """被测应用适配层：评测里唯一依赖 Milo 的代码。
 
-只做四件事：构建带界面的 Milo、用隔离的数据目录启动、用初始消息开一个任务、在浏览器里打开这个任务。
+只做五件事：构建带界面的 Milo、用隔离的数据目录启动、设置任务模式、用初始消息开一个任务、在浏览器里打开这个任务。
 之后的一切（看进度、回答、确认、验收）都由模拟用户在界面上完成，记录的也只是界面。
 Milo 的命令行参数、接口或界面入口变了，只改这个文件。
 """
@@ -88,6 +88,10 @@ class App:
         with urllib.request.urlopen(req, timeout=60) as resp:
             raw = resp.read()
             return json.loads(raw) if raw else None
+
+    def set_mode(self, mode):
+        """任务模式：outcomes = 成果模式（Beta），chat = 基础对话。只影响之后新建的任务。"""
+        self._call("PUT", "/api/settings/features", {"outcomes": mode == "outcomes"})
 
     def runtimes(self):
         return self._call("GET", "/api/runtimes")

@@ -7,6 +7,8 @@ import { ArtifactDocument, boundedText } from './ArtifactDocument'
 import type { Task, TaskArtifact, TaskOutput } from './model'
 
 export function taskArtifactURL(taskID: string, artifactID: string) { return `${API_URL}/api/tasks/${encodeURIComponent(taskID)}/artifacts/${encodeURIComponent(artifactID)}` }
+// 过程里读过的图片：按工作目录内的路径预览，服务端只认位图。
+export function taskFileURL(taskID: string, path: string) { return `${API_URL}/api/tasks/${encodeURIComponent(taskID)}/files?path=${encodeURIComponent(path)}` }
 export function taskArtifactDisplayName(artifact: TaskArtifact, outputs?: TaskOutput[]) {
   const title = outputs?.find(output => output.id === artifact.output_id || output.artifact_id === artifact.id)?.title?.trim()
   if (!title) return artifact.name
@@ -119,7 +121,8 @@ function safeURL(value?: string) {
 }
 
 // 产出列表：文件（含版本）、链接、预览地址按真实状态展示；没能归档的产出直接显示原因。
-export function TaskOutputList({ task, outputs, zh, empty }: { task: Task; outputs: TaskOutput[]; zh: boolean; empty?: React.ReactNode }) {
+// task 只用 id 和归档文件：群聊的验收面板拿的是别的任务的产出，没有整份任务。
+export function TaskOutputList({ task, outputs, zh, empty }: { task: Pick<Task, 'id' | 'artifacts'>; outputs: TaskOutput[]; zh: boolean; empty?: React.ReactNode }) {
   const [preview, setPreview] = useState<{ artifact: TaskArtifact; name: string }>()
   const opener = useArtifactOpener(task.id, zh)
   if (!outputs.length) return <>{empty ?? null}</>
@@ -129,10 +132,11 @@ export function TaskOutputList({ task, outputs, zh, empty }: { task: Task; outpu
     const url = safeURL(output.url)
     if (output.status === 'invalid') return <li key={output.id} className="task-output is-invalid"><AlertTriangle size={16} aria-hidden="true" /><div><strong>{title}</strong><small>{output.reason || (zh ? '无法登记' : 'Could not register')}</small></div></li>
     if (output.type === 'file') {
-      const artifact = output.artifact_id ? artifacts.get(output.artifact_id) : undefined
+      // 话题里的一条消息只带它那一轮归档的版本：最新版不在这里就找这个产出的别的版本，别显示成“还没归档”。
+      const artifact = (output.artifact_id ? artifacts.get(output.artifact_id) : undefined) || [...artifacts.values()].filter(item => item.output_id === output.id || output.versions?.some(version => version.artifact_id === item.id)).at(-1)
       const versions = output.versions?.length || 0
       const name = artifact ? taskArtifactDisplayName(artifact, outputs) : title
-      if (!artifact) return <li key={output.id} className="task-output is-pending"><FileText size={16} aria-hidden="true" /><div><strong>{title}</strong><small>{output.reason || (zh ? '本轮结束后归档' : 'Archived when this turn ends')}</small></div></li>
+      if (!artifact) return <li key={output.id} className="task-output is-pending"><FileText size={16} aria-hidden="true" /><div><strong>{title}</strong><small>{output.reason || (zh ? '正在归档…' : 'Archiving…')}</small></div></li>
       const previewable = !artifact.linked && taskArtifactFormat(artifact.name) !== 'unsupported'
       return <li key={output.id} className="task-output">
         {artifact.linked ? <Package size={16} aria-hidden="true" /> : <FileText size={16} aria-hidden="true" />}

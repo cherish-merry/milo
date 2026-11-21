@@ -6,45 +6,51 @@ import { PromptSettings } from './PromptSettings'
 import { UsageSettings } from './UsageStats'
 import { DataDirSettings } from './DataDirSettings'
 import { BetaSettings } from './features'
+import { runtimeStatusText, type RuntimeInfo } from './runtimeStatus'
+import { RuntimeOverviewSettings, type OnboardingController } from './Onboarding'
 import { InferenceServiceDialog, preferServiceModel, serviceRuntime, useServiceModels } from './InferenceService'
 import { useConfirmation } from '../Confirmation'
 import { LanguageSelect } from '../LanguageSelect'
 import { useTheme, type ThemeMode } from '../theme'
 import './runtime-settings.css'
-export type RuntimeInfo = { id: string; name: string; installed: boolean; available: boolean; task_capable: boolean; reason?: string }
+export type { RuntimeInfo } from './runtimeStatus'
 const preferenceKey = 'milo.task.default-runtime', draftKey = 'milo.task.draft.runtime'
 function stored(key: string) { try { return localStorage.getItem(key) || '' } catch { return '' } }
 function save(key: string, value: string) { try { localStorage.setItem(key, value) } catch { /* Optional local preference. */ } }
-export function runtimeReason(runtime: RuntimeInfo, zh: boolean) {
-  if (runtime.available && runtime.task_capable) return zh ? '可用于新任务' : 'Ready for new tasks'
-  if (!runtime.installed) return zh ? '未检测到本地安装' : 'Not installed locally'
-  if (runtime.reason === 'tool_free_boundaries_unsupported') return zh ? '当前 CLI 未通过只读阶段能力验证，请更新后重新检测' : 'The current CLI failed read-only stage capability checks; update and refresh discovery'
-  if (runtime.reason === 'incompatible') return zh ? 'CLI 版本不兼容，请更新后重新检测' : 'Incompatible CLI version; update and refresh discovery'
-  if (runtime.reason === 'adapter_unavailable') return zh ? '运行时适配器不可用' : 'Runtime adapter unavailable'
-  if (runtime.reason === 'probe_failed') return zh ? '本地探测失败，请重新检测' : 'Local discovery failed; refresh to retry'
-  if (runtime.reason === 'missing_capabilities') return zh ? 'CLI 缺少所需能力' : 'CLI capabilities missing'
-  if (!runtime.task_capable) return zh ? '尚未接入任务协议' : 'Task protocol not supported'
-  return zh ? '本地探测失败' : 'Local discovery failed'
-}
+// 状态文案和就绪卡、设置页共用一套（见 runtimeStatus.ts）。
+export const runtimeReason = runtimeStatusText
 export function useTaskRuntimes() {
-  const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('')
+  const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [gitMissing, setGitMissing] = useState(false)
   const [preference, setPreference] = useState(() => stored(preferenceKey) || 'claude-code')
   const [draft, setDraft] = useState(() => stored(draftKey) || stored(preferenceKey) || 'claude-code')
-  const [refreshIndex, setRefreshIndex] = useState(0)
+  // refresh 为真时带 refresh=1 让后端重新探测本地 CLI；为假只重读（安装、登录进行中的轮询，以及动作结束后取新状态——
+  // 后端在动作结束时已让探测缓存失效，重读就会重新探测）。
+  const [load, setLoad] = useState({ n: 0, refresh: false })
   useEffect(() => {
-    const abort = new AbortController(); setLoading(true); setError('')
-    // 首次加载用后端缓存的探测结果；用户点刷新时带 refresh=1 让后端重新探测本地 CLI。
-    request<{ runtimes: RuntimeInfo[] }>(refreshIndex > 0 ? '/api/runtimes?refresh=1' : '/api/runtimes', { signal: abort.signal }).then(value => { if (!Array.isArray(value?.runtimes)) throw new Error('invalid discovery response'); if (!abort.signal.aborted) setRuntimes(value.runtimes) }).catch(() => { if (!abort.signal.aborted) { setRuntimes([]); setError('discovery_failed') } }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
+    const abort = new AbortController()
+    const initial = load.n === 0 || load.refresh
+    if (initial) { setLoading(true); setError('') }
+    request<{ runtimes: RuntimeInfo[]; git_missing?: boolean }>(load.refresh ? '/api/runtimes?refresh=1' : '/api/runtimes', { signal: abort.signal }).then(value => {
+      if (!Array.isArray(value?.runtimes)) throw new Error('invalid discovery response')
+      if (!abort.signal.aborted) { setRuntimes(value.runtimes); setGitMissing(value.git_missing === true); setError('') }
+    }).catch(() => { if (!abort.signal.aborted && initial) { setRuntimes([]); setError('discovery_failed') } }).finally(() => { if (!abort.signal.aborted && initial) setLoading(false) })
     return () => abort.abort()
-  }, [refreshIndex])
+  }, [load])
+  // Milo 替用户安装或登录时每秒重读一次状态，结束后自动停。
+  const acting = runtimes.some(item => item.action?.state === 'running')
+  useEffect(() => {
+    if (!acting) return
+    const timer = window.setInterval(() => setLoad(current => ({ n: current.n + 1, refresh: false })), 1000)
+    return () => window.clearInterval(timer)
+  }, [acting])
   function choose(value: string) { setDraft(value); save(draftKey, value) }
   function prefer(value: string) { setPreference(value); save(preferenceKey, value) }
   // 运行时与模型一起在模型选择器里选，新任务沿用上次的选择，不再单独重置运行时。
-  return { runtimes, loading, error, preference, draft, choose, prefer, refresh: () => setRefreshIndex(n => n + 1) }
+  return { runtimes, loading, error, gitMissing, preference, draft, choose, prefer, refresh: () => setLoad(current => ({ n: current.n + 1, refresh: true })), poll: () => setLoad(current => ({ n: current.n + 1, refresh: false })) }
 }
 export type RuntimeController = ReturnType<typeof useTaskRuntimes>
 type Section = 'general' | 'usage' | 'prompts'
-export function RuntimeSettings({ controller, close, zh }: { controller: RuntimeController; close: () => void; zh: boolean }) {
+export function RuntimeSettings({ controller, onboarding, close, zh }: { controller: RuntimeController; onboarding?: OnboardingController; close: () => void; zh: boolean }) {
   const [section, setSection] = useState<Section>('general')
   const [promptDirty, setPromptDirty] = useState(false), [debug, setDebug] = useState(false)
   const { confirm, confirmation } = useConfirmation()
@@ -72,7 +78,7 @@ export function RuntimeSettings({ controller, close, zh }: { controller: Runtime
     <main className="runtime-settings" aria-labelledby="runtime-settings-title">
       <div className="settings-content">
         <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '用量' : 'Usage') : (zh ? '通用' : 'General')}</h1>{section === 'general' && <p>{zh ? '个性化你的 Milo 工作区。' : 'Personalize your Milo workspace.'}</p>}{section === 'usage' && <p>{zh ? '你在 Milo 推理服务上的用量。' : 'Your usage of the Milo inference service.'}</p>}</header>
-        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/><BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><DataDirSettings zh={zh}/><MiloHubSettings zh={zh}/></>}
+        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/>{onboarding && <RuntimeOverviewSettings zh={zh} ob={onboarding}/>}<BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><DataDirSettings zh={zh}/><MiloHubSettings zh={zh}/></>}
       </div>
     </main>{confirmation}
   </div>

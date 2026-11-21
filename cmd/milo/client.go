@@ -132,7 +132,11 @@ func bundledExecutable(path string) bool {
 // current environment, keeping the inherited entries as a fallback.
 func adoptLoginShellPath() {
 	if runtime.GOOS == "windows" {
-		// Windows 的 PATH 由系统环境变量提供，没有登录 shell 的 rc 文件要读。
+		// Windows 的 PATH 由系统环境变量提供，没有登录 shell 的 rc 文件要读；
+		// 只补上官方安装器和 npm 放 CLI 的目录，刚装完不重新登录也能找到。
+		if merged := mergePaths(os.Getenv("PATH"), commonRunnerPaths()); merged != "" {
+			os.Setenv("PATH", merged)
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -166,7 +170,15 @@ func mergePaths(lists ...string) string {
 
 func commonRunnerPaths() string {
 	if runtime.GOOS == "windows" {
-		return ""
+		// Claude Code 和 Codex 的官方安装器装到 %USERPROFILE%\.local\bin，npm 全局安装的命令在 %APPDATA%\npm。
+		var paths []string
+		if home, err := os.UserHomeDir(); err == nil {
+			paths = append(paths, filepath.Join(home, ".local", "bin"))
+		}
+		if appdata := os.Getenv("APPDATA"); appdata != "" {
+			paths = append(paths, filepath.Join(appdata, "npm"))
+		}
+		return strings.Join(paths, string(os.PathListSeparator))
 	}
 	paths := []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
 	if home, err := os.UserHomeDir(); err == nil {

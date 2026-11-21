@@ -77,7 +77,43 @@ func (s *Service) openTaskArtifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	reveal := input.Reveal || executableExtensions[strings.ToLower(filepath.Ext(located.Path))]
+	s.openLocatedFile(w, r, located, input.Reveal)
+}
+
+// openTaskPath 打开对话正文里写的一个本地路径（没登记成产出的文件，用户 11-21：点了应该能正确打开）：
+// 只接受工作目录内已存在的文件，其余和打开产出一样交给系统默认应用。
+func (s *Service) openTaskPath(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !localWorkspaceRequest(r) || r.Header.Get("X-Milo-Workspace") != "1" {
+		writeError(w, http.StatusForbidden, errors.New("打开文件仅支持本机同源访问；请在运行 Milo 的电脑上打开 localhost 地址"))
+		return
+	}
+	var input struct {
+		Path   string `json:"path"`
+		Reveal bool   `json:"reveal"`
+	}
+	if err := decodeChatJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	located, err := s.Store.LocateTaskPath(r.PathValue("id"), input.Path)
+	switch {
+	case errors.Is(err, task.ErrFileOutsideWorkspace):
+		writeError(w, http.StatusForbidden, errors.New("只能打开任务工作目录里的文件"))
+		return
+	case errors.Is(err, os.ErrNotExist):
+		writeError(w, http.StatusNotFound, errors.New("文件不存在："+input.Path))
+		return
+	case err != nil:
+		writeLoadError(w, err)
+		return
+	}
+	s.openLocatedFile(w, r, located, input.Reveal)
+}
+
+// openLocatedFile 在文件所在设备上用默认应用打开它；可执行类型只在文件管理器里选中。
+func (s *Service) openLocatedFile(w http.ResponseWriter, r *http.Request, located task.LocatedArtifact, wantReveal bool) {
+	reveal := wantReveal || executableExtensions[strings.ToLower(filepath.Ext(located.Path))]
 	command, ok := openFileCommand(located.Info.OS, located.Path, reveal)
 	if !ok {
 		writeError(w, http.StatusNotImplemented, errors.New("工作目录所在的系统不支持用默认应用打开文件"))
@@ -96,21 +132,4 @@ func (s *Service) openTaskArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"path": located.Path, "revealed": reveal})
-}
-
-// taskChangeDiff 返回某段已记录改动里一个文件的逐行对比。
-func (s *Service) taskChangeDiff(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	query := r.URL.Query()
-	diff, err := s.Store.TaskChangeDiff(r.PathValue("id"), query.Get("from"), query.Get("to"), query.Get("path"))
-	switch {
-	case errors.Is(err, task.ErrDiffUnavailable):
-		writeError(w, http.StatusNotFound, err)
-	case errors.Is(err, os.ErrNotExist):
-		writeLoadError(w, err)
-	case err != nil:
-		writeError(w, http.StatusServiceUnavailable, errors.New("没能读取对比："+err.Error()))
-	default:
-		writeJSON(w, http.StatusOK, diff)
-	}
 }

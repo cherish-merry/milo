@@ -41,13 +41,19 @@ type Automation struct {
 	PermissionMode string              `json:"permission_mode,omitempty"`
 	FlowID         string              `json:"flow_id,omitempty"`
 	// Locale 是创建或编辑时的界面语言，定时运行时按它回复。
-	Locale    string          `json:"locale,omitempty"`
-	Enabled   bool            `json:"enabled"`
-	NextRunAt *time.Time      `json:"next_run_at,omitempty"`
-	RunCount  int             `json:"run_count"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
-	Runs      []AutomationRun `json:"runs"`
+	Locale string `json:"locale,omitempty"`
+	// StopAfterReport 为 true 时，前置检查通过、真正交给 AI 汇报一次后自动停用（Agent 请求的定时检查用）。
+	StopAfterReport bool `json:"stop_after_report,omitempty"`
+	// ExpiresAt 之后不再触发并自动停用。
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// CreatedByTask 记录由哪个任务里的 Agent 请求创建。
+	CreatedByTask string          `json:"created_by_task,omitempty"`
+	Enabled       bool            `json:"enabled"`
+	NextRunAt     *time.Time      `json:"next_run_at,omitempty"`
+	RunCount      int             `json:"run_count"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	Runs          []AutomationRun `json:"runs"`
 }
 
 type AutomationNotify struct {

@@ -1,0 +1,252 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+// ChevronUp 给右下角的 @你 跳转用；话题展开后没有“收起”脚注。
+import type { InboxItem, ListTask, TaskArtifact, TaskEvent, TaskOutput, TopicMessage } from './model'
+import type { Role } from './team'
+import { QuestionCard } from './TaskQuestions'
+import { TaskOutputList } from './TaskArtifacts'
+import { ageText } from './ComposerTabs'
+import { RoleAvatar } from './TeamViews'
+import { taskAPI, type PermissionDecision } from './api'
+import { describePermission } from './permissionText'
+import { answerText } from '../answerPresentation'
+import './topics.css'
+
+// 群聊是话题流（docs/delegation/p-topic-thread.png）：一个任务一个话题，群主开任务那条消息是根、任务卡挂在根下。
+// 点卡片展开的是话题本身——这个任务里的聊天记录，按时间排：群主说的（开工、做好了、答你的话）、你说的、成员问你和答你的、
+// 群主对成员说的。结果是群主“做好了”那条消息的附件。清单各项、交付明细、工具步骤、成员接了 / 做完了都不进话题，去任务页看。
+// 收起时只有卡片和一行“N 条消息”，@你 没答的一直露着；“回复话题”把下面的输入框切成回复这个话题。
+
+// ---- 收件箱：等你做的事，答案和决定直接发给那个任务，不经群主 ----
+
+// 做过的先在本地藏起来，等快照刷新；同一件事再出现（比如重做后又做好了）时重新算。
+export const inboxKey = (item: InboxItem) => `${item.kind}:${item.task_id}/${item.question?.id || item.permission?.id || ''}`
+// 做好了的 @你：看过（展开那个话题）就算清掉，记在本机；第一次启用之前就做好的不算新的，免得一上来一排 @你。
+const seenStore = 'milo.inbox.seen'
+function loadSeen(): { baseline: string; keys: string[] } {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(seenStore) || '')
+    if (parsed && typeof parsed.baseline === 'string' && Array.isArray(parsed.keys)) return parsed
+  } catch { /* 没有记录 */ }
+  const fresh = { baseline: new Date().toISOString(), keys: [] as string[] }
+  try { localStorage.setItem(seenStore, JSON.stringify(fresh)) } catch { /* 忽略 */ }
+  return fresh
+}
+export function useInbox(items: InboxItem[] | undefined, zh: boolean) {
+  const [done, setDone] = useState<string[]>([]), [answering, setAnswering] = useState(''), [error, setError] = useState(''), [failed, setFailed] = useState('')
+  const [seen, setSeen] = useState(loadSeen)
+  const locale = zh ? 'zh-CN' : 'en'
+  const ids = (items || []).map(inboxKey).join('|')
+  useEffect(() => { setDone(value => value.filter(id => ids.split('|').includes(id))) }, [ids])
+  // 键用清单版本而不是时间：父任务再说一句话 since 就变，@你 会复活（用户 11-21）。
+  const seenKey = (item: InboxItem) => `${inboxKey(item)}@${item.revision || item.since || ''}`
+  const isSeen = (item: InboxItem) => item.kind === 'review' && (!item.since || item.since <= seen.baseline || seen.keys.includes(seenKey(item)))
+  const pending = (items || []).filter(item => !done.includes(inboxKey(item)) && !isSeen(item))
+  const markSeen = (item: InboxItem) => {
+    if (item.kind !== 'review' || isSeen(item)) return
+    setSeen(value => { const next = { baseline: value.baseline, keys: [...value.keys.slice(-200), seenKey(item)] }; try { localStorage.setItem(seenStore, JSON.stringify(next)) } catch { /* 忽略 */ } return next })
+  }
+  async function run(item: InboxItem, action: () => Promise<unknown>) {
+    const key = inboxKey(item)
+    setAnswering(key); setError(''); setFailed('')
+    try { await action(); setDone(value => [...value, key]) }
+    catch (e) { setError((e as Error).message); setFailed(key) } finally { setAnswering('') }
+  }
+  return {
+    pending, answering, error, failed, key: inboxKey, markSeen,
+    answer: (item: InboxItem, answers: Record<string, string[]>, skipped: boolean) => run(item, () => taskAPI.answerQuestion(item.task_id, item.question!.id, answers, skipped, locale)),
+    decide: (item: InboxItem, decision: PermissionDecision) => run(item, () => taskAPI.answerPermission(item.task_id, item.permission!.id, decision, locale)),
+  }
+}
+export type InboxController = ReturnType<typeof useInbox>
+
+// ---- 话题的数据：按来源任务把群聊里的记录、任务里的消息和收件箱归组 ----
+
+export type Who = { name: string; glyph: string; color?: string; owner?: boolean; you?: boolean }
+// kind：you 你说的、owner 群主说的、member 成员答你的（这三种是消息），ask / permission / stopped 是 @你 等你做的。
+export type TopicReply = { key: string; at: number; since?: string; who: Who; kind: 'you' | 'owner' | 'member' | 'ask' | 'permission' | 'stopped' | 'done'; text?: string; to?: string; item?: InboxItem; event?: TaskEvent; taskId?: string; results?: TaskOutput[]; artifacts?: TaskArtifact[] }
+export type Topic = { id: string; title: string; root: TaskEvent; intro?: string; replies: TopicReply[]; pending: TopicReply[] }
+export type TopicContext = { zh: boolean; owner: Who; roles: Role[]; tasks: ListTask[] }
+export type Topics = { byId: Map<string, Topic>; claimed: Set<number>; ctx: TopicContext }
+
+const at = (time?: string) => { const value = time ? Date.parse(time) : NaN; return Number.isFinite(value) ? value : 0 }
+
+export function buildTopics(events: TaskEvent[], items: InboxItem[], messages: Record<string, TopicMessage[]> | undefined, ctx: TopicContext): Topics {
+  const byId = new Map<string, Topic>(), claimed = new Set<number>()
+  const you: Who = { name: ctx.zh ? '你' : 'You', glyph: ctx.zh ? '你' : 'Me', you: true }
+  const member = (origin: { id: string; title: string }): Who => {
+    const role = ctx.roles.find(item => item.id === origin.id)
+    return { name: role?.name || origin.title, glyph: role?.avatar.glyph || [...origin.title][0] || '?', color: role?.avatar.color }
+  }
+  let intro = ''
+  for (const event of events) {
+    if (event.kind === 'proposal' && event.text?.trim()) intro = event.text.trim()
+    if (event.kind === 'group_task' && event.origin && !byId.has(event.origin.id)) { byId.set(event.origin.id, { id: event.origin.id, title: event.origin.title, root: event, intro: intro.length > 240 ? `${intro.slice(0, 239)}…` : intro, replies: [], pending: [] }); intro = '' }
+  }
+  // 群聊里记的：你对任务或成员说的话、你的回答和授权（relay）、群主对成员说的（owner_relay）。灰字（group_note）是过程，只在任务页。
+  // 你在话题里对任务说的话先到群聊的群主（用户消息带 origin topic），它的回复由 Milo 镜像成 owner_relay 进话题：主干里这两条都不再显示。
+  let topicTurn = false
+  for (const event of events) {
+    if (event.kind === 'user') topicTurn = event.origin?.kind === 'topic'
+    if (topicTurn && event.kind === 'proposal') { claimed.add(event.seq); topicTurn = false; continue }
+    const origin = event.origin
+    if (!origin) continue
+    if (event.kind === 'user' && origin.kind === 'topic') { claimed.add(event.seq); continue }
+    const topic = byId.get(origin.topic || (origin.kind === 'task' ? origin.id : ''))
+    if (!topic) continue
+    const base = { key: `e${event.seq}`, at: at(event.time), since: event.time, event }
+    if (event.kind === 'group_note') claimed.add(event.seq)
+    else if (event.kind === 'relay') { claimed.add(event.seq); topic.replies.push({ ...base, who: you, kind: 'you', text: event.text || '', to: origin.kind === 'member' ? member(origin).name : undefined }) }
+    else if (event.kind === 'accept') { claimed.add(event.seq); topic.replies.push({ ...base, who: you, kind: 'you', text: ctx.zh ? '通过' : 'Approved' }) }
+    // 群主对成员说的（origin member）不进话题：那是群主和成员之间的对话，在成员的任务页里看（用户 11-21：G 与 C 的对话出现在用户界面不合理）；
+    // 群主对用户那句回复的镜像（origin task）才是话题里的一条。
+    else if (event.kind === 'owner_relay') { claimed.add(event.seq); if (origin.kind !== 'member') topic.replies.push({ ...base, who: ctx.owner, kind: 'owner', text: event.text || '' }) }
+    // 早期版本任务做好了会唤醒群主：那条转达由卡片表示。
+    else if (event.kind === 'user' && origin.kind === 'task') claimed.add(event.seq)
+  }
+  // 任务里的：群主每一轮的回复（做好了那条带附件）、你在任务页说的、成员答你的。
+  for (const [taskId, list] of Object.entries(messages || {})) {
+    const topic = byId.get(taskId)
+    if (!topic) continue
+    for (const message of list) {
+      const who: Who = message.who === 'you' ? you : message.who === 'owner' ? ctx.owner : { name: message.name || '?', glyph: message.glyph || [...(message.name || '?')][0] || '?', color: message.color }
+      topic.replies.push({ key: message.key, at: at(message.at), since: message.at, who, kind: message.who, text: message.text, taskId: message.task_id, results: message.results, artifacts: message.artifacts })
+    }
+  }
+  // 等你做的：成员问你、授权、停了。做好了（review）也 @你 一下让你知道有东西可拿（用户 11-21：交付完要 @ 用户），
+  // 不带按钮，展开那个话题看过就清掉；成员的问题在群主手上时不找你。
+  for (const item of items) {
+    const topic = byId.get(item.parent_id)
+    if (!topic) continue
+    if (item.kind === 'question' && item.via === 'owner') continue
+    const who: Who = !item.name ? ctx.owner : { name: item.name, glyph: item.glyph || [...item.name][0] || '?', color: item.color, owner: !item.color }
+    topic.pending.push({ key: `in:${inboxKey(item)}`, at: at(item.since), since: item.since, who, kind: item.kind === 'question' ? 'ask' : item.kind === 'review' ? 'done' : item.kind, item })
+  }
+  for (const topic of byId.values()) {
+    topic.replies.sort((a, b) => a.at - b.at)
+    topic.pending.sort((a, b) => a.at - b.at)
+  }
+  return { byId, claimed, ctx }
+}
+
+const clock = (time?: string) => { const value = time ? new Date(time) : undefined; return value && Number.isFinite(value.getTime()) ? value.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '' }
+
+// 一条等你的回复，一句话（跳转清单用）。
+export function pendingText(reply: TopicReply, zh: boolean) {
+  const item = reply.item
+  if (!item) return reply.text || ''
+  switch (item.kind) {
+    case 'question': return item.question?.questions[0]?.question || (zh ? '问你' : 'asks you')
+    case 'permission': return describePermission(item.permission?.tool || '', item.permission?.summary || '', zh).headline
+    case 'stopped': return item.node ? (zh ? `停在「${item.node}」${item.reason ? `：${item.reason}` : ''}` : `Stuck at “${item.node}”${item.reason ? `: ${item.reason}` : ''}`) : (zh ? `停了${item.reason ? `：${item.reason}` : ''}` : `Stopped${item.reason ? `: ${item.reason}` : ''}`)
+    default: return [zh ? '做好了' : 'Done', item.summary].filter(Boolean).join(' · ')
+  }
+}
+
+function Faces({ replies }: { replies: TopicReply[] }) {
+  const seen = new Map<string, Who>()
+  for (const reply of replies) if (!seen.has(reply.who.name)) seen.set(reply.who.name, reply.who)
+  return <span className="team-stack is-xs" aria-hidden="true">{[...seen.values()].slice(0, 4).map(who => <RoleAvatar key={who.name} glyph={who.glyph} color={who.color} owner={who.owner} size="xs" />)}</span>
+}
+
+// 长消息折三行，点“展开全文”再看；超不超过三行由浏览器量（内容高度 > 可见高度）。
+export function MessageText({ text, zh, you }: { text: string; zh: boolean; you?: boolean }) {
+  const [open, setOpen] = useState(false), [long, setLong] = useState(false)
+  const body = useRef<HTMLSpanElement>(null)
+  useEffect(() => { const node = body.current; if (node && !open) setLong(node.scrollHeight > node.clientHeight + 2) }, [text, open])
+  return <>
+    <span ref={body} className={`team-reply-text${open ? '' : ' is-clamped'}`}>{you ? answerText(text) : text}</span>
+    {(long || open) && <button type="button" className="team-reply-more" onClick={() => setOpen(!open)}>{open ? (zh ? '收起全文' : 'Show less') : (zh ? '展开全文' : 'Show more')}</button>}
+  </>
+}
+
+// 话题里的一条：消息（你的话带去向、群主的话、成员答你的，附件直接可打开），或 @你 的那条（提问、授权、停了，按钮长在上面）。
+function ReplyRow({ reply, zh, inbox, replyInTopic, openTask, full, expand }: { reply: TopicReply; zh: boolean; inbox: InboxController; replyInTopic: () => void; openTask?: (id: string) => void; full?: boolean; expand?: () => void }) {
+  const { who, item } = reply
+  // “做好了”的 @你：不靠停留时间自动清（用户 11-21：还没看就被确认了），点这一行展开话题、或打开任务、或从 @你 清单跳过去才算看过。
+  const waiting = item ? inbox.answering === inboxKey(item) : false
+  const error = item && inbox.failed === inboxKey(item) ? inbox.error : ''
+  const you = <span className="team-mention is-you">@{zh ? '你' : 'you'}</span>
+  let body: ReactNode = null, extra: ReactNode = null
+  switch (reply.kind) {
+    case 'you': case 'owner': case 'member':
+      body = <>{reply.to && <span className="team-mention">@{reply.to}</span>}<MessageText text={reply.text || ''} zh={zh} you={reply.kind === 'you'} /></>
+      extra = reply.results?.length && reply.taskId ? <div className="team-reply-att"><TaskOutputList task={{ id: reply.taskId, artifacts: reply.artifacts }} outputs={reply.results} zh={zh} /></div> : null
+      break
+    case 'ask':
+      body = you
+      extra = <div className="team-reply-form"><QuestionCard embedded question={{ ...item!.question!, offline: false }} zh={zh} leaving={false} busy={waiting} disabled={!!inbox.answering} submit={(answers, skipped) => void inbox.answer(item!, answers, skipped)} /></div>
+      break
+    case 'permission': {
+      // 一句人话说清要做什么，命令原文折着（用户 11-21：D 要求授权时不友好）。
+      const text = describePermission(item!.permission!.tool || '', item!.permission!.summary || '', zh)
+      body = <>{you}<span className="team-reply-text">{text.headline}{item!.permission!.reason && <small>{item!.permission!.reason}</small>}{text.detail && <details className="team-reply-raw"><summary>{zh ? '看完整命令' : 'Show the command'}</summary><pre>{text.detail}</pre></details>}</span></>
+      extra = <div className="team-reply-acts"><button type="button" className="primary" disabled={waiting} onClick={() => void inbox.decide(item!, 'allow_once')}>{zh ? '允许这次' : 'Allow once'}</button><button type="button" disabled={waiting} onClick={() => void inbox.decide(item!, 'deny')}>{zh ? '拒绝' : 'Deny'}</button></div>
+      break
+    }
+    case 'done':
+      body = <>{you}<span className="team-reply-text"><b>{zh ? '做好了' : 'Done'}</b>{item!.summary ? ` ${item!.summary}` : ''}{expand && <small>{zh ? '点开看结果和记录' : 'Open to see the results'}</small>}</span></>
+      break
+    case 'stopped':
+      body = <>{you}<span className="team-reply-text"><b>{item!.node ? (zh ? `停在「${item!.node}」` : `Stuck at “${item!.node}”`) : (zh ? '停了' : 'Stopped')}</b>{item!.reason || (item!.node ? (zh ? `${item!.name || '群主'}在等你定，去任务里回答。` : 'The owner needs your decision; answer in the task.') : (zh ? '没有留下原因。' : 'No reason was recorded.'))}</span></>
+      extra = <div className="team-reply-acts">{openTask && <button type="button" className="primary" onClick={() => openTask(item!.parent_id)}>{item!.node ? (zh ? '去任务回答' : 'Answer in task') : (zh ? '打开任务' : 'Open task')}</button>}<button type="button" onClick={replyInTopic}>{zh ? '回复话题' : 'Reply in topic'}</button></div>
+      break
+  }
+  const clickable = reply.kind === 'done' && !!expand
+  return <div className={`team-reply is-${reply.kind}${item ? ' is-pending' : ''}${clickable ? ' is-clickable' : ''}`} data-reply={reply.key} role={clickable ? 'button' : undefined} tabIndex={clickable ? 0 : undefined} onClick={clickable ? expand : undefined} onKeyDown={clickable ? event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); expand!() } } : undefined}>
+    <RoleAvatar glyph={who.glyph} color={who.color} owner={who.owner} size="xs" />
+    <div className="team-reply-body"><b className="team-reply-who">{who.name}</b>{body}{extra}{error && <p className="composer-tab-error" role="alert">{error}</p>}</div>
+    <time className="team-reply-age" dateTime={reply.since}>{full ? clock(reply.since) : ageText(reply.since, zh)}</time>
+  </div>
+}
+
+// 群聊里的话题：任务卡是根。收起时只有卡片（@你 没答的那几条仍露在卡下；有过消息才有一行“N 条消息 ˅ · 最新”）；
+// 点卡片或那一行在对话里原地展开全部消息，脚注“收起 ˄ · 回复话题”。没人说过话的话题展开只有“还没有消息”。
+// “回复话题”把下面的输入框切成回复这个话题，话送进那个任务的群主，@ 成员就送给成员；对方的回答回到这里。过程细节点“打开任务 ›”。
+export function TopicThread({ topic, ctx, inbox, card, expanded, toggle, reply, openTask, busy }: { topic: Topic; ctx: TopicContext; inbox: InboxController; card: ReactNode; expanded: boolean; toggle: () => void; reply: () => void; openTask?: (id: string) => void; busy?: ReactNode }) {
+  const zh = ctx.zh
+  // 等你的那几条是此刻还开着的事，排在已记录的消息后面。
+  const all = [...topic.replies, ...topic.pending]
+  const latest = all.at(-1)
+  const shown = expanded ? all : topic.pending
+  const count = topic.replies.length
+  // 展开后没有脚注：点卡片就收起，输入框已经指向这个话题（用户 11-20 夜：“收起与回复话题不需要”）。
+  const foot = !expanded && count > 0
+  return <section className={`team-topic${expanded ? ' is-open' : ''}`} data-topic={topic.id} aria-label={zh ? `话题「${topic.title}」` : `Topic “${topic.title}”`}>
+    {card}
+    {(shown.length > 0 || foot || expanded || busy) && <div className="team-thread">
+      {expanded && !all.length && !busy && <p className="team-thread-none">{zh ? '还没有消息，直接在下面说' : 'No messages yet; say something below'}</p>}
+      {shown.map(row => <ReplyRow key={row.key} reply={row} zh={zh} inbox={inbox} replyInTopic={reply} openTask={openTask} full={expanded} expand={!expanded ? toggle : undefined} />)}
+      {/* 你在这个话题里说了话、群主正在答：在这里显示它在干什么、多久了，不让人以为没人理。 */}
+      {busy && <div className="thinking team-thread-busy" role="status"><span>{busy}</span><i /><i /><i /></div>}
+      {foot && <div className="team-thread-foot">
+        <Faces replies={all} />
+        <button type="button" className="team-thread-open" aria-expanded={false} onClick={toggle}>{zh ? `${count} 条消息` : `${count} messages`}<ChevronDown size={13} aria-hidden="true" /></button>
+        {latest && <small>{zh ? `最新 ${ageText(latest.since, zh)}` : `latest ${ageText(latest.since, zh)}`}</small>}
+      </div>}
+    </div>}
+  </section>
+}
+
+// 右下角的跳转：@你 的清单，从旧到新；点一条滚到那个话题并展开它。
+export function MentionJump({ topics, zh, go }: { topics: Topic[]; zh: boolean; go: (topicId: string) => void }) {
+  const items = topics.flatMap(topic => topic.pending.map(reply => ({ topic, reply }))).sort((a, b) => a.reply.at - b.reply.at)
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    window.addEventListener('mousedown', onDown); window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
+  }, [open])
+  if (!items.length) return null
+  return <div className="team-jump" ref={root}>
+    <button type="button" className="team-jump-pill" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}><span className="team-mention is-you">@{zh ? '你' : 'you'}</span>{zh ? `${items.length} 条` : `${items.length}`}<ChevronUp size={14} aria-hidden="true" /></button>
+    {open && <div className="team-jump-menu" role="dialog" aria-label={zh ? '@你 的清单' : 'Mentions'}>
+      <h3>{zh ? `@你 · ${items.length} 条` : `@you · ${items.length}`}</h3>
+      {items.map(({ topic, reply }) => <button type="button" key={reply.key} className="team-jump-row" onClick={() => { setOpen(false); go(topic.id) }}><RoleAvatar glyph={reply.who.glyph} color={reply.who.color} owner={reply.who.owner} size="xs" /><span className="team-jump-text"><span>{pendingText(reply, zh)}</span><small>{zh ? `话题「${topic.title}」` : `Topic “${topic.title}”`}</small></span><small className="team-jump-age">{ageText(reply.since, zh)}</small></button>)}
+      <p className="team-muted">{zh ? '答过的自动从清单里消失；按时间从旧到新。' : 'Answered items leave the list; oldest first.'}</p>
+    </div>}
+  </div>
+}

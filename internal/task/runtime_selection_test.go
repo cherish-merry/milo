@@ -1,0 +1,49 @@
+package task
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestParseVersion(t *testing.T) {
+	cases := map[string]string{
+		"2.1.329 (Claude Code)\n": "2.1.329",
+		"codex-cli 0.148.0\n":     "0.148.0",
+		"1.2.3-beta.1":            "1.2.3-beta.1",
+		"no version here":         "",
+	}
+	for in, want := range cases {
+		if got := parseVersion([]byte(in)); got != want {
+			t.Errorf("parseVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestClaudeAuth(t *testing.T) {
+	auth, account := claudeAuth([]byte("{\n  \"loggedIn\": true,\n  \"email\": \"alice@example.com\",\n  \"extra\": 1\n}\n"), nil)
+	if auth != AuthSignedIn || account != "alice@example.com" {
+		t.Fatalf("signed in: got %q %q", auth, account)
+	}
+	if auth, _ := claudeAuth([]byte(`{"loggedIn": false}`), errors.New("exit status 1")); auth != AuthLoginRequired {
+		t.Fatalf("logged out: got %q", auth)
+	}
+	// 老版本没有 auth 子命令：输出是帮助或报错文本，不是 JSON。
+	if auth, _ := claudeAuth([]byte("error: unknown command 'auth'"), errors.New("exit status 1")); auth != AuthUnknown {
+		t.Fatalf("unknown command: got %q", auth)
+	}
+	if auth, _ := claudeAuth([]byte(`{"email": "x"}`), nil); auth != AuthUnknown {
+		t.Fatalf("missing loggedIn: got %q", auth)
+	}
+}
+
+func TestCodexAuth(t *testing.T) {
+	if got := codexAuth([]byte("Logged in using ChatGPT\n"), nil); got != AuthSignedIn {
+		t.Fatalf("signed in: got %q", got)
+	}
+	if got := codexAuth([]byte("Not logged in\n"), errors.New("exit status 1")); got != AuthLoginRequired {
+		t.Fatalf("logged out: got %q", got)
+	}
+	if got := codexAuth([]byte("error: unrecognized subcommand 'status'"), errors.New("exit status 2")); got != AuthUnknown {
+		t.Fatalf("old cli: got %q", got)
+	}
+}

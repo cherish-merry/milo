@@ -38,6 +38,7 @@ def summarize(items):
            "wall_s": med([x["run"].get("wall_s") or 0 for x in items]),
            "sim_think_s": med([x["run"].get("sim_think_s") or 0 for x in items]),
            "decisions": med([x["run"].get("decisions") or 0 for x in items]),
+           "judge": sorted({j for x in judged for j in (x["judge"].get("judge") or ["?"])}),
            "issues": [f"[{i['dimension']}] {i['issue']}" for x in judged for i in x["judge"]["top_issues"]]}
     return out
 
@@ -66,7 +67,7 @@ def main():
     lines += ["", "## 各组问题", ""]
     for (case, rt), s in sorted(cur.items()):
         lines.append(f"### {case} · {rt}")
-        lines.append(f"状态：{s['status']}")
+        lines.append(f"状态：{s['status']}" + (f"；评委：{'、'.join(s['judge'])}" if s["judge"] else ""))
         lines += [f"- {i}" for i in s["issues"]] or ["- （未评分）"]
         lines.append("")
     open(os.path.join(batch_dir, "report.md"), "w", encoding="utf-8").write("\n".join(lines))

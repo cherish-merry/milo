@@ -444,6 +444,12 @@ func (s *Service) reconcileAutomations() {
 		if automationHasRunningRun(a) {
 			s.settleAutomation(a.ID)
 		}
+		if a.Enabled && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt) {
+			s.changeAutomation(a.ID, func(current *automation.Automation) {
+				current.Enabled, current.NextRunAt = false, nil
+			})
+			continue
+		}
 		if !a.Enabled || a.Trigger != "schedule" || a.NextRunAt == nil || now.Before(*a.NextRunAt) {
 			continue
 		}
@@ -600,6 +606,10 @@ func (s *Service) executeAutomation(a automation.Automation, run automation.Auto
 		return
 	}
 	s.updateAutomationRun(a.ID, run.ID, func(r *automation.AutomationRun) { r.TaskID, r.EventSeq = taskID, seq })
+	if a.StopAfterReport {
+		// 已经交给 AI 汇报：只汇报一次的定时检查到此停用。
+		s.changeAutomation(a.ID, func(current *automation.Automation) { current.Enabled, current.NextRunAt = false, nil })
+	}
 	// 回合可能在登记任务前就已结束，这里补一次归档。
 	s.settleAutomation(a.ID)
 }

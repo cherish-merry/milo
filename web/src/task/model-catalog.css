@@ -69,3 +69,10 @@
 @media(hover:none){.model-row-edit{opacity:1}}
 @media(max-width:600px){.model-row-edit{width:44px;height:44px;right:4px}.model-custom-entry>.model-row{padding-right:52px}}
 @media(prefers-reduced-motion:reduce){.model-row-edit{transition:none}}
+/* 第一级本机运行时行末的动作（登录 / 安装 / 更新 / 取消）：和首次启动的就绪卡同一套状态；按钮不能嵌在行按钮里，并排放 */
+.model-runtime-entry{position:relative;display:flex;align-items:center}
+.model-runtime-entry>.model-row{flex:1;min-width:0;padding-right:84px}
+.model-runtime-entry.has-action .model-runtime-chevron{display:none}
+.model-row-action{position:absolute;top:50%;right:8px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);font:inherit;font-size:12px;font-weight:500;color:var(--ink);cursor:pointer;transform:translateY(-50%);white-space:nowrap}
+.model-row-action:hover,.model-row-action:focus-visible{background:var(--soft)}
+.model-trigger.is-runtime-warning{color:var(--milo-warning)}

@@ -1,12 +1,11 @@
-import { AlertCircle, Check, ChevronRight, Plus, Circle, CircleDashed, CircleSlash, GitCommitHorizontal, List, LoaderCircle, Network, Play, ShieldCheck, UserCheck, X } from 'lucide-react'
+import { AlertCircle, Check, ChevronRight, Plus, Circle, CircleDashed, CircleSlash, List, LoaderCircle, Network, Play, ShieldCheck, UserCheck, X } from 'lucide-react'
 import { useState } from 'react'
 import { FlowGraph, type GraphNode } from '../FlowGraph'
-import { MarkdownContent } from '../MarkdownContent'
+import { MarkdownContent, MarkdownLinkContext } from '../MarkdownContent'
 import { executionGraph, workflowComponents, workflowTitle } from './executionGraph'
 import { LegacyArtifacts, TaskOutputList } from './TaskArtifacts'
-import { DiffViewer, type DiffTarget } from './TaskDiff'
-import type { GateDecision } from './api'
-import { type Milestone, type Task, type TaskChanges, type TaskCheck, type TaskOutput } from './model'
+import { taskAPI, type GateDecision } from './api'
+import { type Milestone, type Task, type TaskCheck, type TaskOutput } from './model'
 import './outcomes.css'
 
 export type NodeStatus = 'proposed' | 'pending' | 'in_progress' | 'completed' | 'blocked' | 'not_applicable' | 'failed'
@@ -21,21 +20,26 @@ export function nodeStatus(m: Milestone): NodeStatus {
   return 'pending'
 }
 
-export type NodeResult = { delivered: string; needsYou: string; limits: string; details: string }
+export type NodeResult = { delivered: string; needsYou: string; limits: string; decided: string; skipped: string; details: string }
+const emptyResult: NodeResult = { delivered: '', needsYou: '', limits: '', decided: '', skipped: '', details: '' }
 
+// 数组字段（limits / decided / skipped）不止一条时排成列表。
 function textField(value: unknown) {
   if (typeof value === 'string') return value.trim()
-  if (Array.isArray(value)) return value.filter(item => typeof item === 'string').join('\n').trim()
+  if (Array.isArray(value)) {
+    const items = value.filter((item): item is string => typeof item === 'string').map(item => item.trim()).filter(Boolean)
+    return (items.length > 1 ? items.map(item => `- ${item}`) : items).join('\n')
+  }
   return ''
 }
 
-// 新结果是 {delivered, needs_you, limits, details}；旧结果可能是字符串或 {body, limitations}。
+// 新结果是 {delivered, limits, decided, skipped, evidence}；旧结果可能是字符串、{body, limitations}，或带 needs_you / details。
 export function nodeResult(value: unknown): NodeResult {
-  if (typeof value === 'string') return { delivered: value.trim(), needsYou: '', limits: '', details: '' }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return { delivered: '', needsYou: '', limits: '', details: '' }
+  if (typeof value === 'string') return { ...emptyResult, delivered: value.trim() }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...emptyResult }
   const result = value as Record<string, unknown>
   const pick = (...keys: string[]) => keys.map(key => textField(result[key])).find(Boolean) || ''
-  return { delivered: pick('delivered', 'body', 'conclusion', 'content', 'result'), needsYou: pick('needs_you'), limits: pick('limits', 'limitations'), details: pick('details') }
+  return { delivered: pick('delivered', 'body', 'conclusion', 'content', 'result'), needsYou: pick('needs_you'), limits: pick('limits', 'limitations'), decided: pick('decided'), skipped: pick('skipped'), details: pick('details') }
 }
 
 const statusLabel = (status: NodeStatus, zh: boolean) => (zh
@@ -72,46 +76,6 @@ function StatusIcon({ status }: { status: NodeStatus }) {
 }
 
 const graphState = (status: NodeStatus): GraphNode['state'] => ({ proposed: 'pending', pending: 'pending', in_progress: 'running', completed: 'succeeded', blocked: 'blocked', not_applicable: 'not_applicable', failed: 'failed' } as const)[status]
-
-// 同一成果多轮执行的代码变更合并展示：文件按路径去重，提交按时间顺序。
-export function mergeChanges(items: TaskChanges[]): TaskChanges | undefined {
-  if (!items.length) return undefined
-  const files = new Map<string, NonNullable<TaskChanges['files']>[number]>()
-  const commits: NonNullable<TaskChanges['commits']> = []
-  let truncated = false
-  for (const item of items) {
-    for (const file of item.files || []) {
-      const previous = files.get(file.path)
-      files.set(file.path, previous && previous.status !== 'reverted' && file.status !== 'reverted' ? { ...file, added: Math.max(previous.added || 0, file.added || 0), removed: Math.max(previous.removed || 0, file.removed || 0) } : file)
-    }
-    for (const commit of item.commits || []) if (!commits.some(existing => existing.sha === commit.sha)) commits.push(commit)
-    truncated ||= !!item.truncated
-  }
-  // 每段都有快照时才能对比：从第一段之前看到最后一段之后。
-  const from = items.every(item => item.from_tree && item.to_tree) ? items[0].from_tree : undefined
-  return { branch: items.at(-1)?.branch, ...(from ? { from_tree: from, to_tree: items.at(-1)!.to_tree } : {}), files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)), commits, truncated }
-}
-
-export function nodeChanges(task: Task, nodeID: string) {
-  return mergeChanges(task.events.filter(event => event.kind === 'changes' && event.node_id === nodeID && event.changes).map(event => event.changes!))
-}
-
-export function ChangesSummary({ taskID, changes, zh, compact }: { taskID: string; changes: TaskChanges; zh: boolean; compact?: boolean }) {
-  const files = changes.files || [], commits = changes.commits || []
-  const [diff, setDiff] = useState<DiffTarget>()
-  const from = changes.from_tree, to = changes.to_tree
-  const added = files.reduce((sum, file) => sum + (file.added || 0), 0), removed = files.reduce((sum, file) => sum + (file.removed || 0), 0)
-  const label = (zh ? `${files.length} 个文件` : `${files.length} file${files.length === 1 ? '' : 's'}`) + (commits.length ? (zh ? ` · ${commits.length} 个提交` : ` · ${commits.length} commit${commits.length === 1 ? '' : 's'}`) : '')
-  const status = (value: string) => (zh ? { added: '新增', deleted: '删除', renamed: '重命名', modified: '修改', committed: '已提交', reverted: '已还原' } : { added: 'added', deleted: 'deleted', renamed: 'renamed', modified: 'modified', committed: 'committed', reverted: 'reverted' } as Record<string, string>)[value as 'added'] || value
-  return <details className={`task-changes ${compact ? 'is-compact' : ''}`}>
-    <summary><GitCommitHorizontal size={15} aria-hidden="true" /><span>{zh ? '代码变更' : 'Code changes'}</span><b>{label}</b>{(added > 0 || removed > 0) && <span className="task-changes-lines"><i>+{added}</i> <s>−{removed}</s></span>}{changes.branch && <small>{changes.branch}</small>}</summary>
-    {commits.length > 0 && <ul className="task-changes-commits">{commits.map(commit => <li key={commit.sha}><code>{commit.sha.slice(0, 7)}</code>{commit.subject}</li>)}</ul>}
-    <ul className="task-changes-files">{files.map(file => <li key={file.path}><span className={`task-change-status is-${file.status}`}>{status(file.status)}</span>{from && to ? <button type="button" className="task-changes-file" title={zh ? `查看 ${file.path} 的改动` : `View changes in ${file.path}`} onClick={() => setDiff({ from, to, path: file.path })}><code>{file.path}</code></button> : <code title={file.path}>{file.path}</code>}{(file.added || file.removed) ? <span className="task-changes-lines"><i>+{file.added || 0}</i> <s>−{file.removed || 0}</s></span> : null}</li>)}</ul>
-    {changes.truncated && <p className="muted">{zh ? '变更较多，只列出一部分。' : 'Only part of the changes is listed.'}</p>}
-    {!(from && to) && files.length > 0 && <p className="muted">{zh ? '这段改动记录于旧版本，没有保存快照，无法查看对比。' : 'Recorded by an older version without snapshots; the diff is not available.'}</p>}
-    {diff && <DiffViewer taskID={taskID} target={diff} zh={zh} close={() => setDiff(undefined)} />}
-  </details>
-}
 
 export type PlanActions = { approve?: () => void; resume?: () => void; skipStep?: (nodeID: string) => void; addStep?: (title: string) => void; answerGate?: (nodeID: string, decision: GateDecision) => void; setCheck?: (id: string, status: string) => void; saveAsFlow?: () => void; draftFlow?: (update: boolean) => void; openFlow?: (id: string) => void; fixFlowDraft?: (error: string) => void }
 
@@ -225,23 +189,21 @@ function PlanBanner({ task, active, zh, actions, busy }: { task: Task; active: b
 function OutcomeRow({ m, index, task, zh, selected, open, step, children }: { m: Milestone; index: number; task: Task; zh: boolean; selected: boolean; open: () => void; step?: string; children?: React.ReactNode }) {
   const status = nodeStatus(m), result = nodeResult(m.result)
   const outputs = (task.outputs || []).filter(output => output.node_id === m.id).length
-  const changes = nodeChanges(task, m.id)
   const line = status === 'blocked' && result.needsYou ? result.needsYou : status === 'completed' || status === 'not_applicable' ? result.delivered || m.outcome : m.outcome || result.delivered || m.summary
   return <li className={`task-outcome is-${status} ${selected ? 'is-selected' : ''}`}>
     <button type="button" onClick={open} aria-expanded={selected} aria-label={`${m.name || m.title || m.id} · ${statusLabel(status, zh)}`}>
       <span className="task-outcome-mark"><StatusIcon status={status} /></span>
       <span className="task-outcome-body"><b><em>{index + 1}</em>{m.name?.trim() || m.title?.trim() || m.id}</b>{step && <small className="task-outcome-step">{zh ? `环节：${step}` : `Step: ${step}`}</small>}{line && !selected && <span>{line}</span>}</span>
-      <span className="task-outcome-meta">{outputs > 0 && <small>{zh ? `${outputs} 个产出` : `${outputs} outputs`}</small>}{changes && <small>{zh ? `${changes.files?.length || 0} 处改动` : `${changes.files?.length || 0} changed`}</small>}<StatusBadge m={m} status={status} zh={zh} waiting={awaitingUser(task, m)} /><ChevronRight size={15} className="task-outcome-chevron" aria-hidden="true" /></span>
+      <span className="task-outcome-meta">{outputs > 0 && <small>{zh ? `${outputs} 个产出` : `${outputs} outputs`}</small>}<StatusBadge m={m} status={status} zh={zh} waiting={awaitingUser(task, m)} /><ChevronRight size={15} className="task-outcome-chevron" aria-hidden="true" /></span>
     </button>
     {children}
   </li>
 }
 
-// 成果完成后只给结果、需要用户做的事和改动文件；实现过程不展示。未完成时计划本身就是要看的内容。
+// 成果完成后只给结果和需要用户做的事；实现过程不展示。未完成时计划本身就是要看的内容。
 function OutcomeDetail({ m, task, zh, close, inline, busy = false, answerGate }: { m: Milestone; task: Task; zh: boolean; close: () => void; inline?: boolean; busy?: boolean; answerGate?: PlanActions['answerGate'] }) {
   const status = nodeStatus(m), result = nodeResult(m.result)
   const outputs = (task.outputs || []).filter(output => output.node_id === m.id)
-  const changes = nodeChanges(task, m.id)
   const settled = ['completed', 'not_applicable', 'blocked', 'failed'].includes(status) && !!(result.delivered || result.needsYou)
   const plan = <>
     {m.outcome && <section><h4>{zh ? '预期成果' : 'Expected outcome'}</h4><p>{m.outcome}</p></section>}
@@ -257,13 +219,13 @@ function OutcomeDetail({ m, task, zh, close, inline, busy = false, answerGate }:
       {result.delivered && <div className="task-outcome-result document-prose"><MarkdownContent>{result.delivered}</MarkdownContent></div>}
       {needsYou && <section className="task-outcome-callout"><UserCheck size={16} aria-hidden="true" /><div><h4>{zh ? '需要你' : 'Needs you'}</h4><MarkdownContent>{needsYou}</MarkdownContent>{m.gate && <div className="task-gate-actions"><GateButtons m={m} zh={zh} busy={busy} answer={answerGate} /></div>}</div></section>}
       {result.limits && <div className="task-outcome-limits"><b>{zh ? '注意：' : 'Note: '}</b><MarkdownContent>{result.limits}</MarkdownContent></div>}
+      {result.decided && <div className="task-outcome-limits"><b>{zh ? '替你定了：' : 'Decided for you: '}</b><MarkdownContent>{result.decided}</MarkdownContent></div>}
+      {result.skipped && <div className="task-outcome-limits"><b>{zh ? '没做：' : 'Skipped: '}</b><MarkdownContent>{result.skipped}</MarkdownContent></div>}
       {outputs.length > 0 && <TaskOutputList task={task} outputs={outputs} zh={zh} />}
-      {changes && <ChangesSummary taskID={task.id} changes={changes} zh={zh} />}
     </> : <>
       {plan}
       {result.limits && <div className="task-outcome-limits"><b>{zh ? '注意：' : 'Note: '}</b><MarkdownContent>{result.limits}</MarkdownContent></div>}
       {outputs.length > 0 && <section><h4>{zh ? '产出' : 'Outputs'}</h4><TaskOutputList task={task} outputs={outputs} zh={zh} /></section>}
-      {changes && <ChangesSummary taskID={task.id} changes={changes} zh={zh} />}
       {depends}
     </>}
   </section>
@@ -328,7 +290,9 @@ export function TaskProgress({ task, zh, active = false, busy = false, actions =
   }
   const detail = plan.find(m => m.id === selected)
   const hasOutputs = (task.outputs || []).length > 0 || (task.artifacts || []).length > 0
-  return <section className="task-outcomes" aria-label={text('任务成果', 'Task outcomes')}>
+  // 交代和限制里写的本地文件路径点了在本机打开。
+  const openLocal = (path: string) => taskAPI.openPath(task.id, path, zh ? 'zh-CN' : 'en')
+  return <MarkdownLinkContext.Provider value={openLocal}><section className="task-outcomes" aria-label={text('任务成果', 'Task outcomes')}>
     {plan.length > 0 && <PlanBanner task={task} active={active} zh={zh} actions={actions} busy={busy} />}
     {!!task.skipped_steps?.length && <p className="task-skipped-steps">{text('已确认跳过的环节：', 'Skipped steps: ')}{task.skipped_steps.map(id => ref?.nodes?.find(node => node.id === id)?.title || id).join('、')}</p>}
     {current ? <article className="task-flow-card">
@@ -355,7 +319,7 @@ export function TaskProgress({ task, zh, active = false, busy = false, actions =
     {hasOutputs && <DeliverablesSection task={task} zh={zh} nodeIDs={ids} />}
     {/* 用户确认的检查要等成果全部完成后再确认，避免在交付前误点通过。 */}
     <ChecksSection checks={plan.length ? workflowChecks : []} zh={zh} busy={busy} active={active} ready={task.plan_state === 'checking' || task.plan_state === 'done'} setCheck={actions.setCheck} />
-  </section>
+  </section></MarkdownLinkContext.Provider>
 }
 
 export type { TaskOutput }

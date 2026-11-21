@@ -6,6 +6,22 @@ import { subscribeTaskStream, taskStreamConnected, type LiveText } from './taskS
 import type { Task, TaskSnapshot } from './model'
 import type { TaskPermissionMode } from './PermissionModePicker'
 const selectedKey = 'milo.task.selected'
+// 单个请求的时限：浏览器把请求排在队列里不发出去时（同一浏览器开了多个 Milo 页面、连接名额被事件流占满），
+// fetch 不会自己失败，界面会一直显示「正在加载」。到时就中止、提示原因，轮询照常重试。
+export const LOAD_TIMEOUT_MS = 15_000
+function loadTimeoutMessage(zh: boolean) {
+  const seconds = Math.round(LOAD_TIMEOUT_MS / 1000)
+  return zh ? `${seconds} 秒没有收到服务的响应，正在重试。同一个浏览器里开着多个 Milo 页面时会这样，关掉其他页面即可。` : `No response from the service for ${seconds} s; retrying. This happens when several Milo pages are open in the same browser; close the others.`
+}
+// timed 给一次请求配一个会到时的信号：外层信号（切任务、卸载）中止时跟着中止；到时则标记 timedOut 后中止。
+function timed(parent: AbortSignal) {
+  const controller = new AbortController()
+  const follow = () => controller.abort()
+  parent.addEventListener('abort', follow, { once: true })
+  let timedOut = false
+  const timer = setTimeout(() => { timedOut = true; controller.abort() }, LOAD_TIMEOUT_MS)
+  return { signal: controller.signal, timedOut: () => timedOut, done: () => { clearTimeout(timer); parent.removeEventListener('abort', follow) } }
+}
 // mergeSnapshot 把增量结果接到已有记录后面。本地乐观插入的消息可能超出服务端口径，
 // 先按服务端条数截断再拼接；本地记录不足以衔接时丢弃增量，等下一轮整份拉取。
 export function mergeSnapshot(old: TaskSnapshot | undefined, next: TaskSnapshot): TaskSnapshot {
@@ -37,7 +53,8 @@ export function useTasks(locale: string) {
   const [live, setLive] = useState<{ id: string; items: LiveItem[] }>()
   useEffect(() => { latest.current = snapshot }, [snapshot])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++ } }, [])
-  function select(next: string) { generation.current++; selected.current = next; setId(next); localStorage.setItem(selectedKey, next); setSnapshot(undefined); setLive(undefined); setError(''); setPollError('') }
+  // 重选当前这个任务不清快照：清了又不会重新拉，界面会停在“正在加载任务”。
+  function select(next: string) { if (next && next === selected.current) return; generation.current++; selected.current = next; setId(next); localStorage.setItem(selectedKey, next); setSnapshot(undefined); setLive(undefined); setError(''); setPollError('') }
   function accept(value: TaskSnapshot) { setSnapshot(value); setTasks(old => [value.task, ...old.filter(t => t.id !== value.task.id)]) }
   useEffect(() => {
     const abort = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined, listTimer: ReturnType<typeof setTimeout> | undefined
@@ -52,17 +69,22 @@ export function useTasks(locale: string) {
       const revision = generation.current, current = () => !abort.signal.aborted && revision === generation.current
       let failure = '', gone = false
       const requests: Promise<void>[] = []
+      const zh = locale === 'zh-CN'
+      // 效果结束（切任务、卸载）导致的中止不是错误；到时中止要告诉用户。
+      const failed = (e: unknown, clock: ReturnType<typeof timed>) => { if (abort.signal.aborted) return; failure ||= clock.timedOut() ? loadTimeoutMessage(zh) : (e as Error).message }
       if (withList) {
         lastList = Date.now()
-        requests.push(taskAPI.list(locale, abort.signal).then(list => { if (current() && !operation.current) setTasks(list) }, e => { failure ||= (e as Error).message }))
+        const clock = timed(abort.signal)
+        requests.push(taskAPI.list(locale, clock.signal).then(list => { if (current() && !operation.current) setTasks(list) }, e => failed(e, clock)).finally(clock.done))
       }
       if (withTask && id && !document.hidden) {
         // 只取新增记录：计划版本变化或服务端判定不可续取时，后端会自动退回整份下发。
         const cursor = latest.current
         const since = cursor && cursor.task.id === id ? cursor.events_total || 0 : 0
-        requests.push(taskAPI.get(id, locale, abort.signal, since, since ? cursor?.plan_revision || '' : '').then(
+        const clock = timed(abort.signal)
+        requests.push(taskAPI.get(id, locale, clock.signal, since, since ? cursor?.plan_revision || '' : '').then(
           value => { if (current() && !operation.current) setSnapshot(old => mergeSnapshot(old, value)) },
-          e => { if (current() && e instanceof ApiError && e.status === 404) gone = true; else failure ||= (e as Error).message }))
+          e => { if (current() && e instanceof ApiError && e.status === 404) gone = true; else failed(e, clock) }).finally(clock.done))
       }
       await Promise.all(requests)
       inflight = false

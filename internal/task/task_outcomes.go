@@ -127,7 +127,10 @@ type NodeResult struct {
 	Delivered string `json:"delivered,omitempty"`
 	NeedsYou  string `json:"needs_you,omitempty"`
 	Limits    string `json:"limits,omitempty"`
-	Details   string `json:"details,omitempty"`
+	// Decided 是替用户定的事、Skipped 是没做的：数组字段按行合并。
+	Decided string `json:"decided,omitempty"`
+	Skipped string `json:"skipped,omitempty"`
+	Details string `json:"details,omitempty"`
 }
 
 func ParseNodeResult(raw json.RawMessage) NodeResult {
@@ -156,7 +159,7 @@ func ParseNodeResult(raw json.RawMessage) NodeResult {
 		}
 		return ""
 	}
-	return NodeResult{Delivered: pick("delivered", "body", "conclusion", "content", "result"), NeedsYou: pick("needs_you"), Limits: pick("limits", "limitations"), Details: pick("details")}
+	return NodeResult{Delivered: pick("delivered", "body", "conclusion", "content", "result"), NeedsYou: pick("needs_you"), Limits: pick("limits", "limitations"), Decided: pick("decided"), Skipped: pick("skipped"), Details: pick("details")}
 }
 
 // 文档读取：checks 与 new_task 和 plan 一样投影到任务记录；字段被删除时同步清空。
@@ -182,6 +185,45 @@ func applyTaskOutcomeFields(t *Task, fields map[string]json.RawMessage) {
 		if json.Unmarshal(value, &suggestion) == nil && strings.TrimSpace(suggestion.Goal) != "" {
 			suggestion.Goal = strings.TrimSpace(suggestion.Goal)
 			t.NewTask = &suggestion
+		}
+	}
+	t.Watch = nil
+	if value, ok := fields["watch"]; ok {
+		var request TaskWatchRequest
+		if json.Unmarshal(value, &request) == nil && strings.TrimSpace(request.Title) != "" && strings.TrimSpace(request.Check) != "" {
+			request.Title, request.Check, request.Prompt = strings.TrimSpace(request.Title), strings.TrimSpace(request.Check), strings.TrimSpace(request.Prompt)
+			t.Watch = &request
+		}
+	}
+	t.OpenTask = nil
+	if value, ok := fields["task"]; ok {
+		var request TaskOpenRequest
+		if json.Unmarshal(value, &request) == nil && strings.TrimSpace(request.Goal) != "" {
+			request.Goal, request.Name, request.Context = strings.TrimSpace(request.Goal), strings.TrimSpace(request.Name), strings.TrimSpace(request.Context)
+			// 预先定好的清单：没有标识或名字的项丢掉，最多 7 项；派活请求没写成员或说明的当作没派。
+			items := request.Items[:0]
+			seen := map[string]bool{}
+			for _, item := range request.Items {
+				item.ID, item.Name = strings.TrimSpace(item.ID), strings.TrimSpace(item.Name)
+				if item.ID == "" || item.Name == "" || seen[item.ID] || len(items) >= 7 {
+					continue
+				}
+				if item.Delegate != nil && (strings.TrimSpace(item.Delegate.Role) == "" || strings.TrimSpace(item.Delegate.Brief) == "") {
+					item.Delegate = nil
+				}
+				seen[item.ID] = true
+				items = append(items, item)
+			}
+			request.Items = items
+			t.OpenTask = &request
+		}
+	}
+	t.Forward = nil
+	if value, ok := fields["forward"]; ok {
+		var request TaskForwardRequest
+		if json.Unmarshal(value, &request) == nil && strings.TrimSpace(request.Task) != "" && strings.TrimSpace(request.Text) != "" {
+			request.Task, request.Text = strings.TrimSpace(request.Task), strings.TrimSpace(request.Text)
+			t.Forward = &request
 		}
 	}
 	t.AuthRequired = nil
@@ -308,6 +350,21 @@ func (f *Store) SetTaskCheck(t *Task, id, status, note string) error {
 // DismissNewTask 清除另开任务的建议（用户已另开任务或决定留在本任务）。
 func (f *Store) DismissNewTask(t *Task) error {
 	return f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error { delete(fields, "new_task"); return nil })
+}
+
+// ClearTaskWatchRequest 在 Milo 按请求创建定时检查后清掉 watch 字段，避免重复创建。
+func (f *Store) ClearTaskWatchRequest(t *Task) error {
+	return f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error { delete(fields, "watch"); return nil })
+}
+
+// ClearTaskOpenRequest 在 Milo 按请求开了任务后清掉群聊文档里的 task 字段，避免重复创建。
+func (f *Store) ClearTaskOpenRequest(t *Task) error {
+	return f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error { delete(fields, "task"); return nil })
+}
+
+// ClearTaskForwardRequest 在 Milo 把话转进任务后清掉群聊文档里的 forward 字段，避免重复送达。
+func (f *Store) ClearTaskForwardRequest(t *Task) error {
+	return f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error { delete(fields, "forward"); return nil })
 }
 
 // ClearTaskAuthRequest 在新一轮开始时清掉上一轮的授权请求；仍缺权限时由 Agent 本轮重新写入。

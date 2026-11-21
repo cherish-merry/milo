@@ -1,0 +1,51 @@
+/* 输入框顶边的标签页：所有要用户改东西的操作（拍板、授权、提问、验收）都在这里，收起只剩一行，展开在文本框上方撑开。 */
+.composer-tabs { display: flex; gap: 4px; padding: 0 16px; min-width: 0; }
+/* 并排的标签平分宽度、短的只占自己的宽，装不下时长的那个省略，不超出输入框。 */
+.composer-tab { position: relative; top: 1px; display: inline-flex; align-items: center; gap: 8px; height: 32px; flex: 1 1 0; min-width: 0; max-width: max-content; padding: 0 12px; border: 1px solid var(--milo-line); border-bottom: 0; border-radius: var(--milo-r-md) var(--milo-r-md) 0 0; background: var(--milo-raised); color: var(--milo-text-strong); font: inherit; font-size: var(--milo-fs-xs); font-weight: 500; cursor: pointer; }
+.composer-tab:not(.is-current) { background: var(--milo-fill-hover); color: var(--milo-text-2); }
+.composer-tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 分两段的标签：装不下时省略的是名字，“做好了，通过？”这样的后缀留着。 */
+.composer-tab > span.has-parts { display: flex; align-items: baseline; }
+.composer-tab > span.has-parts > em { min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+.composer-tab > span.has-parts > b { flex: none; font-weight: inherit; }
+.composer-tab-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--milo-text-4); }
+.composer-tab.is-amber .composer-tab-dot { background: var(--milo-warning); }
+.composer-tab.is-green .composer-tab-dot { background: var(--milo-success); }
+.composer-tab-chevron { flex: none; color: var(--milo-text-4); transition: transform var(--milo-motion-fast) var(--milo-ease-move); }
+.composer-tab[aria-selected=true] .composer-tab-chevron { transform: rotate(180deg); }
+
+/* 展开的内容在输入框内部、文本框上方：盖掉 form 的内边距，自己带浅底和分隔线。 */
+.chat .composer .composer-tab-body { margin: -12px -12px 12px -16px; padding: 14px 20px; background: var(--milo-fill-hover); border-bottom: 1px solid var(--milo-line); animation: milo-rise-in var(--milo-motion-base) var(--milo-ease-out); }
+.composer-tab-row { display: flex; align-items: center; gap: 16px; }
+.composer-tab-row > p { flex: 1; min-width: 0; margin: 0; font-size: var(--milo-fs-sm); line-height: 1.6; color: var(--milo-text-2); }
+.composer-tab-actions { display: flex; gap: 8px; flex: none; }
+.composer-tab-actions button, .composer-tab-body .task-permission-actions button, .composer-tab-body .task-auth-card footer button { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; border: 1px solid var(--milo-line-strong); border-radius: var(--milo-r-sm); background: var(--milo-raised); color: var(--milo-text); font: inherit; font-size: var(--milo-fs-sm); font-weight: 600; cursor: pointer; }
+.composer-tab-actions button:hover:not(:disabled) { background: var(--milo-fill-hover); }
+.composer-tab-actions button.primary, .composer-tab-body .task-permission-allow { background: var(--milo-inverse); border-color: var(--milo-inverse); color: var(--milo-on-inverse); }
+.composer-tab-actions button:disabled { opacity: .5; cursor: default; }
+.composer-tab-body .task-uncovered { margin-top: 12px; }
+
+/* 嵌进来的问题卡、权限卡、授权卡去掉自己的外框和标题，标签页已经是标题。 */
+.composer-tab-body .task-question-card { margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; animation: none; }
+.composer-tab-body .task-question-card .task-question-top { display: none; }
+.composer-tab-body .task-permission-request, .composer-tab-body .task-auth-card { margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; }
+.composer-tab-body .task-permission-request > header, .composer-tab-body .task-auth-card > header { display: none; }
+.composer-tab-body .task-permission-body p, .composer-tab-body .task-auth-body p { margin: 0 0 8px; font-size: var(--milo-fs-sm); color: var(--milo-text-2); }
+.composer-tab-body .task-permission-actions, .composer-tab-body .task-auth-card footer { display: flex; gap: 8px; margin-top: 8px; }
+.composer-tab-error { margin: 8px 0 0; color: var(--milo-danger); font-size: var(--milo-fs-xs); }
+
+@media (prefers-reduced-motion: reduce) { .chat .composer .composer-tab-body { animation: none; } }
+@media (max-width: 600px) { .composer-tab-row { flex-direction: column; align-items: stretch; } .composer-tab { max-width: 100%; } }
+
+/* 多于三个时收起来的那一个：灰底、前面是数字；点开是清单，点一行展开那一件。 */
+.composer-tab.is-more { flex: none; background: var(--milo-fill-hover); color: var(--milo-text-2); }
+.composer-tab.is-more em { font-family: var(--milo-mono, ui-monospace, monospace); font-size: 11px; font-style: normal; color: var(--milo-text-3); }
+.composer-tabs-list { display: grid; gap: 2px; }
+.composer-tabs-list-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 0; border-radius: var(--milo-r-sm); background: transparent; color: var(--milo-text); font: inherit; font-size: var(--milo-fs-sm); text-align: left; cursor: pointer; }
+.composer-tabs-list-row:hover { background: var(--milo-raised); }
+.composer-tabs-list-row i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--milo-text-4); }
+.composer-tabs-list-row.is-amber i { background: var(--milo-warning); }
+.composer-tabs-list-row.is-green i { background: var(--milo-success); }
+.composer-tabs-list-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-tabs-list-row small { flex: none; font-size: var(--milo-fs-xs); color: var(--milo-text-4); font-variant-numeric: tabular-nums; }
+

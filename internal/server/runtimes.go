@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"net/http"
+	"os/exec"
+	"runtime"
 	"sort"
 
 	"github.com/milo-dev/milo/internal/remoteturn"
@@ -38,14 +40,39 @@ func (s *Service) taskProvidersFresh(_ context.Context, refresh bool) task.TaskP
 	return wired
 }
 
+// runtimeView 是接口返回的一行：探测结果加上 Milo 正在替它做的安装或登录（见 runtime_actions.go），
+// 以及展示给用户看的安装、登录命令原文（用户不想让 Milo 动手时可以复制到终端自己跑）。
+type runtimeView struct {
+	task.RuntimeInfo
+	Action         *runtimeAction `json:"action,omitempty"`
+	InstallCommand string         `json:"install_command,omitempty"`
+	LoginCommand   string         `json:"login_command,omitempty"`
+}
+
 func (s *Service) listRuntimes(w http.ResponseWriter, r *http.Request) {
 	// 设置页的「刷新」带 refresh=1：重新探测本地 CLI。
 	providers := s.taskProvidersFresh(r.Context(), r.URL.Query().Get("refresh") == "1")
-	infos := make([]task.RuntimeInfo, 0, len(providers))
+	infos := make([]runtimeView, 0, len(providers))
 	for _, p := range providers {
-		infos = append(infos, p.Info)
+		view := runtimeView{RuntimeInfo: p.Info, Action: s.runtimeActionView(p.Info.ID)}
+		if command, ok := installCommand(runtime.GOOS, p.Info.ID); ok {
+			view.InstallCommand = command.Display
+		}
+		if binary := s.runtimeBinary(p.Info.ID); binary != "" {
+			if command, ok := loginCommand(p.Info.ID, binary); ok {
+				view.LoginCommand = command.Display
+			}
+		}
+		infos = append(infos, view)
 	}
 	sort.Slice(infos, func(i, j int) bool { return infos[i].ID < infos[j].ID })
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"default_runtime": task.LegacyTaskRuntime, "runtimes": infos})
+	payload := map[string]any{"default_runtime": task.LegacyTaskRuntime, "runtimes": infos}
+	// Windows 没有 Git for Windows 也能用，只是 Agent 执行命令会走 PowerShell；引导里提一句。
+	if runtime.GOOS == "windows" {
+		if _, err := exec.LookPath("git"); err != nil {
+			payload["git_missing"] = true
+		}
+	}
+	writeJSON(w, http.StatusOK, payload)
 }

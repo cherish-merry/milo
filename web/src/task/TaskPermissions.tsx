@@ -3,10 +3,11 @@ import { ApiError } from '../api'
 import { taskAPI, type PermissionDecision, type TaskPermission } from './api'
 import { subscribeTaskStream, taskStreamConnected } from './taskStream'
 
-const permissionInstance = (permission: TaskPermission) => `${permission.id}:${permission.created_at}`
+export const permissionInstance = (permission: TaskPermission) => `${permission.id}:${permission.created_at}`
 
 // 审批独立于发送消息的 busy 状态，不创建新执行，也不把自然语言解释为许可。
-export function TaskPermissions({ taskID, active, zh }: { taskID: string; active: boolean; zh: boolean }) {
+// 待授权列表交给输入框的标签页展示（见 TaskConversation），这里只管取数和作答。
+export function useTaskPermissions({ taskID, active, zh }: { taskID: string; active: boolean; zh: boolean }) {
   const [pending, setPending] = useState<TaskPermission[]>([])
   const [error, setError] = useState('')
   const [answering, setAnswering] = useState<string[]>([])
@@ -16,6 +17,7 @@ export function TaskPermissions({ taskID, active, zh }: { taskID: string; active
   const mounted = useRef(false)
   const locale = zh ? 'zh-CN' : 'en'
   useEffect(() => {
+    if (!taskID) return
     mounted.current = true
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -72,9 +74,5 @@ export function TaskPermissions({ taskID, active, zh }: { taskID: string; active
       if (mounted.current) setAnswering([...inFlight.current])
     }
   }
-  return <>{pending.map(permission => { const instance = permissionInstance(permission); return <article className="task-permission-request" key={instance} aria-label={zh ? '待授权操作' : 'Permission request'}>
-    <header><strong>{zh ? '操作授权 · 待确认' : 'Operation approval · Pending'}</strong><span>{permission.tool}</span></header>
-    <div className="task-permission-body"><p className="task-permission-summary">{permission.summary}</p>{permission.reason && <p className="task-permission-reason">{permission.reason}</p>}</div>
-    <footer className="task-permission-actions"><button className="task-permission-allow" type="button" disabled={answering.includes(instance)} onClick={() => void answer(permission, 'allow_once')}>{zh ? '仅允许这次' : 'Allow once'}</button><button className="task-permission-deny" type="button" disabled={answering.includes(instance)} onClick={() => void answer(permission, 'deny')}>{zh ? '拒绝' : 'Deny'}</button></footer>
-  </article> })}{(error || pollError) && active && <p role="alert">{error || pollError}</p>}</>
+  return { pending, answering, answer, error: active ? error || pollError : '' }
 }

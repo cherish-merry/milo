@@ -45,6 +45,9 @@ export const taskAPI = {
   answerGate: (id: string, nodeID: string, decision: GateDecision, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'answer_gate', node_id: nodeID, decision }, undefined, true),
   resume: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'resume' }, undefined, true),
   setCheck: (id: string, checkID: string, status: string, note: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_check', check_id: checkID, status, note }),
+  // 群里验收通过；在群里对某个任务或成员说话（话直接送进那个任务，不经群聊的群主）。
+  accept: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'accept' }),
+  relay: (chatID: string, target: string, message: string, locale: string) => request<{ delivered: boolean; target: string }>(`/${encodeURIComponent(chatID)}/relay`, locale, { target, message }, undefined, true),
   dismissNewTask: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'dismiss_new_task' }),
   startNewTask: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'start_new_task' }, undefined, true),
   // 沉淀为 Flow 会发起一轮执行（Agent 起草），工作空间任务需要本机同源标记。
@@ -63,6 +66,7 @@ export const taskAPI = {
   // 在本机用默认应用打开产出文件，reveal 时显示所在文件夹；可执行类型只在访达/资源管理器里选中。
   openArtifact: (id: string, artifactID: string, locale: string, reveal = false) => request<{ path: string; revealed: boolean }>(`/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(artifactID)}/open`, locale, { reveal }, undefined, true),
   // 某段已记录改动里一个文件的逐行对比。
-  diff: (id: string, target: { from: string; to: string; path: string }, locale: string, signal?: AbortSignal) => request<{ diff: string; truncated?: boolean }>(`/${encodeURIComponent(id)}/diff?${new URLSearchParams(target)}`, locale, undefined, signal),
+  // 在本机用默认应用打开对话正文里写的一个本地路径（工作目录内的文件）。
+  openPath: (id: string, path: string, locale: string, reveal = false) => request<{ path: string; revealed: boolean }>(`/${encodeURIComponent(id)}/open`, locale, { path, reveal }, undefined, true),
   stop: (id: string, locale: string) => request<unknown>(`/${encodeURIComponent(id)}/stop`, locale, {}),
 }

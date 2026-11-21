@@ -24,6 +24,7 @@ import (
 	"github.com/milo-dev/milo/internal/runner"
 	"github.com/milo-dev/milo/internal/skillsync"
 	"github.com/milo-dev/milo/internal/task"
+	"github.com/milo-dev/milo/internal/team"
 	"github.com/milo-dev/milo/internal/toolbridge"
 )
 
@@ -106,11 +107,27 @@ type Service struct {
 	changes          *changeHub
 	runtimeCacheOnce sync.Once
 	runtimeCache     *runtimeCache
+	// runtimeActions 是进行中的运行时安装/登录（见 runtime_actions.go）；runtimeCommandFor 由测试注入假命令。
+	runtimeActionsOnce sync.Once
+	runtimeActions     *runtimeActionState
+	runtimeCommandFor  func(id, kind string) (runtimeCommand, error)
+	// onboarding 记录首次启动引导是否完成（见 onboarding_settings.go）。
+	onboarding *onboardingStore
 	// automationMu 串行化自动化文件的读改写；automationJobs 是进程内仍在执行前置检查或脚本的运行。
 	automationMu   sync.Mutex
 	automationJobs map[string]bool
 	// dataDirMu 串行化数据目录设置的读改写。
 	dataDirMu sync.Mutex
+	// teamStore 是角色目录和群（见 internal/team）；delegationMu 串行化各任务 delegations.json 的读改写。
+	teamOnce     sync.Once
+	teamStore    *team.Store
+	delegationMu sync.Mutex
+	// notes 是群主正在说话时攒下的群聊灰字（任务做好了、停了、用户对任务说的话），这一轮结束时写进群聊。
+	notes map[string][]task.AutonomousEvent
+	// topicCache 是群聊话题消息流的缓存（team_inbox.go topics），键是父任务 id。
+	topicCache sync.Map
+	// ownerSent 记群主已经送出的 messages（任务/项/内容），文档再被观察到时不重发。
+	ownerSent map[string]bool
 	feishu    *feishuConnector
 	// skillSync 把技能同步到推理服务，只在设置了推理服务后工作。
 	skillSync *skillsync.Engine
@@ -137,8 +154,9 @@ func NewWithAgent(dataDir, projectRoot string, agent runner.Agent) *Service {
 	agent = runner.WithAgentModelSettings(agent, settings)
 	service := &Service{modelSettings: settings, DataDir: dataDir, ProjectRoot: projectRoot, Agent: agent, Store: task.NewStore(dataDir), Now: time.Now, NewID: newUUID, active: map[string]bool{}, turns: &turnRegistry{jobs: map[string]context.CancelCauseFunc{}}, permissions: newPermissionRegistry(), auth: newAuthRegistry(), larkAuthCommand: runLarkAuthCommand}
 	service.changes = &changeHub{}
-	service.Store.Changed = service.publishTask
+	service.Store.Changed = service.taskChanged
 	service.features = newFeatureStore(dataDir)
+	service.onboarding = newOnboardingStore(dataDir)
 	service.Store.Outcomes = func() bool { return service.features.Get().Outcomes }
 	service.permissions.changed = service.publishPermissions
 	service.feishu = &feishuConnector{}
@@ -172,6 +190,7 @@ func (s *Service) Handler() http.Handler {
 	})
 	mux := http.NewServeMux()
 	s.registerTasks(mux)
+	s.registerTeam(mux)
 	s.registerAutomations(mux)
 	s.registerPermissionRoutes(mux)
 	s.registerQuestionRoutes(mux)
@@ -206,6 +225,8 @@ func (s *Service) Handler() http.Handler {
 	s.registerSkills(mux)
 	s.registerDataDirSettings(mux)
 	s.registerFeatureSettings(mux)
+	s.registerOnboardingSettings(mux)
+	s.registerRuntimeActions(mux)
 	s.registerSkillTransfer(mux)
 	s.registerMiloHubAssets(mux)
 	s.registerFlowHistory(mux)

@@ -2,7 +2,12 @@ package toolbridge
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,7 +41,8 @@ func post(t *testing.T, url string, body string) (int, rpcResult) {
 	return response.StatusCode, result
 }
 
-func callTool(t *testing.T, url, name string, args any) (string, bool) {
+// callToolContent 调用工具，返回结果里唯一的一块内容。
+func callToolContent(t *testing.T, url, name string, args any) (content, bool) {
 	t.Helper()
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
 	status, result := post(t, url, string(raw))
@@ -44,13 +50,37 @@ func callTool(t *testing.T, url, name string, args any) (string, bool) {
 		t.Fatalf("%s: status %d error %+v", name, status, result.Error)
 	}
 	var payload struct {
-		Content []struct{ Text string } `json:"content"`
-		IsError bool                    `json:"isError"`
+		Content []content `json:"content"`
+		IsError bool      `json:"isError"`
 	}
 	if err := json.Unmarshal(result.Result, &payload); err != nil || len(payload.Content) != 1 {
 		t.Fatalf("%s: bad payload %s", name, result.Result)
 	}
-	return payload.Content[0].Text, payload.IsError
+	return payload.Content[0], payload.IsError
+}
+
+func callTool(t *testing.T, url, name string, args any) (string, bool) {
+	t.Helper()
+	block, failed := callToolContent(t, url, name, args)
+	if block.Type != "text" {
+		t.Fatalf("%s: expected text content, got %s", name, block.Type)
+	}
+	return block.Text, failed
+}
+
+// pngHeader 构造只有文件头的 PNG：image.DecodeConfig 读到 IHDR 就返回尺寸，用来测试尺寸上限。
+func pngHeader(width, height int) []byte {
+	data := make([]byte, 13)
+	binary.BigEndian.PutUint32(data[0:], uint32(width))
+	binary.BigEndian.PutUint32(data[4:], uint32(height))
+	data[8], data[9] = 8, 2 // 8 位 RGB
+	chunk := append([]byte("IHDR"), data...)
+	var out bytes.Buffer
+	out.WriteString("\x89PNG\r\n\x1a\n")
+	_ = binary.Write(&out, binary.BigEndian, uint32(len(data)))
+	out.Write(chunk)
+	_ = binary.Write(&out, binary.BigEndian, crc32.ChecksumIEEE(chunk))
+	return out.Bytes()
 }
 
 func TestBridgeTools(t *testing.T) {
@@ -114,6 +144,25 @@ func TestBridgeTools(t *testing.T) {
 	}
 	if text, failed := callTool(t, url, "Read", map[string]string{"file_path": "missing.txt"}); !failed || !strings.Contains(text, "文件不存在") {
 		t.Fatalf("missing read: %q", text)
+	}
+	// 图片作为图片内容交给模型看（Agent 验收界面时读截图）；其他二进制仍然拒绝；过大的图片提示先缩小。
+	var shot bytes.Buffer
+	if err := png.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"shot.png": shot.Bytes(), "huge.png": pngHeader(9000, 10), "blob.bin": {0, 1, 2, 3}} {
+		if err := os.WriteFile(filepath.Join(root, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if block, failed := callToolContent(t, url, "Read", map[string]string{"file_path": "shot.png"}); failed || block.Type != "image" || block.MimeType != "image/png" || block.Data != base64.StdEncoding.EncodeToString(shot.Bytes()) {
+		t.Fatalf("image read: failed=%v type=%s mime=%s", failed, block.Type, block.MimeType)
+	}
+	if text, failed := callTool(t, url, "Read", map[string]string{"file_path": "huge.png"}); !failed || !strings.Contains(text, "9000×10") || !strings.Contains(text, "先缩小") {
+		t.Fatalf("huge image read: %q", text)
+	}
+	if text, failed := callTool(t, url, "Read", map[string]string{"file_path": "blob.bin"}); !failed || !strings.Contains(text, "二进制") {
+		t.Fatalf("binary read: %q", text)
 	}
 	// 免确认的只读工具不能读工作目录之外，包括借 .. 跳出去。
 	outside := filepath.Dir(root)

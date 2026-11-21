@@ -3,10 +3,16 @@ package toolbridge
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io/fs"
+	"net/http"
 	"strings"
 	"time"
 
@@ -23,7 +29,20 @@ const (
 	bashDefaultMillis = 120000
 	bashMaxMillis     = 600000
 	bashOutputBytes   = 30000
+	// 模型接受的单张图片上限（原始字节数和边长）；超过时提示先缩小，而不是让这一轮在模型请求上失败。
+	readImageBytes = 4 << 20
+	readImageSide  = 8000
 )
+
+// content 是 MCP 工具结果的一块内容：文本，或 Read 返回的图片。
+type content struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+}
+
+func textContent(text string) []content { return []content{{Type: "text", Text: text}} }
 
 type schema = map[string]any
 
@@ -36,7 +55,7 @@ var readOnly = schema{"readOnlyHint": true}
 var toolDefinitions = []schema{
 	{
 		"name":        "Read",
-		"description": "读取任务工作目录内的文本文件，按 cat -n 格式返回带行号的内容。默认从第 1 行读最多 2000 行，长文件用 offset/limit 分段读。修改文件前先读。工作目录外的文件用 Bash 读取。",
+		"description": "读取任务工作目录内的文件。文本按 cat -n 格式返回带行号的内容，默认从第 1 行读最多 2000 行，长文件用 offset/limit 分段读；PNG、JPEG、GIF、WebP 图片直接呈现给你看，截图后用它查看。修改文件前先读。工作目录外的文件用 Bash 读取。",
 		"inputSchema": schema{"type": "object", "required": []string{"file_path"}, "properties": schema{
 			"file_path": property("string", "文件路径：绝对路径，或相对任务工作目录的路径"),
 			"offset":    property("integer", "从第几行开始读（从 1 开始）"),
@@ -95,15 +114,16 @@ var toolDefinitions = []schema{
 	},
 }
 
-func (s *Session) call(ctx context.Context, name string, raw json.RawMessage) (string, bool) {
+func (s *Session) call(ctx context.Context, name string, raw json.RawMessage) ([]content, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		raw = json.RawMessage("{}")
 	}
 	var text string
+	var blocks []content
 	var err error
 	switch name {
 	case "Read":
-		text, err = s.read(ctx, raw)
+		blocks, err = s.read(ctx, raw)
 	case "Write":
 		text, err = s.write(ctx, raw)
 	case "Edit":
@@ -115,15 +135,18 @@ func (s *Session) call(ctx context.Context, name string, raw json.RawMessage) (s
 	case "Grep":
 		text, err = s.grep(ctx, raw)
 	default:
-		return "未知工具：" + name, true
+		return textContent("未知工具：" + name), true
 	}
 	if err != nil {
 		if errors.Is(err, executor.ErrDeviceOffline) {
-			return "任务设备已断开连接，操作没有执行：" + err.Error(), true
+			return textContent("任务设备已断开连接，操作没有执行：" + err.Error()), true
 		}
-		return err.Error(), true
+		return textContent(err.Error()), true
 	}
-	return text, false
+	if blocks != nil {
+		return blocks, false
+	}
+	return textContent(text), false
 }
 
 func decode(raw json.RawMessage, v any) error {
@@ -187,35 +210,38 @@ func describeFileError(path string, err error) error {
 	return err
 }
 
-func (s *Session) read(ctx context.Context, raw json.RawMessage) (string, error) {
+func (s *Session) read(ctx context.Context, raw json.RawMessage) ([]content, error) {
 	var in struct {
 		FilePath string `json:"file_path"`
 		Offset   int    `json:"offset"`
 		Limit    int    `json:"limit"`
 	}
 	if err := decode(raw, &in); err != nil {
-		return "", err
+		return nil, err
 	}
 	path, err := s.resolve(in.FilePath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if err = s.confine(path); err != nil {
-		return "", err
+		return nil, err
 	}
 	exec, err := s.execFor(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	data, err := exec.ReadFile(ctx, path, readFileLimit)
 	if err != nil {
-		return "", describeFileError(path, err)
+		return nil, describeFileError(path, err)
+	}
+	if mime := imageType(data); mime != "" {
+		return imageContent(path, data, mime)
 	}
 	if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
-		return "", fmt.Errorf("这是二进制文件，Read 只能读取文本：%s", path)
+		return nil, fmt.Errorf("这是二进制文件，Read 只能读取文本和图片：%s", path)
 	}
 	if len(data) == 0 {
-		return "<文件为空>", nil
+		return textContent("<文件为空>"), nil
 	}
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	start := max(in.Offset, 1)
@@ -224,7 +250,7 @@ func (s *Session) read(ctx context.Context, raw json.RawMessage) (string, error)
 		limit = readDefaultLines
 	}
 	if start > len(lines) {
-		return "", fmt.Errorf("文件只有 %d 行，offset %d 超出范围", len(lines), start)
+		return nil, fmt.Errorf("文件只有 %d 行，offset %d 超出范围", len(lines), start)
 	}
 	end := min(start-1+limit, len(lines))
 	var out strings.Builder
@@ -244,7 +270,28 @@ func (s *Session) read(ctx context.Context, raw json.RawMessage) (string, error)
 	if shown < len(lines) {
 		fmt.Fprintf(&out, "\n（文件共 %d 行，这里显示第 %d–%d 行；用 offset 和 limit 继续读取）", len(lines), start, shown)
 	}
-	return out.String(), nil
+	return textContent(out.String()), nil
+}
+
+// imageType 按文件头识别模型能查看的图片格式，不是图片时返回空。
+func imageType(data []byte) string {
+	switch mime := http.DetectContentType(data); mime {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return mime
+	}
+	return ""
+}
+
+// imageContent 把图片作为 MCP 图片内容交给模型查看（远程模式下 Agent 验收界面要看截图）。
+// 超过模型接受的大小时报错并提示先缩小，WebP 没有内置解码器，只检查字节数。
+func imageContent(path string, data []byte, mime string) ([]content, error) {
+	if len(data) > readImageBytes {
+		return nil, fmt.Errorf("图片有 %d KiB，超过模型能查看的 %d MiB：先缩小或压缩（macOS 可用 sips -Z 1600 <文件>）再读：%s", len(data)>>10, readImageBytes>>20, path)
+	}
+	if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && (config.Width > readImageSide || config.Height > readImageSide) {
+		return nil, fmt.Errorf("图片 %d×%d 超过模型能查看的 %d 像素边长：先缩小再读：%s", config.Width, config.Height, readImageSide, path)
+	}
+	return []content{{Type: "image", Data: base64.StdEncoding.EncodeToString(data), MimeType: mime}}, nil
 }
 
 // filePerm 沿用已有文件的权限，新文件用 0644。

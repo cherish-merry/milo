@@ -108,3 +108,53 @@ export function useTaskAttention(tasks: Task[], selectedId: string) {
   const count = useSyncExternalStore(subscribe, () => Object.keys(unread).length)
   useEffect(() => { document.title = count ? `(${count}) ${baseTitle}` : baseTitle }, [count])
 }
+
+// ---- 群：有事等你时发系统通知 ----
+
+// 要通知权限：第一次在群里说话时问（要在用户的点击里问，浏览器才弹窗）。
+export function requestNotifications() {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'default') return
+  try { void Notification.requestPermission() } catch { /* 不支持就算了 */ }
+}
+
+type GroupLike = { id: string; name: string; chat_task?: string }
+type GroupTask = Task & { waiting_members?: string[]; accepted_now?: boolean; note?: string }
+
+// 群下任务此刻等你的事：谁在等、停了、做好了等验收。每件一个键，和上一次比，新出现的才通知。
+function groupSignals(task: GroupTask, zh: boolean): Array<{ key: string; title: string; body: string }> {
+  const name = task.name || task.goal
+  const signals: Array<{ key: string; title: string; body: string }> = []
+  for (const member of task.waiting_members || []) signals.push({ key: `${task.id}:wait:${member}`, title: zh ? `${member}在等你` : `${member} needs you`, body: task.note || name })
+  if ((task.pending_questions || 0) + (task.pending_permissions || 0) > 0 || task.plan_state === 'blocked') signals.push({ key: `${task.id}:ask`, title: zh ? `「${name}」等你定` : `“${name}” needs your decision`, body: task.note || '' })
+  if (task.status === 'failed' || task.status === 'interrupted') signals.push({ key: `${task.id}:stopped`, title: zh ? `「${name}」停了` : `“${name}” stopped`, body: task.note || '' })
+  if (task.plan_state === 'done' && !task.accepted_now) signals.push({ key: `${task.id}:review`, title: zh ? `「${name}」做好了` : `“${name}” is done`, body: task.note || '' })
+  return signals
+}
+
+// useGroupAttention 在任务工作区挂一次：群里出现新的“@你”时发系统通知，点开落到群聊里那个任务的话题。
+// 打开页面后的第一份列表只作起点；正开着那个群聊且窗口在前台时不通知。
+export function useGroupAttention(tasks: GroupTask[], groups: GroupLike[], zh: boolean, selectedId: string, open: (chatId: string, taskId: string) => void) {
+  const seen = useRef<Set<string> | null>(null)
+  const current = useRef(selectedId), opener = useRef(open)
+  current.current = selectedId; opener.current = open
+  useEffect(() => {
+    if (!groups.length) return
+    const next = new Set<string>()
+    for (const group of groups) {
+      for (const task of tasks) {
+        if (task.group_id !== group.id || task.mode === 'chat' || task.parent || task.archived) continue
+        for (const signal of groupSignals(task, zh)) {
+          next.add(signal.key)
+          if (!seen.current || seen.current.has(signal.key)) continue
+          const watching = group.chat_task === current.current && isWindowActive()
+          if (watching || typeof Notification === 'undefined' || Notification.permission !== 'granted') continue
+          try {
+            const notice = new Notification(`${group.name} · ${signal.title}`, { body: signal.body, tag: signal.key })
+            notice.onclick = () => { window.focus(); if (group.chat_task) opener.current(group.chat_task, task.id); notice.close() }
+          } catch { /* 不支持就算了 */ }
+        }
+      }
+    }
+    seen.current = next
+  }, [tasks, groups, zh])
+}

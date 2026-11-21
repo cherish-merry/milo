@@ -41,8 +41,11 @@ test('a message sent during a run stays inside that run', async ({ page }) => {
   const activity = chat.locator('.task-activity')
   await expect(activity).toHaveCount(1)
   await expect(activity.locator('.activity-head')).toHaveClass(/is-running/)
-  await expect(activity.locator('.activity-head')).toHaveAttribute('aria-expanded', 'true')
-  const steered = activity.locator('.activity-steered')
+  // 运行中是精简态：完整列表没开，但当前旁白之后的插话就在精简态里，发出去的话看得见。
+  await expect(activity.locator('.activity-head')).toHaveAttribute('aria-expanded', 'false')
+  await expect(activity.locator('.activity-lite > .activity-tool')).toContainText('Run command')
+  await expect(activity.locator('.activity-lite .activity-tool')).toHaveCount(1)
+  const steered = activity.locator('.activity-lite .activity-steered')
   await expect(steered).toHaveCount(2)
   await expect(steered.nth(0)).toContainText('Add year-over-year numbers')
   await expect(steered.nth(0)).toContainText('Delivered to this run')

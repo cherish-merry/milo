@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,6 +96,17 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		}
 	}
 	resume := t.Session != ""
+	// 短记忆的任务（群聊的群主）：会话用了太多轮或上下文太大就换新会话，开场只带最近几轮；全部记录写进 history.md 按需翻。
+	var short *ShortMemoryPolicy
+	if rt.ShortMemory != nil {
+		short = rt.ShortMemory(t)
+	}
+	if short != nil && resume && shouldRotateSession(t, short) {
+		if err = rt.Store.rotateSession(t); err != nil {
+			return finish("failed", err)
+		}
+		resume = false
+	}
 	if !resume {
 		t.Session = flow.NewUUID()
 		t.SessionRuntime = t.EffectiveRuntime()
@@ -106,11 +116,16 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		start = previous.Events
 	}
 	// 切换过运行时的任务：这个会话没参与的那段对话（新会话是之前的全部，续接的会话是它切走期间的部分）
-	// 由 Milo 转述给它，消息本身只带还没有任何运行时答复过的用户消息。
+	// 由 Milo 转述给它，消息本身只带还没有任何运行时答复过的用户消息。短记忆的新会话只转述最近几轮。
 	history := ""
 	start = nextUserMessage(t.Events, start)
 	if answered := answeredBoundary(t); answered > start {
-		history = conversationSeed(t.Events[start:answered], runtimeAt(t, start), t.EffectiveRuntime(), !resume, rt.Locale)
+		if short != nil && !resume {
+			start = recentTurnsStart(t.Events[:answered], start, short.KeepTurns)
+			history = shortMemorySeed(t.Events[start:answered], t.EffectiveRuntime(), rt.Locale, chatHistoryRel(t), t.ChatOnly())
+		} else {
+			history = conversationSeed(t.Events[start:answered], runtimeAt(t, start), t.EffectiveRuntime(), !resume, rt.Locale)
+		}
 		start = answered
 	}
 	var messages []string
@@ -132,6 +147,12 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if omitted > 0 {
 		messages = append(messages, prompt.Text(rt.Prompts, "turn_notes", "count", strconv.Itoa(omitted)))
 	}
+	// 群聊的群主开口前先看这期间群下任务的变化：只是事实，不记进对话。
+	if rt.TeamNote != nil {
+		if note := strings.TrimSpace(rt.TeamNote(t)); note != "" {
+			messages = append([]string{note}, messages...)
+		}
+	}
 	message := strings.Join(messages, "\n\n")
 	if message == "" && history != "" {
 		message = "请从上次停下的地方继续。"
@@ -152,6 +173,11 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		connectors = rt.ConnectorBrief(ctx)
 	}
 	blocks := taskInstructionBlocks(rt.Prompts, t, workspace, reference, connectors, rt.Locale)
+	if rt.TeamBlock != nil {
+		if name, key, text, ok := rt.TeamBlock(t, taskDirectory(t)); ok && strings.TrimSpace(text) != "" {
+			blocks = append(blocks, instructionBlock{name: name, key: key, text: text})
+		}
+	}
 	texts := make([]string, len(blocks))
 	for i, block := range blocks {
 		texts[i] = block.text
@@ -201,17 +227,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	}
 	invokeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	// 代码改动以执行前后的 git 状态为准，不采信 Agent 的自述。
-	// 一轮可以连续交付多个成果，每个成果完成时切分一次，改动分别归属。
-	gitCtx := context.WithoutCancel(ctx)
-	attributed := map[string]bool{}
-	for _, node := range t.Plan {
-		if NodeFinished(node.Status) {
-			attributed[node.ID] = true
-		}
-	}
-	observer := &taskStageObserver{rt: rt, task: t, exec: ex, workspace: workspace, cancel: cancel,
-		gitCtx: gitCtx, baseline: captureGitSnapshot(gitCtx, ex, workspace, t.ID), attributed: attributed}
+	observer := &taskStageObserver{rt: rt, task: t, exec: ex, workspace: workspace, cancel: cancel}
 	// 执行中用户追加的消息：送进这一轮后记进对话；steered 记下每条消息对应的事件，这一轮没读到的下一轮重发。
 	// deliverMu 让轮次收尾等正在送的消息记完，收尾之后的消息由调用方留到下一轮。
 	// Agent 读到追加消息时记一条 steer_read，界面据此把消息标成已读到。运行器可能在消息记进对话之前就报告读到
@@ -307,12 +323,6 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if observedErr != nil {
 		invokeErr = observedErr
 	}
-	// 已完成的成果在收尾前就各自归属过了；这里只记录尚未归属的剩余改动，只有一个成果在进行中时归给它。
-	if changes := diffGitSnapshots(gitCtx, ex, observer.pending(), captureGitSnapshot(gitCtx, ex, workspace, t.ID), filepath.Join(workspace, ".milo")); changes != nil {
-		if err = rt.Store.TaskEvent(t, AutonomousEvent{Kind: "changes", NodeID: soleNodeInProgress(t), Changes: changes}); err != nil {
-			return err
-		}
-	}
 	// 用户要求沉淀为 Flow 时，Agent 这一轮写好的草稿在这里校验并存成 Flow，随本轮结束一起保存。
 	rt.Store.CollectFlowDraft(t)
 	if err = rt.acceptTaskSession(t, response.SessionID, resume); err != nil {
@@ -363,18 +373,4 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		return finish("blocked", errTaskPermissionDenied)
 	}
 	return finish("paused", nil)
-}
-
-// soleNodeInProgress 返回唯一一个进行中的成果；没有或不止一个时返回空串。
-func soleNodeInProgress(t *Task) string {
-	id := ""
-	for _, node := range t.Plan {
-		if normalizedStatus(node.Status) == NodeInProgress {
-			if id != "" {
-				return ""
-			}
-			id = node.ID
-		}
-	}
-	return id
 }

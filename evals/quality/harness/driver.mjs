@@ -34,6 +34,7 @@ async function handle(c) {
       return { aria, text, url: page.url() }
     }
     case 'click': await target(c).click(); return {}
+    case 'hover': await target(c).hover(); return {}
     case 'type': {
       const loc = target(c)
       await loc.click()

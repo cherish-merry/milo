@@ -158,6 +158,12 @@ func (s *Service) answerPermission(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, errors.New("invalid permission decision"))
 		return
 	}
+	summary := ""
+	for _, item := range s.permissions.list(r.PathValue("id")) {
+		if item.ID == r.PathValue("permissionID") {
+			summary = item.Summary
+		}
+	}
 	if err := s.permissions.answer(r.PathValue("id"), r.PathValue("permissionID"), in.Decision); err != nil {
 		if errors.Is(err, osNotFound) {
 			writeError(w, 404, err)
@@ -165,6 +171,14 @@ func (s *Service) answerPermission(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 409, err)
 		}
 		return
+	}
+	// 群里的任务：允许 / 拒绝记进群聊里那个任务的话题。
+	if t, err := s.Store.LoadTask(r.PathValue("id")); err == nil {
+		verdict := "允许了"
+		if in.Decision == runner.PermissionDeny {
+			verdict = "拒绝了"
+		}
+		s.noteGroupAnswer(t, verdict+"："+summary)
 	}
 	writeJSON(w, 200, map[string]any{"accepted": true, "decision": in.Decision})
 }

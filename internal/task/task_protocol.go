@@ -9,24 +9,36 @@ import (
 )
 
 type MilestoneUpdate struct {
-	ReferenceNodeID     string          `json:"reference_node_id,omitempty"`
-	Name                string          `json:"name,omitempty"`
-	Outcome             string          `json:"outcome,omitempty"`
-	Acceptance          TextList        `json:"acceptance,omitempty"`
-	Workflow            string          `json:"workflow,omitempty"`
-	Title               string          `json:"title,omitempty"`
-	DependsOn           []string        `json:"depends_on"`
-	ArtifactIDs         []string        `json:"artifact_ids,omitempty"`
-	ArtifactEvidenceIDs []string        `json:"artifact_evidence_ids,omitempty"`
-	ID                  string          `json:"id"`
-	Status              string          `json:"status"`
-	Summary             string          `json:"summary"`
-	Result              json.RawMessage `json:"result,omitempty"`
-	Evidence            []string        `json:"evidence"`
+	ReferenceNodeID string   `json:"reference_node_id,omitempty"`
+	Name            string   `json:"name,omitempty"`
+	Outcome         string   `json:"outcome,omitempty"`
+	Acceptance      TextList `json:"acceptance,omitempty"`
+	Workflow        string   `json:"workflow,omitempty"`
+	Title           string   `json:"title,omitempty"`
+	DependsOn       []string `json:"depends_on"`
+	// Steps 是这一项的子步骤进度，Origin 标记是用户要的（user）还是 Agent 自己加的（agent）；都只用于界面展示。
+	Steps  *StepProgress `json:"steps,omitempty"`
+	Origin string        `json:"origin,omitempty"`
+	// Delegate 是群主写的派活请求；Delegation 只在投影里出现，是 Milo 对这次派活的记录（见 TaskDelegation）。
+	Delegate            *DelegateRequest `json:"delegate,omitempty"`
+	Delegation          *TaskDelegation  `json:"delegation,omitempty"`
+	ArtifactIDs         []string         `json:"artifact_ids,omitempty"`
+	ArtifactEvidenceIDs []string         `json:"artifact_evidence_ids,omitempty"`
+	ID                  string           `json:"id"`
+	Status              string           `json:"status"`
+	Summary             string           `json:"summary"`
+	Result              json.RawMessage  `json:"result,omitempty"`
+	Evidence            []string         `json:"evidence"`
 	// Gate 与 Unapproved 只在投影里按参考 Flow 计算，供界面展示（见 projectGates）：Gate 为 user 表示等用户完成，
 	// approval 表示等用户授权；Unapproved 表示需要授权的成果没等授权就开始或完成了。
 	Gate       string `json:"gate,omitempty"`
 	Unapproved bool   `json:"unapproved,omitempty"`
+}
+
+// StepProgress 是一项成果的子步骤进度：total 总数、done 已完成数。
+type StepProgress struct {
+	Total int `json:"total"`
+	Done  int `json:"done"`
 }
 
 type RunProposal struct {
@@ -53,9 +65,8 @@ type AutonomousEvent struct {
 	Session          string                `json:"session,omitempty"`
 	Progress         *runner.AgentProgress `json:"progress,omitempty"`
 	Proposal         *RunProposal          `json:"proposal,omitempty"`
-	// NodeID 标记代码变更归属的成果（早期版本还用它标记 Milo 调度的成果轮次）。
-	NodeID  string       `json:"node_id,omitempty"`
-	Changes *TaskChanges `json:"changes,omitempty"`
+	// NodeID 是早期版本标记的成果（代码变更归属、Milo 调度的成果轮次），只为读旧记录保留。
+	NodeID string `json:"node_id,omitempty"`
 	// Origin 标记自动化等非用户亲手发出的消息；CostUSD 记在每轮的结束事件上（运行器报告时）。
 	Origin  *EventOrigin `json:"origin,omitempty"`
 	CostUSD float64      `json:"cost_usd,omitempty"`
