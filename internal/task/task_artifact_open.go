@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -90,6 +91,37 @@ func (f *Store) LocateTaskArtifact(taskID, artifactID string) (LocatedArtifact, 
 	}
 	located.Path = path
 	return located, nil
+}
+
+// LocateTaskPath 找到对话正文里写的一个路径在设备上的文件，供系统默认应用打开：
+// 相对工作目录，或工作目录内的绝对路径；不在工作目录里或不存在的不打开。看到的就是现在磁盘上的文件，不核对版本。
+func (f *Store) LocateTaskPath(taskID, name string) (LocatedArtifact, error) {
+	t, err := f.LoadTask(taskID)
+	if err != nil {
+		return LocatedArtifact{}, err
+	}
+	workspace, err := f.TaskExecutionDirectory(t)
+	if err != nil {
+		return LocatedArtifact{}, err
+	}
+	rel, ok := workspaceRelative(workspace, name)
+	if !ok {
+		return LocatedArtifact{}, ErrFileOutsideWorkspace
+	}
+	ex, err := f.ExecutorFor(t)
+	if err != nil {
+		return LocatedArtifact{}, err
+	}
+	ctx, cancel := workspaceContext()
+	defer cancel()
+	info, err := ex.Info(ctx)
+	if err != nil {
+		return LocatedArtifact{}, err
+	}
+	if _, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: workspace, Name: rel, Hash: true}); err != nil {
+		return LocatedArtifact{}, fmt.Errorf("%w: %v", os.ErrNotExist, err)
+	}
+	return LocatedArtifact{Executor: ex, Info: info, Path: filepath.Join(workspace, rel)}, nil
 }
 
 func sha256Of(data []byte) []byte {

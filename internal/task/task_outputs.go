@@ -228,7 +228,7 @@ func (f *Store) publishTaskOutputs(t *Task, workspace string) bool {
 			}
 			// 两次读取之间文件被改写时不归档半新半旧的版本，下一轮再归档。
 			if digest := sha256.Sum256(content.Content); hex.EncodeToString(digest[:]) != hash {
-				issues[output.ID] = "归档时文件正在被改写，下一轮结束时再归档"
+				issues[output.ID] = "文件正在被改写，稍后再归档"
 				continue
 			}
 			artifact.Content = content.Content
@@ -246,6 +246,17 @@ func (f *Store) publishTaskOutputs(t *Task, workspace string) bool {
 		changed = true
 	}
 	return changed
+}
+
+// unarchivedFileOutputs 报告是否有登记了、但还没有任何归档版本的文件产出：
+// 运行中每隔几秒补归档一次，用户不用等本轮结束就能点开阶段性结果。
+func unarchivedFileOutputs(t *Task) bool {
+	for _, output := range taskOutputs(t) {
+		if output.Type == OutputFile && output.ID != "" && len(t.outputVersions(output.ID)) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func equalIssues(a, b map[string]string) bool {

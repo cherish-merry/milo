@@ -81,10 +81,10 @@
   --milo-logo: var(--milo-ink-950);
 
   /* ── 语义：状态（文字色 ≥ 4.5:1；-soft 是底色，-line 是描边） ── */
-  --milo-success: #15803d;
+  --milo-success: #137036;
   --milo-success-soft: rgb(22 163 74 / .1);
   --milo-success-line: rgb(22 163 74 / .32);
-  --milo-warning: #b45309;
+  --milo-warning: #ad4f08;
   --milo-warning-soft: rgb(217 119 6 / .11);
   --milo-warning-line: rgb(217 119 6 / .34);
   --milo-danger: #c8281e;

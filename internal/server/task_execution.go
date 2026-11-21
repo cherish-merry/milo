@@ -113,6 +113,11 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 		unlock()
 		return err
 	}
+	// 群里的任务由角色干活：每轮开始前按角色当前的绑定校正运行时和模型，角色改了绑定下一轮就生效。
+	if err = s.syncTeamBinding(t, providers); err != nil {
+		unlock()
+		return err
+	}
 	// Milo 自己新建的任务目录与本地模式的任务目录一样，不是用户选择的已有目录，不要求工作空间请求头。
 	if t.Workspace != nil && !t.Workspace.Managed && (!localWorkspaceRequest(r) || r.Header.Get("X-Milo-Workspace") != "1") {
 		unlock()
@@ -160,7 +165,11 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 		return err
 	}
 	key := filepath.Join(s.DataDir, "task:"+id)
-	deadlineCtx, cancel := context.WithTimeout(context.Background(), maxTaskRunDuration)
+	limit := maxTaskRunDuration
+	if t.Parent != nil {
+		limit = maxChildDuration
+	}
+	deadlineCtx, cancel := context.WithTimeout(context.Background(), limit)
 	ctx, stop := context.WithCancelCause(deadlineCtx)
 	s.turns.mu.Lock()
 	// 停止原因由调用方给出：用户停止或服务退出。
@@ -177,7 +186,7 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 	s.publishTask(id)
 	locale := runner.ResolveLocale(r.Header.Get("Accept-Language"))
 	go func() {
-		runtime := task.TaskRuntime{Prompts: s.runtimePrompts(), Store: s.Store, Providers: providers, Locale: locale, PermissionHandler: s.permissionHandler(id), QuestionHandler: s.turnQuestionHandler(id, event), ConnectorBrief: s.connectorBrief, Tools: s.taskTools, Inbox: inbox, Live: s.publishLive}
+		runtime := task.TaskRuntime{Prompts: s.runtimePrompts(), Store: s.Store, Providers: providers, Locale: locale, PermissionHandler: s.permissionHandler(id), QuestionHandler: s.turnQuestionHandler(id, event), ConnectorBrief: s.connectorBrief, Tools: s.taskTools, Inbox: inbox, Live: s.publishLive, TeamBlock: s.teamBlock, TeamNote: s.teamNote, ToolUsed: s.teamToolUsed, ShortMemory: s.teamShortMemory}
 		var executeErr error
 		release, slotErr := s.runSlotsState().acquire(ctx, workspaceKey, func(reason slotBusy) {
 			s.setTaskRunQueued(id, true)
@@ -207,6 +216,10 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 		// 停止或出错时，排队的消息保留在对话里，随用户下一条消息一起交给 Agent。
 		latest, loadErr := s.Store.LoadTask(id)
 		if loadErr == nil {
+			// 群主说话期间攒下的群聊灰字先写进去，再写排队的消息。
+			for _, note := range s.takeNotes(id) {
+				_ = s.Store.TaskEvent(latest, note)
+			}
 			for _, message := range s.takeQueued(id) {
 				_ = s.Store.TaskEvent(latest, task.AutonomousEvent{Kind: "user", Text: message.Text, Images: message.Images, Files: message.Files, Origin: message.Origin, Time: message.Time})
 			}
@@ -223,6 +236,15 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 				_ = s.Store.TaskEvent(latest, task.AutonomousEvent{Kind: "interrupted", Text: text})
 			}
 		}
+		if loadErr == nil && latest.Watch != nil {
+			// Agent 请求了定时检查：这一轮结束时创建成绑定本任务的自动化，结果回复在这个对话里。
+			s.createTaskWatch(latest, locale)
+		}
+		var teamFollowUp func()
+		if loadErr == nil {
+			// 群：开任务、成员交代、任务做好了告诉群聊（见 team.go）。
+			teamFollowUp = s.teamTurnFinished(latest, locale)
+		}
 		s.mu.Lock()
 		delete(s.active, "task:"+id)
 		delete(s.queued, id)
@@ -233,6 +255,9 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 		// 执行状态只在内存里：结束时单独通知一次，界面不必等兜底轮询才看到“已结束”。
 		s.publishTask(id)
 		s.afterTaskRun(id)
+		if teamFollowUp != nil {
+			teamFollowUp()
+		}
 	}()
 	return nil
 }

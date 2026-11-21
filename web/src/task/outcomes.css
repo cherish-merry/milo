@@ -128,41 +128,11 @@
 .task-check-actions button{border:1px solid var(--milo-line-strong);background:var(--milo-raised);color:var(--milo-text);border-radius:var(--milo-r-sm);padding:4px 10px;font-size:var(--milo-fs-xs);cursor:pointer}
 .task-check-actions button:hover:not(:disabled){border-color:var(--milo-success-line);background:var(--milo-success-soft);color:var(--milo-success)}
 
-.task-changes{border:1px solid var(--milo-line);border-radius:var(--milo-r-md);background:var(--milo-raised);font-size:var(--milo-fs-xs)}
-.task-changes summary{display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:pointer;list-style:none;color:var(--milo-text-3)}
-.task-changes summary::-webkit-details-marker{display:none}
-.task-changes summary b{font-weight:500;color:var(--milo-text)}
-.task-changes summary small{margin-left:auto;font-family:var(--milo-font-mono);font-size:11px}
-.task-changes-lines{font-family:var(--milo-font-mono);font-size:11px}
-.task-changes-lines i{font-style:normal;color:var(--milo-success)}
-.task-changes-lines s{text-decoration:none;color:var(--milo-danger)}
-.task-changes ul{list-style:none;margin:0;padding:0 10px 8px;display:flex;flex-direction:column;gap:3px}
-.task-changes li{display:flex;align-items:center;gap:7px;min-width:0;color:var(--milo-text-2)}
-.task-changes li code{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--milo-font-mono);font-size:11px;background:none;padding:0;color:var(--milo-text)}
-.task-changes-commits{border-bottom:1px dashed var(--milo-line);padding-bottom:6px !important;margin-bottom:6px !important}
-.task-changes-commits code{flex:none !important;color:var(--milo-text-3) !important}
-.task-change-status{flex:none;font-size:10px;padding:1px 5px;border-radius:var(--milo-r-xs);background:var(--milo-fill);color:var(--milo-text-2)}
-.task-change-status.is-added{background:var(--milo-success-soft);color:var(--milo-success)}
-.task-change-status.is-deleted,.task-change-status.is-reverted{background:var(--milo-danger-soft);color:var(--milo-danger)}
-.task-changes.is-compact{max-width:560px}
-.task-changes .muted{padding:0 10px 8px;margin:0}
-.task-changes-file{flex:1;min-width:0;display:flex;padding:0;border:0;background:none;text-align:left;cursor:pointer}
-.task-changes-file:hover code{color:var(--milo-accent-text);text-decoration:underline}
-.task-diff-modal .task-artifact-modal-body{padding:0}
-.task-diff-modal .task-artifact-modal-body>[role],.task-diff-modal .task-artifact-modal-body>p{padding:16px 24px}
-.task-diff{width:100%;border-collapse:collapse;font-family:var(--milo-font-mono);font-size:12px;line-height:1.55}
-.task-diff td{padding:0 12px 0 0;vertical-align:top;white-space:pre-wrap;word-break:break-all}
-.task-diff td span{display:inline-block;width:1.5em;padding-left:8px;color:var(--milo-text-3);user-select:none}
-.task-diff .task-diff-num{width:1%;min-width:40px;padding:0 8px;text-align:right;white-space:nowrap;color:var(--milo-text-4);user-select:none;border-right:1px solid var(--milo-line)}
-.task-diff tr.is-add{background:var(--milo-success-soft)}
-.task-diff tr.is-del{background:var(--milo-danger-soft)}
-.task-diff tr.is-hunk td,.task-diff tr.is-meta td{padding:4px 12px;background:var(--milo-fill);color:var(--milo-text-3)}
 
-/* 对话中的成果分隔、本轮代码变更、计划确认卡片与新任务建议。 */
+/* 对话中的成果分隔、计划确认卡片与新任务建议。 */
 .task-step-divider{display:flex;align-items:center;gap:10px;margin:6px 0 18px;color:var(--milo-text-3);font-size:var(--milo-fs-xs)}
 .task-step-divider:before,.task-step-divider:after{content:'';flex:1;border-top:1px solid var(--milo-line)}
 .task-step-divider b{font-weight:600;color:var(--milo-accent-text);padding:3px 10px;border-radius:var(--milo-r-pill);background:var(--milo-accent-softer)}
-.task-chat-changes{margin:-18px 0 28px}
 .task-chat-card{display:flex;align-items:center;gap:12px;margin:0 0 28px;padding:12px 14px;border-radius:var(--milo-r-lg);border:1px solid var(--milo-accent-line);background:var(--milo-accent-softer);box-shadow:var(--milo-shadow-raised);font-size:var(--milo-fs-sm);line-height:1.5;color:var(--milo-text)}
 .task-chat-card>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .task-chat-card b{color:var(--milo-text-strong)}

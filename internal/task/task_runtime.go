@@ -30,6 +30,18 @@ type TaskRuntime struct {
 	Inbox *TaskInbox
 	// Live 非空时，流式正文/思考在落盘之前就实时交给界面（见 LiveText）。不得阻塞。
 	Live func(taskID string, live LiveText)
+	// TeamBlock 返回群相关的会话级说明（群聊的群主、群下任务的群主、成员子任务各一种）；
+	// ok 为假表示这个任务和群无关。name 标识种类，key 标识内容版本，变化时随下一条消息补发。
+	TeamBlock func(t *Task, taskDir string) (name, key, text string, ok bool)
+	// TeamNote 返回这一轮开始前只给 Agent 看的事实（群聊的群主：上次它说话之后群下任务的变化和现状）；
+	// 非空时附在这一轮消息的前面，不进对话记录。
+	TeamNote func(t *Task) string
+	// ToolUsed 非空时，每记录一次工具调用（tool_use）就调用，count 是这一轮到目前为止的次数；在锁外调用，不得阻塞。
+	// 群聊的群主用它盯：群聊只商量，用到第二次工具就插话让它开任务。
+	ToolUsed func(t *Task, count int)
+	// ShortMemory 非空且返回策略时，这个任务的会话按短记忆处理（见 ShortMemoryPolicy）：群聊的群主像人在群里一样，
+	// 只记最近几轮，更早的记录落在 history.md 里按需翻。
+	ShortMemory func(t *Task) *ShortMemoryPolicy
 }
 
 // LiveText 是还没落盘的流式正文或思考：落盘按 300ms 合并成一条事件（避免事件日志膨胀），

@@ -25,7 +25,7 @@ function values(item: TaskQuestionItem, draft: Draft = emptyDraft) {
 
 // Agent 运行中提出的澄清问题（Claude 原生提问、Codex 提问、Milo 的 AskUser 工具），统一成一张问题卡。
 // 一次只显示一道题，全部答完后一次提交；这一轮已结束的离线提问，回答会作为新消息发出。
-export function TaskQuestions({ taskID, active, zh, onSnapshot }: { taskID: string; active: boolean; zh: boolean; onSnapshot?: (snapshot: TaskSnapshot) => void }) {
+export function useTaskQuestions({ taskID, active, zh, onSnapshot }: { taskID: string; active: boolean; zh: boolean; onSnapshot?: (snapshot: TaskSnapshot) => void }) {
   const [pending, setPending] = useState<TaskQuestion[]>([])
   const [error, setError] = useState('')
   const [answering, setAnswering] = useState('')
@@ -35,6 +35,7 @@ export function TaskQuestions({ taskID, active, zh, onSnapshot }: { taskID: stri
   const refresh = useRef<() => void>(() => {})
   const locale = zh ? 'zh-CN' : 'en'
   useEffect(() => {
+    if (!taskID) return
     mounted.current = true
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -90,14 +91,11 @@ export function TaskQuestions({ taskID, active, zh, onSnapshot }: { taskID: stri
         : (zh ? '回答没有送达，问题仍在等待，可以重新提交。' : 'Your answer was not delivered. The question is still waiting; submit again.'))
     } finally { if (mounted.current) setAnswering('') }
   }
-  if (!pending.length && !error) return null
-  return <>
-    {pending.map(question => <QuestionCard key={question.id} question={question} zh={zh} leaving={leaving.includes(question.id)} busy={answering === question.id} disabled={!!answering || leaving.includes(question.id)} submit={(answers, skipped) => void answer(question, answers, skipped)} />)}
-    {error && <p className="task-question-error" role="alert">{error}</p>}
-  </>
+  return { pending, leaving, answering, error, answer }
 }
 
-function QuestionCard({ question, zh, busy, disabled, leaving, submit }: { question: TaskQuestion; zh: boolean; busy: boolean; disabled: boolean; leaving: boolean; submit: (answers: Record<string, string[]>, skipped: boolean) => void }) {
+// embedded：放在输入框的标签页里时不画自己的标题行，标签页就是标题。
+export function QuestionCard({ question, zh, busy, disabled, leaving, submit, embedded = false }: { question: TaskQuestion; zh: boolean; busy: boolean; disabled: boolean; leaving: boolean; submit: (answers: Record<string, string[]>, skipped: boolean) => void; embedded?: boolean }) {
   const items = question.questions || []
   const [step, setStep] = useState(0)
   // 切题方向决定内容从哪边滑入。
@@ -139,14 +137,14 @@ function QuestionCard({ question, zh, busy, disabled, leaving, submit }: { quest
   const note = question.stale ? (zh ? '之后已有新的对话，这个问题可能已不需要回答' : 'The conversation has moved on; this question may no longer matter')
     : question.offline ? (zh ? '这一轮已结束，回答后会作为新消息发送' : 'This turn has ended; your answer will be sent as a new message') : ''
   return <article className={`task-question-card${question.stale ? ' is-stale' : ''}${leaving ? ' is-leaving' : ''}`} aria-label={zh ? '待回答的问题' : 'Question for you'} aria-busy={busy || undefined}>
-    <header className="task-question-top">
+    {!embedded && <header className="task-question-top">
       <span className="task-question-eyebrow">{zh ? '需要你确认' : 'Needs your answer'}</span>
       {item.header && <span className="task-question-tag">{item.header}</span>}
       {items.length > 1 && <span className="task-question-progress" aria-label={zh ? `第 ${step + 1} 题，共 ${items.length} 题` : `Question ${step + 1} of ${items.length}`}>
         <span className="task-question-dots" aria-hidden="true">{items.map((entry, index) => <i key={entry.id} className={index === step ? 'is-current' : index < step ? 'is-done' : ''} />)}</span>
         <span aria-hidden="true">{step + 1}/{items.length}</span>
       </span>}
-    </header>
+    </header>}
     {note && <p className="task-question-note"><Info size={13} aria-hidden="true" />{note}</p>}
     <div className="task-question-stage" ref={stage} style={height === undefined ? undefined : { height }}>
       <div ref={inner}>

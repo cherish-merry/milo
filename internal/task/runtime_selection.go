@@ -1,10 +1,13 @@
 package task
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +20,9 @@ const LegacyTaskRuntime = "claude-code"
 
 // RuntimeInfo 有意不包含可执行文件路径和凭据元数据。
 // 已安装不等于已认证，可用也绝不授予工具权限。
+//
+// Version 是 CLI 自报的版本；Auth 是登录探测的结果（只读，不发起登录）；Account 是登录的账号，只用于显示；
+// Install 说明 Milo 能不能一键安装：managed 是调官方安装器，manual 只给命令让用户自己装。
 type RuntimeInfo struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -24,6 +30,65 @@ type RuntimeInfo struct {
 	Available   bool   `json:"available"`
 	TaskCapable bool   `json:"task_capable"`
 	Reason      string `json:"reason,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Auth        string `json:"auth,omitempty"`
+	Account     string `json:"account,omitempty"`
+	Install     string `json:"install,omitempty"`
+}
+
+// 登录探测的三种结果：unknown 表示没探测或探测不了（老版本 CLI、Grok、DeepSeek），按可用处理，第一次跑任务时再由 CLI 自己报错。
+const (
+	AuthSignedIn      = "signed_in"
+	AuthLoginRequired = "login_required"
+	AuthUnknown       = "unknown"
+	InstallManaged    = "managed"
+	InstallManual     = "manual"
+)
+
+// probeOutput 运行一次只读探测（--help、--version、登录状态）并返回合并的输出：带超时，
+// 被探测程序若派生了持有管道的子进程，WaitDelay 保证探测按时返回。
+func probeOutput(ctx context.Context, timeout time.Duration, binary string, args ...string) ([]byte, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	probe := platform.CommandContext(probeCtx, binary, args...)
+	probe.WaitDelay = time.Second
+	return probe.CombinedOutput()
+}
+
+var versionPattern = regexp.MustCompile(`\d+\.\d+\.\d+[\w.-]*`)
+
+// parseVersion 从 `--version` 的输出里取版本号：Claude Code 打印 "2.1.3 (Claude Code)"，Codex 打印 "codex-cli 0.98.0"。
+func parseVersion(out []byte) string { return versionPattern.FindString(string(out)) }
+
+// claudeAuth 解析 `claude auth status` 的 JSON：loggedIn 为真是已登录，email 用于显示。
+// 老版本没有这个子命令、输出不是 JSON 时记 unknown。
+func claudeAuth(out []byte, _ error) (string, string) {
+	start := bytes.IndexByte(out, '{')
+	if start < 0 {
+		return AuthUnknown, ""
+	}
+	var status struct {
+		LoggedIn *bool  `json:"loggedIn"`
+		Email    string `json:"email"`
+	}
+	if json.NewDecoder(bytes.NewReader(out[start:])).Decode(&status) != nil || status.LoggedIn == nil {
+		return AuthUnknown, ""
+	}
+	if !*status.LoggedIn {
+		return AuthLoginRequired, ""
+	}
+	return AuthSignedIn, status.Email
+}
+
+// codexAuth 按 `codex login status` 判断：退出码 0 已登录；明确说没登录时要登录；其余（老版本没有子命令、超时）未知。
+func codexAuth(out []byte, err error) string {
+	if err == nil {
+		return AuthSignedIn
+	}
+	if strings.Contains(strings.ToLower(string(out)), "not logged in") {
+		return AuthLoginRequired
+	}
+	return AuthUnknown
 }
 
 type TaskProvider struct {
@@ -113,7 +178,7 @@ func RuntimeBinaries(agent runner.Agent) []string {
 }
 
 func discoverClaude(ctx context.Context, agent runner.Agent) TaskProvider {
-	claude := RuntimeInfo{ID: LegacyTaskRuntime, Name: "Claude Code", TaskCapable: true}
+	claude := RuntimeInfo{ID: LegacyTaskRuntime, Name: "Claude Code", TaskCapable: true, Install: InstallManaged, Auth: AuthUnknown}
 	binary := "claude"
 	probe := false
 	switch a := agent.(type) {
@@ -142,12 +207,20 @@ func discoverClaude(ctx context.Context, agent runner.Agent) TaskProvider {
 		claude.Reason = "not_installed"
 	} else {
 		claude.Installed = true
-		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		probe := platform.CommandContext(probeCtx, path, "--help")
-		// 被探测程序若派生了持有 stdout 的子进程，超时后仍会一直等管道关闭；WaitDelay 保证探测按时返回。
-		probe.WaitDelay = time.Second
-		out, err := probe.Output()
-		cancel()
+		// 能力、版本、登录状态三个探测互不依赖，同时进行；登录探测只读，不发起登录。
+		var version, auth, account string
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			out, _ := probeOutput(ctx, 2*time.Second, path, "--version")
+			version = parseVersion(out)
+		}()
+		go func() {
+			defer wg.Done()
+			auth, account = claudeAuth(probeOutput(ctx, 5*time.Second, path, "auth", "status"))
+		}()
+		out, err := probeOutput(ctx, 2*time.Second, path, "--help")
 		if err != nil {
 			claude.Reason = "probe_failed"
 		} else {
@@ -160,12 +233,14 @@ func discoverClaude(ctx context.Context, agent runner.Agent) TaskProvider {
 				}
 			}
 		}
+		wg.Wait()
+		claude.Version, claude.Auth, claude.Account = version, auth, account
 	}
 	return TaskProvider{Info: claude, Agent: claudeAgent}
 }
 
 func discoverCodex(ctx context.Context, agent runner.Agent) TaskProvider {
-	codex := RuntimeInfo{ID: "codex", Name: "Codex", TaskCapable: false}
+	codex := RuntimeInfo{ID: "codex", Name: "Codex", TaskCapable: false, Install: InstallManaged, Auth: AuthUnknown}
 	codexBinary := "codex"
 	codexAgent := runner.Agent(runner.CodexAgent{})
 	if a, ok := agent.(runner.CodexAgent); ok {
@@ -186,11 +261,21 @@ func discoverCodex(ctx context.Context, agent runner.Agent) TaskProvider {
 	}
 	codex.Installed = true
 	codex.Available, codex.TaskCapable = true, true
-	// 三个子命令的帮助互不依赖，同时探测，按原来的顺序判定。
+	// 三个子命令的帮助互不依赖，同时探测，按原来的顺序判定；版本和登录状态也一起探测。
 	commands := [][]string{{"--help"}, {"exec", "--help"}, {"exec", "resume", "--help"}}
 	outputs := make([][]byte, len(commands))
 	errs := make([]error, len(commands))
 	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		out, _ := probeOutput(ctx, 2*time.Second, codexBinary, "--version")
+		codex.Version = parseVersion(out)
+	}()
+	go func() {
+		defer wg.Done()
+		codex.Auth = codexAuth(probeOutput(ctx, 5*time.Second, codexBinary, "login", "status"))
+	}()
 	for i, command := range commands {
 		wg.Add(1)
 		go func(i int, command []string) {
@@ -229,7 +314,7 @@ func discoverCodex(ctx context.Context, agent runner.Agent) TaskProvider {
 // discoverGrok 探测本机 grok（Grok Build CLI）是否带 ACP stdio 模式；只读 --help，不登录、不调用模型。
 // 是否已登录要到建会话时才知道，未登录时任务会报错并提示运行 `grok login`。
 func discoverGrok(ctx context.Context, agent runner.Agent) TaskProvider {
-	info := RuntimeInfo{ID: runner.GrokRuntime, Name: "Grok"}
+	info := RuntimeInfo{ID: runner.GrokRuntime, Name: "Grok", Install: InstallManual, Auth: AuthUnknown}
 	grok := runner.GrokAgent{}
 	switch a := agent.(type) {
 	case runner.GrokAgent:
@@ -272,7 +357,7 @@ func discoverGrok(ctx context.Context, agent runner.Agent) TaskProvider {
 
 // discoverDeepSeek 探测本机 dsh（DeepSeek Harness）是否带 ACP 服务；只读 --help，不登录、不调用模型。
 func discoverDeepSeek(ctx context.Context, agent runner.Agent) TaskProvider {
-	info := RuntimeInfo{ID: runner.DeepSeekRuntime, Name: "DeepSeek"}
+	info := RuntimeInfo{ID: runner.DeepSeekRuntime, Name: "DeepSeek", Install: InstallManual, Auth: AuthUnknown}
 	deepseek := runner.DeepSeekAgent{}
 	switch a := agent.(type) {
 	case runner.DeepSeekAgent:

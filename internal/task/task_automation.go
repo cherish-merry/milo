@@ -21,6 +21,8 @@ type EventOrigin struct {
 	Title   string `json:"title"`
 	Trigger string `json:"trigger,omitempty"`
 	Quiet   bool   `json:"quiet,omitempty"`
+	// Topic 是群聊里这条记录属于哪个任务的话题（群下任务的 id）：成员接了 / 做完了、用户的回答、验收都挂在那个任务下。
+	Topic string `json:"topic,omitempty"`
 }
 
 const (

@@ -162,8 +162,8 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			response.Error = &rpcError{Code: -32602, Message: "invalid params"}
 			break
 		}
-		text, failed := s.call(r.Context(), params.Name, params.Arguments)
-		response.Result = map[string]any{"content": []map[string]string{{"type": "text", "text": text}}, "isError": failed}
+		blocks, failed := s.call(r.Context(), params.Name, params.Arguments)
+		response.Result = map[string]any{"content": blocks, "isError": failed}
 	default:
 		response.Error = &rpcError{Code: -32601, Message: "method not found: " + req.Method}
 	}

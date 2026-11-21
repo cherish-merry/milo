@@ -386,6 +386,8 @@ func (s *Service) turnQuestionHandler(taskID string, event *task.AutonomousEvent
 		return nil
 	}
 	return func(ctx context.Context, request runner.ProviderQuestion) (runner.QuestionAnswer, error) {
+		// 群里成员的问题先到群主（见 team_direct.go）；群主没答完时界面才交给用户。
+		s.askOwner(taskID, request)
 		return registry.wait(ctx, taskID, request)
 	}
 }
@@ -418,7 +420,8 @@ func (s *Service) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if _, err := s.Store.LoadTask(id); err != nil {
+	t, err := s.Store.LoadTask(id)
+	if err != nil {
 		writeLoadError(w, err)
 		return
 	}
@@ -438,7 +441,13 @@ func (s *Service) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	// 群里的任务：答案记进群聊里那个任务的话题，带上问的是什么。
+	summary := answerSummary(original, in.Answers, in.Skipped)
+	if len(original) > 0 {
+		summary = "「" + clipRunes(strings.TrimSpace(original[0].Question), 60) + "」" + summary
+	}
 	if offline == nil {
+		s.noteGroupAnswer(t, summary)
 		writeJSON(w, http.StatusOK, map[string]any{"accepted": true, "skipped": in.Skipped})
 		return
 	}
@@ -448,6 +457,8 @@ func (s *Service) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	s.relayUserMessage(recorder, r, id, offlineAnswerMessage(offline.Questions, zh), nil)
 	if recorder.status >= 300 {
 		registry.restore(id, *offline, original)
+	} else {
+		s.noteGroupAnswer(t, summary)
 	}
 }
 

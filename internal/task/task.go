@@ -81,6 +81,21 @@ type Task struct {
 	Outputs    []TaskOutput        `json:"outputs,omitempty"`
 	Checks     []TaskCheck         `json:"checks,omitempty"`
 	NewTask    *TaskSuggestion     `json:"new_task,omitempty"`
+	// Watch 来自任务文档：Agent 请求 Milo 定时检查并在有结果时唤醒它汇报，这一轮结束时由 Milo 创建成自动化。
+	Watch *TaskWatchRequest `json:"watch,omitempty"`
+	// GroupID 是任务所属的群（见 internal/team）：群聊任务和挂在群下的任务都带它。
+	GroupID string `json:"group_id,omitempty"`
+	// Parent 非空表示这是群主派给成员的子任务：由哪个群、哪个任务的哪一项派出，成员是哪个角色。
+	Parent *TaskParent `json:"parent,omitempty"`
+	// GroupReported 是已经在群聊里记过的最近一条状态（做好了的那一版清单，或停下的那一轮），同一条不重复记。
+	GroupReported string `json:"group_reported,omitempty"`
+	// Accepted 是用户在群里验收通过的那一版清单（见 TaskPlanRevision）；清单再变就要重新验收。AcceptedAt 是通过的时间。
+	Accepted   string     `json:"accepted,omitempty"`
+	AcceptedAt *time.Time `json:"accepted_at,omitempty"`
+	// OpenTask 来自群聊任务的文档：群主请求在群下开一个任务，这一轮结束时由 Milo 创建。
+	OpenTask *TaskOpenRequest `json:"open_task,omitempty"`
+	// Forward 来自群聊任务的文档：群主请求把用户的话转进群下某个已有任务，这一轮结束时由 Milo 送达。
+	Forward *TaskForwardRequest `json:"forward_request,omitempty"`
 	// AuthRequired 来自任务文档，界面据此显示登录/授权卡片。
 	AuthRequired *TaskAuthRequest `json:"auth_required,omitempty"`
 	// FlowDraft 是用户点「沉淀为 Flow」后的起草进度（见 TaskFlowDraft），由 Milo 记录，不来自任务文档。
@@ -132,6 +147,78 @@ const TaskModeChat = "chat"
 // ChatOnly 判断任务是否是基础对话模式。
 func (t *Task) ChatOnly() bool { return t.Mode == TaskModeChat }
 
+// TaskWatchRequest 是 Agent 请求的定时检查：每 EveryMinutes 分钟运行一次 Check（shell 命令），
+// 没有输出说明还没好、不调用模型；有输出时把输出连同 Prompt 交给 Agent，在本任务的对话里汇报。
+type TaskWatchRequest struct {
+	Title        string `json:"title"`
+	Check        string `json:"check"`
+	Prompt       string `json:"prompt,omitempty"`
+	EveryMinutes int    `json:"every_minutes,omitempty"`
+}
+
+// TaskParent 记录子任务的来源：群、父任务、父任务里的哪一项、派给的角色。
+type TaskParent struct {
+	GroupID string `json:"group_id,omitempty"`
+	TaskID  string `json:"task_id"`
+	NodeID  string `json:"node_id"`
+	Role    string `json:"role"`
+}
+
+// TaskOpenRequest 是群主在群聊里写的开任务请求：目标一句话、给侧栏和卡片用的短名、用户原话和已确认的约束；
+// 能一步交给成员的事直接带清单项和 delegate，Milo 建任务时把清单填好、马上起成员，群主不必先进任务跑一轮。
+type TaskOpenRequest struct {
+	Goal    string         `json:"goal"`
+	Name    string         `json:"name,omitempty"`
+	Context string         `json:"context,omitempty"`
+	Items   []TaskOpenItem `json:"items,omitempty"`
+}
+
+// TaskForwardRequest 是群主在群聊里写的转达请求：用户对已有任务的意见、改要求、补充，转进那个任务（按 id、id 前缀或名字指），
+// 不再开新任务。Text 是群主写给任务里的自己的一句话。
+type TaskForwardRequest struct {
+	Task string `json:"task"`
+	Text string `json:"text"`
+}
+
+// TaskOpenItem 是开任务时预先定好的一项清单；Delegate 非空表示直接交给那个成员。
+type TaskOpenItem struct {
+	ID        string           `json:"id"`
+	Name      string           `json:"name"`
+	Outcome   string           `json:"outcome,omitempty"`
+	DependsOn []string         `json:"depends_on,omitempty"`
+	Delegate  *DelegateRequest `json:"delegate,omitempty"`
+}
+
+// DelegateRequest 是群主在清单项上写的派活请求：交给哪个角色、给它的完整说明、要带上的输入文件。
+type DelegateRequest struct {
+	Role   string   `json:"role"`
+	Brief  string   `json:"brief"`
+	Inputs []string `json:"inputs,omitempty"`
+}
+
+// TaskDelegation 是 Milo 对一次派活的记录和投影：子任务、角色（名字和头像的快照）、绑定、起止和状态。
+// State：starting / running / waiting_user / finished / failed / stopped。Steps 取子任务自己的清单。
+type TaskDelegation struct {
+	TaskID     string        `json:"task_id"`
+	Role       string        `json:"role"`
+	Name       string        `json:"name"`
+	Glyph      string        `json:"glyph,omitempty"`
+	Color      string        `json:"color,omitempty"`
+	Runtime    string        `json:"runtime"`
+	Model      string        `json:"model,omitempty"`
+	StartedAt  time.Time     `json:"started_at"`
+	FinishedAt *time.Time    `json:"finished_at,omitempty"`
+	State      string        `json:"state,omitempty"`
+	Steps      *StepProgress `json:"steps,omitempty"`
+	// Brief 是派出时的说明：群主改了 brief 就是重派。Reason 说明派不了或停下的原因。
+	Brief  string `json:"brief,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Reported 表示子任务的交代已经发给父任务，不再重复唤醒。
+	Reported bool `json:"reported,omitempty"`
+	// OutputsAdopted 表示成员登记的产出已经合并进父任务的 outputs（Milo 代群主登记，群主不用再写）。
+	OutputsAdopted bool `json:"outputs_adopted,omitempty"`
+}
+
 // SupportsFullAccess 判断运行时能否不设沙箱运行（权限模式 full）：Codex、DeepSeek（dsh）和 Grok 有这一档，Claude Code 没有。
 func SupportsFullAccess(runtime string) bool {
 	return runtime == "codex" || runtime == runner.DeepSeekRuntime || runtime == runner.GrokRuntime
@@ -155,6 +242,16 @@ func (f *Store) TaskDir(id string) (string, error) {
 	return filepath.Join(f.Root, "tasks", id), nil
 }
 func (f *Store) CreateTaskInWorkspace(goal, runtime string, workspace *TaskWorkspace) (*Task, error) {
+	return f.createTask(goal, runtime, workspace, true)
+}
+
+// CreateTaskSharingWorkspace 建一个和别的任务共用同一个目录的任务（群下的任务、成员子任务）：
+// 传入的目录原样沿用，即使它是 Milo 为别的任务管理的目录，也不另建。
+func (f *Store) CreateTaskSharingWorkspace(goal, runtime string, workspace *TaskWorkspace) (*Task, error) {
+	return f.createTask(goal, runtime, workspace, false)
+}
+
+func (f *Store) createTask(goal, runtime string, workspace *TaskWorkspace, fresh bool) (*Task, error) {
 	if strings.TrimSpace(runtime) == "" {
 		return nil, errors.New("runtime is required")
 	}
@@ -171,7 +268,7 @@ func (f *Store) CreateTaskInWorkspace(goal, runtime string, workspace *TaskWorks
 		return nil, err
 	}
 	// 在设备上执行、没选工作目录的任务（包括复制这样的任务），每个任务在设备上新建自己的目录。
-	if t.Workspace != nil && t.Workspace.Managed {
+	if fresh && t.Workspace != nil && t.Workspace.Managed {
 		if t.Workspace, err = f.newManagedWorkspace(t.Workspace.Device, t.ID); err != nil {
 			return nil, err
 		}

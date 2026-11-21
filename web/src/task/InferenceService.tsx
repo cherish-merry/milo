@@ -62,20 +62,15 @@ function validServiceURL(value: string) {
   catch { return false }
 }
 
-// 连接推理服务：先填地址，再按服务端给的认证方式用 Google 登录或填写管理员分配的令牌。
-export function InferenceServiceDialog({ zh, close, saved }: { zh: boolean; close: () => void; saved: (catalog: { models: ServiceModel[]; default_model?: string }) => void }) {
-  const id = useId(), dialog = useRef<HTMLDialogElement>(null), session = useAccount()
+// 连接推理服务的状态机：先填地址，再按服务端给的认证方式用 Google 登录或填写管理员分配的令牌。
+// 对话框（设置页、模型选择器）和首次启动引导的行内面板共用。
+export function useInferenceConnection({ zh, saved }: { zh: boolean; saved: (catalog: { models: ServiceModel[]; default_model?: string }) => void }) {
+  const session = useAccount()
   const [current, setCurrent] = useState<ServiceSettings>({ url: '', has_token: false })
   const [url, setURL] = useState(''), [token, setToken] = useState(''), [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false), [error, setError] = useState('')
   // methods 对应 checked 这个地址；地址改了要重新检查。
   const [methods, setMethods] = useState<AuthMethods | null>(null), [checked, setChecked] = useState(''), [checking, setChecking] = useState(false)
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    const element = dialog.current!
-    element.showModal()
-    return () => { element.close(); if (previous?.isConnected) previous.focus() }
-  }, [])
   useEffect(() => {
     const abort = new AbortController()
     request<ServiceSettings>('/api/inference', { signal: abort.signal }).then(value => {
@@ -136,6 +131,20 @@ export function InferenceServiceDialog({ zh, close, saved }: { zh: boolean; clos
     } finally { setSaving(false) }
   }
   const none = ready && !methods!.google && !methods!.token
+  // 换个地址：回到填地址那一步。
+  const reset = () => { setMethods(null); setChecked(''); setError('') }
+  return { session, current, url, setURL, token, setToken, loading, saving, error, methods, checked, checking, ready, none, check, submit, googleDone, reset }
+}
+
+export function InferenceServiceDialog({ zh, close, saved }: { zh: boolean; close: () => void; saved: (catalog: { models: ServiceModel[]; default_model?: string }) => void }) {
+  const id = useId(), dialog = useRef<HTMLDialogElement>(null)
+  const { session, current, url, setURL, token, setToken, loading, saving, error, methods, checked, checking, ready, none, check, submit, googleDone } = useInferenceConnection({ zh, saved })
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null
+    const element = dialog.current!
+    element.showModal()
+    return () => { element.close(); if (previous?.isConnected) previous.focus() }
+  }, [])
   return createPortal(<dialog ref={dialog} className="model-settings-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={event => { event.preventDefault(); if (!saving) close() }} onKeyDown={event => event.stopPropagation()}>
     <form onSubmit={event => void submit(event)} noValidate>
       <header><h2 id={`${id}-title`}>{zh ? '连接 Milo 推理服务' : 'Connect the Milo inference service'}</h2><button type="button" className="model-dialog-close" aria-label={zh ? '关闭' : 'Close'} disabled={saving} onClick={close}><X size={20} /></button></header>

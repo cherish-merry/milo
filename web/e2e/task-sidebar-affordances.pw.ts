@@ -13,7 +13,8 @@ for (const touch of [false, true]) test(`任务侧栏省略标题与操作可达
   return route.fulfill({ json: {} })
  })
  await page.goto('/')
- const row = page.locator('.task-list-row'), label = row.locator('.task-list-title'), action = row.locator('.recent-trigger')
+ // 目录也是一行（is-folder），任务行是挂在它下面的 is-nested。
+ const row = page.locator('.task-list-row.is-nested'), label = row.locator('.task-list-title'), action = row.locator('.recent-trigger')
  await expect(label).toHaveCSS('text-overflow', 'ellipsis'); await expect(label).toHaveCSS('white-space', 'nowrap')
  expect(await label.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
  await expect(row.locator('.task-list-select')).toHaveAttribute('title', title)

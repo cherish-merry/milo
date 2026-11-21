@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -27,20 +26,17 @@ type taskStageObserver struct {
 	flushed   time.Time
 	err       error
 	denied    bool
-	// 一轮可以连续交付多个成果，代码改动按成果切分：baseline 是上一个切分点的 git 状态，
-	// attributed 记录已经归属过的成果。gitCtx 不随本轮取消而失效，收尾时仍能完成归属。
-	gitCtx     context.Context
-	baseline   *gitSnapshot
-	attributed map[string]bool
-	// gitMu 串行化归属：git 快照可能要几百毫秒（远程设备更久），在 mu 之外进行，
-	// 流式事件和追加消息不必等它；同一时间只有一次归属推进 baseline。
-	gitMu sync.Mutex
-	// attributing 统计还在后台进行的归属；pending 等它们做完。
-	attributing sync.WaitGroup
 	// docReads/docAdopted 给锁外的文档读取编号：轮询和生命周期事件可能同时读，
 	// 较早开始的读取晚于较新的读取返回时丢弃，不把旧文档覆盖回去。
 	docReads, docAdopted uint64
+	// toolUses 是这一轮到目前为止的工具调用次数（给 rt.ToolUsed）。
+	toolUses int
+	// published 是上一次运行中归档产出的时间：文档没变时最多每隔 midRunPublishInterval 补归档一次还没有版本的产出。
+	published time.Time
 }
+
+// midRunPublishInterval 是运行中补归档的最小间隔：登记了但文件还没写好的产出，过几秒再试一次。
+const midRunPublishInterval = 3 * time.Second
 
 // beginDocumentRead 在持锁时给一次文档读取编号。
 func (o *taskStageObserver) beginDocumentRead() uint64 {
@@ -55,73 +51,6 @@ func (o *taskStageObserver) adoptDocument(read uint64, data []byte, ok bool) boo
 	}
 	o.docAdopted = read
 	return adoptTaskDocument(o.task, data)
-}
-
-// finishedNodes 返回刚完成、尚未归属的成果并标记为已归属。调用方持有 mu。
-// 成果是否完成以任务文档里的状态为准，不采信 Agent 的自述。
-func (o *taskStageObserver) finishedNodes() []string {
-	if o.baseline == nil || o.gitCtx == nil || o.err != nil {
-		return nil
-	}
-	var nodes []string
-	for _, node := range o.task.Plan {
-		if !NodeFinished(node.Status) || o.attributed[node.ID] {
-			continue
-		}
-		o.attributed[node.ID] = true
-		nodes = append(nodes, node.ID)
-	}
-	return nodes
-}
-
-// attribute 把上一个切分点以来的代码改动归属给刚刚完成的成果。调用方不持有 mu：
-// 快照和比较在锁外、在后台按完成顺序进行（gitMu 串行化），只有记录事件和推进切分点时短暂持锁。
-func (o *taskStageObserver) attribute(nodes []string) {
-	if len(nodes) == 0 {
-		return
-	}
-	// 在后台进行：observe 由读取 Agent 输出的协程调用，git 快照不应挡住流式输出。
-	o.attributing.Add(1)
-	go func() {
-		defer o.attributing.Done()
-		o.attributeNow(nodes)
-	}()
-}
-
-func (o *taskStageObserver) attributeNow(nodes []string) {
-	o.gitMu.Lock()
-	defer o.gitMu.Unlock()
-	for _, id := range nodes {
-		o.mu.Lock()
-		baseline, failed := o.baseline, o.err != nil
-		o.mu.Unlock()
-		if baseline == nil || failed {
-			return
-		}
-		after := captureGitSnapshot(o.gitCtx, o.exec, o.workspace, o.task.ID)
-		if after == nil {
-			continue
-		}
-		changes := diffGitSnapshots(o.gitCtx, o.exec, baseline, after, filepath.Join(o.workspace, ".milo"))
-		o.mu.Lock()
-		if changes != nil {
-			o.record(AutonomousEvent{Kind: "changes", NodeID: id, Changes: changes})
-		}
-		// 下一个成果从这里开始计算改动。
-		o.baseline = after
-		o.mu.Unlock()
-	}
-}
-
-// pending 返回尚未归属的切分点，供轮次收尾时记录剩余改动。
-func (o *taskStageObserver) pending() *gitSnapshot {
-	// 等进行中的归属做完，剩余改动从它推进后的切分点算起。
-	o.attributing.Wait()
-	o.gitMu.Lock()
-	defer o.gitMu.Unlock()
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.baseline
 }
 
 // 流式正文合并落盘：逐个增量整份重写 task.json 会拖慢 stdout 读取；界面每秒轮询仍能看到流式文字。
@@ -160,14 +89,19 @@ func (o *taskStageObserver) observe(p runner.AgentProgress) {
 	// 不从工具名称或对话内容猜测节点进度。读取在锁外进行，不挡住轮询和追加消息。
 	data, ok := o.rt.Store.readTaskDocument(o.task)
 	o.mu.Lock()
-	var nodes []string
 	if o.err == nil && o.adoptDocument(read, data, ok) {
 		o.record(AutonomousEvent{Kind: "document_updated"})
-		nodes = o.finishedNodes()
 	}
 	o.record(AutonomousEvent{Kind: "progress", Progress: &p})
+	count := o.toolUses
+	if p.Kind == "tool_use" {
+		o.toolUses++
+		count = o.toolUses
+	}
 	o.mu.Unlock()
-	o.attribute(nodes)
+	if p.Kind == "tool_use" && o.rt.ToolUsed != nil {
+		o.rt.ToolUsed(o.task, count)
+	}
 }
 
 // observeLocked 处理不需要读文件的事件；第二个返回值为真表示 p 是生命周期事件，还要读取任务文档后再记录，
@@ -231,7 +165,9 @@ func (o *taskStageObserver) observeLocked(p *runner.AgentProgress) (uint64, bool
 }
 
 // tick 由独立轮询与轮次结束调用：落盘到期的流式正文，采纳静默期间的文档变化。
-// 产出只在轮次结束时归档一次，避免把写到一半的文件记成版本；未归档原因记录在任务上由界面展示。
+// 产出在运行中就归档（用户 11-21：阶段性结果不用等本轮结束，先归档、能点进去看）：task.json 一变就归档一次，
+// 还有没版本的产出时每隔几秒再试；轮次结束再归档一次收尾。正在被改写的文件由 publishTaskOutputs 跳过、下次再试，
+// 不会把半截文件记成版本；未归档原因记录在任务上由界面展示。
 // 读取任务文档和归属代码改动都在锁外进行，流式事件不必等这些 I/O。
 func (o *taskStageObserver) tick(final bool) {
 	o.mu.Lock()
@@ -251,24 +187,21 @@ func (o *taskStageObserver) tick(final bool) {
 		return
 	}
 	documentChanged := o.adoptDocument(read, data, ok)
-	published := final && o.rt.Store.publishTaskOutputs(o.task, o.workspace)
+	published := false
+	if final || documentChanged || (time.Since(o.published) >= midRunPublishInterval && unarchivedFileOutputs(o.task)) {
+		published = o.rt.Store.publishTaskOutputs(o.task, o.workspace)
+		o.published = time.Now()
+	}
 	if documentChanged || published {
 		o.record(AutonomousEvent{Kind: "document_updated"})
 	}
-	var nodes []string
-	if documentChanged {
-		nodes = o.finishedNodes()
-	}
 	o.mu.Unlock()
-	o.attribute(nodes)
 }
 
 var errTaskPermissionDenied = errors.New("本轮有操作未获运行时许可，未被执行；具体原因和操作保留在执行记录中")
 
 // result 返回本轮是否出现权限拒绝，以及写日志等观察错误。
 func (o *taskStageObserver) result() (bool, error) {
-	// 后台归属也会写事件，等它们做完再汇报，轮次收尾时不会有并发写任务记录。
-	o.attributing.Wait()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.denied, o.err

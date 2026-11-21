@@ -1,0 +1,72 @@
+/* 任务标题那一行的进度岛：药丸只包住一句状态；悬停或点一下时，细长的一条进度图从岛下面浮出来，覆盖而不是挤占内容。
+   交付物从「结果」进。只用 theme.css 的 --milo-* 变量。 */
+.progress-graph { position: relative; flex: 0 1 auto; width: fit-content; max-width: 50%; margin: 0 16px; padding: 0 6px 0 0; border: 1px solid var(--milo-line); border-radius: var(--milo-r-pill); background: var(--milo-raised); box-shadow: var(--milo-shadow-raised); transition: box-shadow var(--milo-motion-fast), border-color var(--milo-motion-fast); }
+.progress-graph:hover, .progress-graph.is-open { border-color: var(--milo-line-strong); box-shadow: var(--milo-shadow-hover); }
+
+.progress-graph-head { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px 0 14px; cursor: pointer; white-space: nowrap; border-radius: inherit; }
+.progress-graph-head:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.progress-graph-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--milo-ink-300); }
+.progress-graph.is-active .progress-graph-dot { background: var(--milo-accent); box-shadow: 0 0 0 3px var(--milo-accent-soft); animation: milo-breathe 1.4s ease-in-out infinite; }
+.progress-graph.is-wait .progress-graph-dot { background: var(--milo-warning); box-shadow: 0 0 0 3px var(--milo-warning-soft); }
+.progress-graph.is-done .progress-graph-dot { background: var(--milo-success); box-shadow: 0 0 0 3px var(--milo-success-soft); }
+.progress-graph-title { font-size: var(--milo-fs-sm); font-weight: 600; color: var(--milo-text-strong); overflow: hidden; text-overflow: ellipsis; }
+.progress-graph-meta { font-size: var(--milo-fs-xs); color: var(--milo-text-3); overflow: hidden; text-overflow: ellipsis; }
+.progress-graph-meta.is-stale { color: var(--milo-warning); }
+.progress-graph-right { display: flex; align-items: center; gap: 8px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--milo-line); font-size: var(--milo-fs-xs); color: var(--milo-text-3); font-variant-numeric: tabular-nums; }
+/* 「结果」药丸：Radix 的 soft 变体，做完变绿；悬停或打开时变实心。 */
+.progress-graph-results { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border: 0; border-radius: var(--milo-r-pill); background: var(--milo-accent-soft); color: var(--milo-accent-text); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; transition: background-color var(--milo-motion-fast), color var(--milo-motion-fast); }
+.progress-graph-results.is-done { background: var(--milo-success-soft); color: var(--milo-success); }
+.progress-graph-results:hover, .progress-graph-results[aria-expanded=true] { background: var(--milo-accent); color: var(--milo-on-accent); }
+.progress-graph-results.is-done:hover, .progress-graph-results.is-done[aria-expanded=true] { background: var(--milo-success); color: #fff; }
+.progress-graph-results .count { font-family: var(--milo-font-mono); font-weight: 500; opacity: .9; }
+
+/* 展开的图：浮在岛的下方，宽度按节点数自适应，宽了才等比缩小；节点带子进度环，标签两行。 */
+/* 浮层紧贴在岛下面：和岛之间的缝隙是浮层自己的透明内边距，鼠标从岛移到节点不会中途“移出”。 */
+.progress-graph-body { display: none; position: absolute; left: 50%; top: 100%; z-index: 6; padding-top: 8px; transform: translateX(-50%); }
+.progress-graph.is-open .progress-graph-body { display: block; }
+.progress-graph-body > div { min-width: 300px; padding: 10px 18px 6px; border: 1px solid var(--milo-line); border-radius: var(--milo-r-lg); background: var(--milo-raised); box-shadow: var(--milo-shadow-overlay); animation: milo-rise-in var(--milo-motion-base) var(--milo-ease-out); }
+.progress-graph svg { display: block; width: calc(var(--graph-w) * 1px); max-width: min(960px, 76vw); height: auto; margin: 0 auto; overflow: visible; }
+/* 配色照 Radix：灰阶只做底和线，一种主色表示进行与完成，绿色只给最终结果，琥珀只给等人。 */
+.progress-graph .edge { fill: none; stroke: var(--milo-ink-200); stroke-width: 1.5; }
+.progress-graph .edge.is-done { stroke: var(--milo-accent-line); }
+.progress-graph .node { fill: var(--milo-raised); stroke: var(--milo-ink-300); stroke-width: 1.5; }
+.progress-graph .node.is-queued { fill: var(--milo-ink-50); }
+.progress-graph .node.is-done { fill: var(--milo-accent); stroke: var(--milo-accent); }
+.progress-graph .node.is-active { fill: var(--milo-accent-softer); stroke: var(--milo-accent); stroke-width: 2; }
+.progress-graph .node.is-wait { fill: var(--milo-warning-soft); stroke: var(--milo-warning); stroke-width: 2; }
+.progress-graph .node.is-dropped { fill: var(--milo-ink-50); stroke: var(--milo-ink-300); stroke-dasharray: 3 3; }
+.progress-graph .node.is-result { fill: var(--milo-ink-50); stroke: var(--milo-ink-300); stroke-dasharray: 3 3; }
+.progress-graph .node.is-result.is-done { fill: var(--milo-success); stroke: var(--milo-success); stroke-dasharray: none; }
+.progress-graph .halo { fill: var(--milo-accent-soft); transform-box: fill-box; transform-origin: center; animation: progress-graph-pulse 1600ms var(--milo-ease-out) infinite; }
+.progress-graph .track { fill: none; stroke: var(--milo-accent-soft); stroke-width: 3; }
+.progress-graph .arc { fill: none; stroke: var(--milo-accent); stroke-width: 3; stroke-linecap: round; transition: stroke-dasharray var(--milo-motion-base) var(--milo-ease-out); }
+.progress-graph .check { fill: none; stroke: var(--milo-on-accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.progress-graph .pnode.is-result.is-done .check { stroke: #fff; }
+.progress-graph .sub { font: 600 10px var(--milo-font-mono); fill: var(--milo-accent-text); }
+.progress-graph .lbl { font: 500 12px var(--milo-font); fill: var(--milo-text-2); }
+.progress-graph .pnode.is-active .lbl, .progress-graph .pnode.is-wait .lbl { fill: var(--milo-text-strong); font-weight: 600; }
+.progress-graph .pnode.is-queued .lbl, .progress-graph .pnode.is-result .lbl { fill: var(--milo-text-4); }
+.progress-graph .pnode.is-result.is-done .lbl { fill: var(--milo-success); font-weight: 600; }
+.progress-graph .pnode.is-dropped .lbl { fill: var(--milo-text-4); text-decoration: line-through; }
+/* 派给成员的项：名字下面一行小字写谁在做；在做的用主色，排队的更淡。点节点打开它的过程。 */
+.progress-graph .role { font: 500 10.5px var(--milo-font); fill: var(--milo-text-3); }
+.progress-graph .pnode.is-active .role, .progress-graph .pnode.is-wait .role { fill: var(--milo-accent-text); }
+.progress-graph .pnode.is-wait .role { fill: var(--milo-warning); }
+.progress-graph .pnode.is-queued .role { fill: var(--milo-text-4); }
+.progress-graph .hit { fill: transparent; cursor: default; }
+.progress-graph .pnode.is-clickable .hit { cursor: pointer; }
+.progress-graph .pnode.is-clickable:hover .lbl { text-decoration: underline; text-underline-offset: 2px; }
+@keyframes progress-graph-pulse { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(1.6); opacity: 0; } }
+
+/* 图下面一行说明：没悬停写当前那一项，悬停哪个节点换成哪个；固定占一行，不会盖住图。 */
+.progress-graph-caption { width: 0; min-width: 100%; margin: 2px 0 0; min-height: 18px; text-align: center; font-size: var(--milo-fs-xs); line-height: 18px; color: var(--milo-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 「结果」打开时，同一个浮层换成交付物清单：只放文件，不放交代（用户 11-20：结果不放这么重的信息）。 */
+.progress-graph-body > div.is-results { width: min(380px, 90vw); padding: 8px; }
+.progress-graph-body > div.is-results .task-output { padding: 8px 10px; border-radius: var(--milo-r-sm); }
+.progress-graph-body > div.is-results .task-output:hover { background: var(--milo-fill-hover); }
+.progress-graph-body > div.is-results .task-expected-deliverables { display: none; }
+.progress-graph .pnode.is-clickable { cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) { .progress-graph, .progress-graph-body, .progress-graph .halo, .progress-graph-dot { animation: none; transition: none; } }
+@media (max-width: 800px) { .progress-graph { max-width: 60%; margin: 0 8px; } .progress-graph-meta, .progress-graph-right > span { display: none; } }

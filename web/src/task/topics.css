@@ -1,0 +1,82 @@
+/* 群聊是话题流：一个任务一个话题（任务卡是根）。群里只看摘要和结果，过程在任务页：点卡片展开的是任务本身（摘要、要你确认、结果），
+   卡下只挂对话；@你 的回复带按钮；右下角 @你 跳转。对照 docs/delegation/m-topics.png、o-task-card.png。 */
+
+.team-topic { position: relative; width: min(600px, 100%); margin: var(--milo-space-1) 0 var(--milo-space-5); }
+.team-topic .team-task-card { width: 100%; margin: 0; }
+.team-topic.is-open .team-task-card { border-color: var(--milo-line-strong); }
+.team-topic.is-flash .team-task-card { animation: team-topic-flash 1.8s ease-out; }
+@keyframes team-topic-flash { 0%, 55% { border-color: var(--milo-accent); box-shadow: 0 0 0 4px var(--milo-accent-soft); } 100% { box-shadow: var(--milo-shadow-raised); } }
+.team-thread { display: grid; gap: var(--milo-space-2); margin: var(--milo-space-1) 0 0 var(--milo-space-5); padding: var(--milo-space-2) 0 0 var(--milo-space-4); border-left: 2px solid var(--milo-line); }
+.team-topic.is-open .team-thread { border-left-color: var(--milo-line-strong); }
+
+/* 一条回复：头像、谁、正文；右侧多久前。灰字是成员接了 / 做完了。 */
+.team-reply { display: flex; align-items: flex-start; gap: var(--milo-space-2); font-size: var(--milo-fs-sm); line-height: 1.6; color: var(--milo-text); }
+.team-reply > .team-avatar { flex: none; margin-top: 2px; }
+.team-reply-body { flex: 1; min-width: 0; }
+.team-reply-who { margin-right: 6px; font-size: var(--milo-fs-xs); font-weight: 600; color: var(--milo-text-2); }
+.team-reply.is-note { font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.team-reply.is-note .team-reply-who { color: var(--milo-text-3); }
+.team-reply-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-reply-text b { margin-right: 4px; font-weight: 600; }
+.team-reply-text small { display: block; font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.team-reply-age { flex: none; margin-top: 3px; font-size: var(--milo-fs-xs); color: var(--milo-text-4); font-variant-numeric: tabular-nums; }
+.team-mention { display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: var(--milo-r-xs); background: var(--milo-accent-soft); color: var(--milo-accent-text, var(--milo-accent)); font-size: var(--milo-fs-xs); font-weight: 600; }
+.team-mention.is-you { background: var(--milo-warning-soft); color: var(--milo-warning); }
+.team-reply-acts { display: flex; flex-wrap: wrap; gap: var(--milo-space-2); margin-top: var(--milo-space-2); }
+.team-reply-acts button { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid var(--milo-line-strong); border-radius: var(--milo-r-sm); background: var(--milo-raised); color: var(--milo-text); font: inherit; font-size: var(--milo-fs-xs); font-weight: 600; cursor: pointer; }
+.team-reply-acts button:hover:not(:disabled) { background: var(--milo-fill-hover); }
+.team-reply-acts button.primary { border-color: var(--milo-inverse); background: var(--milo-inverse); color: var(--milo-on-inverse); }
+.team-reply-acts button:disabled { opacity: .5; cursor: default; }
+.team-reply-form { margin-top: var(--milo-space-2); }
+.team-reply-form .task-question-card { margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; animation: none; }
+.team-reply-form .task-question-card .task-question-top { display: none; }
+/* 消息正文：默认折三行，“展开全文”再看；附件（做好了那条的产出）直接可预览、打开。对照 docs/delegation/p-topic-thread.png。 */
+.team-reply-text.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.team-reply-more { display: block; margin-top: 2px; padding: 0; border: 0; background: transparent; font: inherit; font-size: var(--milo-fs-xs); color: var(--milo-accent-text, var(--milo-accent)); cursor: pointer; }
+.team-reply-more:hover { text-decoration: underline; text-underline-offset: 2px; }
+.team-reply-att { margin-top: var(--milo-space-2); max-width: 520px; }
+.team-reply-att .task-output-list { margin: 0; padding: 0; list-style: none; }
+.team-reply-att .task-output { padding: 6px 8px; border: 1px solid var(--milo-line); border-radius: var(--milo-r-sm); background: var(--milo-fill); }
+.team-reply-att .task-output + .task-output { margin-top: 4px; }
+.team-reply-att .task-expected-deliverables { display: none; }
+.team-thread-none { margin: 0; font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+
+/* 卡下那一行：谁参与了、N 条回复（点开）、最新多久前；展开后才是 收起 · 回复话题。 */
+.team-thread-foot { display: flex; align-items: center; gap: var(--milo-space-2); font-size: var(--milo-fs-xs); color: var(--milo-text-4); }
+.team-thread .team-stack .team-avatar { width: 18px; height: 18px; font-size: 9px; }
+.team-thread-open { padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
+.team-thread-open { font-size: var(--milo-fs-xs); font-weight: 500; color: var(--milo-accent-text, var(--milo-accent)); }
+.team-thread-open:hover { text-decoration: underline; text-underline-offset: 2px; }
+.team-thread-open svg { vertical-align: -2px; margin-left: 2px; }
+.team-thread-open + .team-thread-open::before { content: "·"; margin-right: var(--milo-space-2); color: var(--milo-text-4); }
+
+/* 右下角 @你 跳转：清单从旧到新，点一条滚到那个话题。 */
+.team-jump { position: absolute; right: 32px; bottom: 112px; z-index: 6; }
+.team-jump-pill { display: inline-flex; align-items: center; gap: var(--milo-space-2); height: 34px; padding: 0 12px 0 8px; border: 0; border-radius: var(--milo-r-pill); background: var(--milo-inverse); color: var(--milo-on-inverse); font: inherit; font-size: var(--milo-fs-xs); font-weight: 600; box-shadow: var(--milo-shadow-hover); cursor: pointer; }
+.team-jump-pill .team-mention { margin: 0; background: rgb(255 255 255 / .18); color: inherit; }
+.team-jump-pill > svg { opacity: .7; }
+.team-jump-menu { position: absolute; right: 0; bottom: calc(100% + var(--milo-space-2)); z-index: 30; width: min(440px, calc(100vw - 48px)); max-height: min(60vh, 520px); overflow: auto; padding: var(--milo-space-2); border: 1px solid var(--milo-line); border-radius: var(--milo-r-lg); background: var(--milo-raised); box-shadow: var(--milo-shadow-hover); }
+.team-jump-menu h3 { margin: 4px 10px 6px; font-size: 11px; font-weight: 600; color: var(--milo-text-4); }
+.team-jump-row { display: flex; align-items: center; gap: var(--milo-space-2); width: 100%; padding: 8px 10px; border: 0; border-radius: var(--milo-r-sm); background: transparent; color: var(--milo-text); font: inherit; font-size: var(--milo-fs-sm); text-align: left; cursor: pointer; }
+.team-jump-row:hover { background: var(--milo-fill-hover); }
+.team-jump-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.team-jump-text > span { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.team-jump-text small, .team-jump-age { font-size: var(--milo-fs-xs); color: var(--milo-text-4); }
+.team-jump-age { flex: none; }
+.team-jump-menu > p { margin: 6px 10px 2px; font-size: 11px; }
+
+@media (prefers-reduced-motion: reduce) { .team-topic.is-flash .team-task-card { animation: none; } }
+
+/* 话题下的“群主在处理”：你在这个话题里说了话、群聊的群主正在答时显示，复用对话底部那行的样式。 */
+.team-thread-busy { margin: 2px 0 0; font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+
+/* @你 的授权行：一句人话 + 可展开的命令原文；做好了的 @你 行不带按钮 */
+.team-reply-raw { margin: 4px 0 0; }
+.team-reply-raw summary { cursor: pointer; font-size: var(--milo-fs-xs); color: var(--milo-text-4); list-style: none; }
+.team-reply-raw summary::-webkit-details-marker { display: none; }
+.team-reply-raw pre { margin: 4px 0 0; max-height: 160px; overflow: auto; padding: var(--milo-space-2) var(--milo-space-3); border-radius: var(--milo-r-sm); background: var(--milo-fill); font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-reply.is-done .team-reply-text b { font-weight: 600; }
+.team-reply.is-done.is-clickable { cursor: pointer; border-radius: var(--milo-r-sm); transition: background-color 150ms ease-out; }
+.team-reply.is-done.is-clickable:hover { background: var(--milo-fill-hover); }
+.team-reply.is-done .team-reply-text small { margin-left: var(--milo-space-2); color: var(--milo-accent-text, var(--milo-accent)); }
+@media (prefers-reduced-motion: reduce) { .team-reply.is-done.is-clickable { transition: none; } }

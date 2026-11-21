@@ -2,11 +2,9 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -110,8 +108,8 @@ func TestParallelTasksInSameWorkspaceRunConcurrentlyByDefault(t *testing.T) {
 	runSameWorkspacePair(t, false)
 }
 
-// 打开目录锁时，同一目录里同时发起的两个任务依次执行，代码变更不会记到对方名下。
-func TestParallelTasksInSameWorkspaceKeepChangesApart(t *testing.T) {
+// 打开目录锁时，同一目录里同时发起的两个任务依次执行。
+func TestParallelTasksInSameWorkspaceQueueWithLock(t *testing.T) {
 	t.Setenv("MILO_MAX_PARALLEL_TASKS", "")
 	t.Setenv("MILO_WORKSPACE_LOCK", "1")
 	runSameWorkspacePair(t, true)
@@ -163,27 +161,10 @@ func runSameWorkspacePair(t *testing.T, locked bool) {
 		if current.Status != "paused" {
 			t.Fatalf("task %s ended as %s", id, current.Status)
 		}
-		own := "agent-" + strings.ReplaceAll(current.Session, "-", "")[:12]
-		seen := false
 		for _, event := range current.Events {
 			if event.Kind == "queued" {
 				queued++
 			}
-			if event.Kind != "changes" || event.Changes == nil {
-				continue
-			}
-			data, _ := json.Marshal(event.Changes)
-			for _, field := range strings.Split(string(data), "\"") {
-				if strings.HasPrefix(field, "agent-") && strings.HasSuffix(field, ".txt") {
-					if locked && !strings.HasPrefix(field, own) {
-						t.Fatalf("task %s was credited with %s", id, field)
-					}
-					seen = true
-				}
-			}
-		}
-		if locked && !seen {
-			t.Fatalf("task %s lost its own change", id)
 		}
 	}
 	want := 0

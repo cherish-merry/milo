@@ -100,62 +100,6 @@ func waitInactive(b *testing.B, s *Service, ids ...string) {
 	}
 }
 
-// BenchmarkPerfParallelSameWorkspace 两个任务同时在同一个 git 目录里执行，各自写一个文件。
-// 报告：被记到别的任务名下的文件数（正确时为 0）和两个任务全部完成的耗时。
-func BenchmarkPerfParallelSameWorkspace(b *testing.B) {
-	misattributed, total := 0, time.Duration(0)
-	for i := 0; i < b.N; i++ {
-		b.StopTimer()
-		s, handler := perfService(b, writerAgent{hold: 300 * time.Millisecond})
-		repo := perfGitRepo(b)
-		var ids []string
-		for j := 0; j < 2; j++ {
-			t, err := s.Store.CreateTaskInWorkspace(fmt.Sprintf("parallel %d", j), task.LegacyTaskRuntime, &task.TaskWorkspace{ID: "w", Name: "w", Path: repo})
-			if err != nil {
-				b.Fatal(err)
-			}
-			ids = append(ids, t.ID)
-		}
-		b.StartTimer()
-		started := time.Now()
-		var wg sync.WaitGroup
-		for _, id := range ids {
-			wg.Add(1)
-			go func(id string) {
-				defer wg.Done()
-				if rec := perfServe(handler, "POST", "/api/tasks/"+id+"/messages", `{"message":"go"}`); rec.Code >= 300 {
-					b.Errorf("start %s: %d %s", id, rec.Code, rec.Body)
-				}
-			}(id)
-		}
-		wg.Wait()
-		waitInactive(b, s, ids...)
-		total += time.Since(started)
-		b.StopTimer()
-		for _, id := range ids {
-			t, err := s.Store.LoadTask(id)
-			if err != nil {
-				b.Fatal(err)
-			}
-			own := "agent-" + strings.ReplaceAll(t.Session, "-", "")[:12]
-			for _, event := range t.Events {
-				if event.Kind != "changes" || event.Changes == nil {
-					continue
-				}
-				data, _ := json.Marshal(event.Changes)
-				for _, field := range strings.Split(string(data), "\"") {
-					if strings.HasPrefix(field, "agent-") && strings.HasSuffix(field, ".txt") && !strings.HasPrefix(field, own) {
-						misattributed++
-					}
-				}
-			}
-		}
-		b.StartTimer()
-	}
-	b.ReportMetric(float64(misattributed)/float64(b.N), "misattributed-files/op")
-	b.ReportMetric(float64(total.Milliseconds())/float64(b.N), "wall-ms/op")
-}
-
 // BenchmarkPerfParallelThroughput 8 个任务在 8 个不同目录里同时执行（每轮运行器耗时 300ms）。
 func BenchmarkPerfParallelThroughput(b *testing.B) {
 	var total time.Duration

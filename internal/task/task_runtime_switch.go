@@ -135,6 +135,26 @@ func clip(value string, limit int) string {
 // first 为 true 时是新会话的开场（之前的全部对话），否则是续接的会话错过的那部分。
 // initial 是这段对话开始时执行任务的运行时，用来标注每段答复出自哪个运行时。
 func conversationSeed(events []AutonomousEvent, initial, current string, first bool, locale string) string {
+	body := seedBody(events, initial, current, locale)
+	if body == "" {
+		return ""
+	}
+	en := locale == "en"
+	name := RuntimeDisplayName(current)
+	if en {
+		if first {
+			return "# Earlier conversation (relayed by Milo)\n\nThis task was started before you joined; it now runs on " + name + ". Below is Milo's record of the conversation so far so you can continue it. Tool calls are summarized only; re-read files in the workspace when you need details. Do not repeat work that is already done.\n\n" + body
+		}
+		return "# Conversation you missed (relayed by Milo)\n\nWhile this task ran on another runtime, the following happened. Tool calls are summarized only; re-read files when you need details.\n\n" + body
+	}
+	if first {
+		return "# 之前的对话（Milo 转述）\n\n这个任务在你接手之前已经开始，现在改由 " + name + " 继续。以下是 Milo 记录的到目前为止的对话，供你接着做；工具调用只列出摘要，需要细节请重新查看工作目录里的文件，已经完成的工作不要重做。\n\n" + body
+	}
+	return "# 你错过的对话（Milo 转述）\n\n这个任务切换到其他运行时期间进行了以下对话；工具调用只列出摘要，需要细节请重新查看文件。\n\n" + body
+}
+
+// seedBody 是转述的正文（不带标题）：用户消息、最终答复、工具摘要按顺序排，超出篇幅时保留最近的部分。
+func seedBody(events []AutonomousEvent, initial, current, locale string) string {
 	en := locale == "en"
 	var entries []string
 	runtime := initial
@@ -228,17 +248,7 @@ func conversationSeed(events []AutonomousEvent, initial, current string, first b
 			body = fmt.Sprintf("_（更早的 %d 条记录已省略）_\n\n", keep) + body
 		}
 	}
-	name := RuntimeDisplayName(current)
-	if en {
-		if first {
-			return "# Earlier conversation (relayed by Milo)\n\nThis task was started before you joined; it now runs on " + name + ". Below is Milo's record of the conversation so far so you can continue it. Tool calls are summarized only; re-read files in the workspace when you need details. Do not repeat work that is already done.\n\n" + body
-		}
-		return "# Conversation you missed (relayed by Milo)\n\nWhile this task ran on another runtime, the following happened. Tool calls are summarized only; re-read files when you need details.\n\n" + body
-	}
-	if first {
-		return "# 之前的对话（Milo 转述）\n\n这个任务在你接手之前已经开始，现在改由 " + name + " 继续。以下是 Milo 记录的到目前为止的对话，供你接着做；工具调用只列出摘要，需要细节请重新查看工作目录里的文件，已经完成的工作不要重做。\n\n" + body
-	}
-	return "# 你错过的对话（Milo 转述）\n\n这个任务切换到其他运行时期间进行了以下对话；工具调用只列出摘要，需要细节请重新查看文件。\n\n" + body
+	return body
 }
 
 // initialRuntime 返回任务对话开始时的运行时：第一条运行时切换记录之前的那个；没有切换过就是当前运行时。

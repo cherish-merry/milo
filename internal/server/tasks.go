@@ -22,7 +22,8 @@ func (s *Service) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/runtimes", s.listRuntimes)
 	mux.HandleFunc("GET /api/tasks/{id}/artifacts/{artifactID}", s.taskArtifact)
 	mux.HandleFunc("POST /api/tasks/{id}/artifacts/{artifactID}/open", s.openTaskArtifact)
-	mux.HandleFunc("GET /api/tasks/{id}/diff", s.taskChangeDiff)
+	mux.HandleFunc("POST /api/tasks/{id}/open", s.openTaskPath)
+	mux.HandleFunc("GET /api/tasks/{id}/files", s.taskFile)
 	mux.HandleFunc("POST /api/tasks/{id}/manage", s.manageTask)
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
@@ -65,6 +66,49 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 		writeLoadError(w, err)
 		return
 	}
+	// 侧栏据此提示「等你批准」并发通知；待批准请求只在内存里，不写入任务文件。
+	type taskListItem struct {
+		task.Task
+		PendingPermissions int `json:"pending_permissions,omitempty"`
+		// PendingQuestions 是等用户回答的提问数（这一轮正在等的和没过时的离线提问，见 questions.go）。
+		PendingQuestions int `json:"pending_questions,omitempty"`
+		// WaitingMembers 是群下任务里正在等用户的成员名字（它们的子任务有提问或待批准），左栏和群页头据此写“谁在等你”。
+		WaitingMembers []string `json:"waiting_members,omitempty"`
+		// Members 是群下任务里每个派出去的项此刻的样子（谁、到第几步、在做哪一步）；AcceptedNow 表示这一版清单用户已验收；
+		// Note 是补充的那一句：谁在问什么、停下的原因、做好时的最后一句。
+		Members     []memberState `json:"members,omitempty"`
+		AcceptedNow bool          `json:"accepted_now,omitempty"`
+		Note        string        `json:"note,omitempty"`
+	}
+	items := make([]taskListItem, len(tasks))
+	if summary {
+		// 群下任务的成员状态和补充那一句要看完整摘要（最后一条记录、清单、产出）：在压成侧栏摘要之前算，
+		// 子任务的摘要这次列表里已经有，按 id 索引，不再逐个读盘。
+		byID := map[string]*task.Task{}
+		for i := range tasks {
+			byID[tasks[i].ID] = &tasks[i]
+		}
+		owners := map[string]speaker{}
+		for i := range tasks {
+			if tasks[i].GroupID == "" || tasks[i].Mode == task.TaskModeChat || tasks[i].Parent != nil {
+				continue
+			}
+			items[i].WaitingMembers = s.waitingMembers(tasks[i].ID)
+			items[i].Members = s.memberStates(&tasks[i], byID)
+			items[i].AcceptedNow = taskAccepted(&tasks[i])
+			owner, ok := owners[tasks[i].GroupID]
+			if !ok {
+				owner = speaker{Name: "主助手", Glyph: "主", Color: "c1"}
+				if g, err := s.team().LoadGroup(tasks[i].GroupID); err == nil {
+					owner = s.ownerSpeaker(g)
+				}
+				owners[tasks[i].GroupID] = owner
+			}
+			if !items[i].AcceptedNow {
+				items[i].Note = s.groupTaskNote(&tasks[i], owner)
+			}
+		}
+	}
 	for i := range tasks {
 		interrupted := interruptedTaskProjection(&tasks[i], s.taskActive(tasks[i].ID))
 		if summary {
@@ -77,14 +121,6 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, tasks)
 		return
 	}
-	// 侧栏据此提示「等你批准」并发通知；待批准请求只在内存里，不写入任务文件。
-	type taskListItem struct {
-		task.Task
-		PendingPermissions int `json:"pending_permissions,omitempty"`
-		// PendingQuestions 是等用户回答的提问数（这一轮正在等的和没过时的离线提问，见 questions.go）。
-		PendingQuestions int `json:"pending_questions,omitempty"`
-	}
-	items := make([]taskListItem, len(tasks))
 	for i := range tasks {
 		items[i].Task = tasks[i]
 		if s.permissions != nil {
@@ -98,7 +134,20 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 // taskSummary 只保留侧栏需要的字段：标题、状态、置顶/归档、目录、时间和最后一条消息预览。
 // 完整任务含全部事件、图片和文档，列表每秒轮询时不能整份下发。
 func taskSummary(t task.Task) task.Task {
-	summary := task.Task{ID: t.ID, Name: t.Name, Goal: clipRunes(t.Goal, 2000), Status: t.Status, Pinned: t.Pinned, Archived: t.Archived, Workspace: t.Workspace, Runtime: t.Runtime, Automation: t.Automation, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Events: []task.AutonomousEvent{}, Plan: []task.MilestoneUpdate{}}
+	summary := task.Task{ID: t.ID, Name: t.Name, Goal: clipRunes(t.Goal, 2000), Status: t.Status, Pinned: t.Pinned, Archived: t.Archived, Workspace: t.Workspace, Runtime: t.Runtime, Automation: t.Automation, Mode: t.Mode, GroupID: t.GroupID, Parent: t.Parent, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Events: []task.AutonomousEvent{}, Plan: []task.MilestoneUpdate{}}
+	if t.GroupID != "" && t.Mode != task.TaskModeChat {
+		// 群下任务：左栏写“在做 · 2/3”、任务卡写“5 项 · 谁参与”，只带每项的名字、状态和派给谁。
+		for _, node := range t.Plan {
+			item := task.MilestoneUpdate{ID: node.ID, Name: node.Name, Title: node.Title, Status: node.Status}
+			if node.Delegate != nil {
+				item.Delegate = &task.DelegateRequest{Role: node.Delegate.Role}
+			}
+			summary.Plan = append(summary.Plan, item)
+		}
+		summary.Phase = t.PlanState()
+		// 产出要投影过才有状态（文件在不在、链接有没有），任务卡上的“结果 N”按投影后的数。
+		summary.Outputs = task.TaskProjection(&t).Outputs
+	}
 	for i := len(t.Events) - 1; i >= 0; i-- {
 		if event := t.Events[i]; event.Text != "" {
 			summary.Events = append(summary.Events, task.AutonomousEvent{Seq: event.Seq, Time: event.Time, Kind: event.Kind, Text: clipRunes(event.Text, 400), Origin: event.Origin})
@@ -144,7 +193,7 @@ func (s *Service) getTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t = interruptedTaskProjection(t, active)
 	w.Header().Set("ETag", task.TaskDocumentRevision(t.Document))
-	writeJSON(w, 200, map[string]any{"task": task.TaskProjection(t), "active": active, "queued": s.queuedMessages(t.ID), "questions": s.questionList(t.ID), "resolved_reference": s.Store.ResolveTaskReference(t.FlowReference), "flow_update": s.Store.TaskFlowUpdate(t), "events_from": skip, "events_total": total, "plan_revision": revision})
+	writeJSON(w, 200, map[string]any{"task": s.projectDelegations(task.TaskProjection(t)), "active": active, "queued": s.queuedMessages(t.ID), "questions": s.questionList(t.ID), "inbox": s.inbox(t), "topics": s.topics(t), "resolved_reference": s.Store.ResolveTaskReference(t.FlowReference), "flow_update": s.Store.TaskFlowUpdate(t), "events_from": skip, "events_total": total, "plan_revision": revision})
 }
 func (s *Service) saveTaskDocument(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Store.LoadTask(r.PathValue("id"))
@@ -315,6 +364,8 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, startErrorStatus(err), err)
 		return
 	}
+	// 兜底：第一个任务起来了也记引导完成；界面通常在运行时就绪时已经写过（见 onboarding_settings.go）。
+	s.completeOnboarding(runtimeID)
 	// 返回独立副本，而不是工作进程的可变状态。
 	t, err = s.Store.LoadTask(t.ID)
 	if err != nil {
@@ -477,16 +528,9 @@ func (s *Service) taskArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	defer content.Close()
 	// 只有不含脚本能力的位图按真实类型返回，供 <img> 预览；其余（含 SVG、HTML）一律当纯文本，不在本站执行。
-	contentType := "text/plain; charset=utf-8"
-	switch strings.ToLower(filepath.Ext(artifact.Name)) {
-	case ".png":
-		contentType = "image/png"
-	case ".jpg", ".jpeg":
-		contentType = "image/jpeg"
-	case ".gif":
-		contentType = "image/gif"
-	case ".webp":
-		contentType = "image/webp"
+	contentType := imageContentType(artifact.Name)
+	if contentType == "" {
+		contentType = "text/plain; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -503,11 +547,65 @@ func (s *Service) taskArtifact(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, content)
 }
 
+// imageContentType 返回能在 <img> 里直接预览的位图类型；其他扩展名（含 SVG）返回空。
+func imageContentType(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	}
+	return ""
+}
+
+// taskFilePreviewLimit 是过程里图片预览的大小上限；更大的图让用户用本机应用打开。
+const taskFilePreviewLimit = 16 << 20
+
+// taskFile 把 Agent 在过程里读过的图片交给界面预览：只认任务工作目录内的位图，路径相对工作目录或是
+// 工作目录内的绝对路径（?path=）。不是位图、跳出工作目录、太大或不存在都不返回内容。
+func (s *Service) taskFile(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("path")
+	contentType := imageContentType(name)
+	if contentType == "" {
+		writeError(w, http.StatusUnsupportedMediaType, errors.New("only PNG, JPEG, GIF and WebP files can be previewed"))
+		return
+	}
+	content, size, err := s.Store.OpenTaskFile(r.PathValue("id"), name, taskFilePreviewLimit)
+	switch {
+	case errors.Is(err, task.ErrFileOutsideWorkspace):
+		writeError(w, http.StatusForbidden, err)
+		return
+	case errors.Is(err, task.ErrFileTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, err)
+		return
+	case errors.Is(err, os.ErrNotExist):
+		writeError(w, http.StatusNotFound, err)
+		return
+	case err != nil:
+		writeLoadError(w, err)
+		return
+	}
+	defer content.Close()
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": filepath.Base(name)}))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, content)
+}
+
 func (s *Service) stopTask(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.Store.LoadTask(r.PathValue("id")); err != nil {
 		writeLoadError(w, err)
 		return
 	}
+	s.stopChildren(r.PathValue("id"))
 	r.SetPathValue("id", "task:"+r.PathValue("id"))
 	s.stopConversation(w, r)
 }
@@ -649,6 +747,13 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, status, err)
 			return
 		}
+	case "accept":
+		// 群里验收通过：这一版清单记为已验收，任务从任务板和话题预览里消失；话题里记一条“通过”。
+		if err = s.acceptGroupTask(t); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		go s.noteTopic(t.GroupID, task.AutonomousEvent{Kind: "accept", Text: "通过", Origin: &task.EventOrigin{Kind: "task", ID: t.ID, Title: taskTitle(t), Topic: t.ID}})
 	case "dismiss_new_task":
 		if err = s.Store.DismissNewTask(t); err != nil {
 			writeError(w, http.StatusBadRequest, err)

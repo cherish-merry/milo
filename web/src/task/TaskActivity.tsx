@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { MarkdownContent } from '../MarkdownContent'
@@ -8,7 +8,8 @@ import { answerText } from '../answerPresentation'
 import { safeEvidence } from '../toolEvidence'
 import type { TaskEvent } from './model'
 import { useRevealedText } from './textReveal'
-import { isQuestionTool, toolArgument, toolName } from './toolDisplay'
+import { commandOf, editPreview, filePathOf, inputFields, isImagePath, isQuestionTool, toolArgument, toolLine } from './toolDisplay'
+import { taskFileURL } from './TaskArtifacts'
 import './task-activity.css'
 
 const protocolKeys = ['milestones', 'evidence_ids', 'continue']
@@ -172,6 +173,14 @@ function duration(ms: number, zh: boolean) {
   return zh ? (r ? `${m} 分 ${r} 秒` : `${m} 分钟`) : (r ? `${m}m ${r}s` : `${m}m`)
 }
 
+// 头部的新鲜度：几秒前有进展；超过一分钟没动静就说在等模型，用户看得出是慢还是卡。
+function freshness(quietMs: number, zh: boolean): { text: string; stale: boolean } {
+  const s = Math.max(0, Math.round(quietMs / 1000))
+  if (s < 5) return { text: zh ? '刚刚' : 'just now', stale: false }
+  if (s < 60) return { text: zh ? `${s} 秒前有进展` : `${s}s ago`, stale: false }
+  return { text: zh ? `在等模型响应 · ${duration(quietMs, zh)}` : `Waiting for the model · ${duration(quietMs, zh)}`, stale: true }
+}
+
 function ActivityText({ text, streaming, tail }: { text: string; streaming: boolean; tail: boolean }) {
   const shown = useRevealedText(text, streaming)
   return <div className={`assistant-body activity-text${tail ? ' is-tail' : ''}`}><MarkdownContent>{shown}</MarkdownContent></div>
@@ -195,100 +204,117 @@ function ActivityThought({ text, live, zh }: { text: string; live: boolean; zh: 
   </div>
 }
 
-function ActivityTool({ tool, active, zh, cwd }: { tool: Operation; active: boolean; zh: boolean; cwd?: string }) {
-  const [open, setOpen] = useState(false)
+// 读过的图片直接显示（点开在新标签看大图）；不在工作目录里或读不到时给一句话，不留空框。
+function ActivityImage({ src, name, zh }: { src: string; name: string; zh: boolean }) {
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) return <p className="muted">{zh ? `图片无法在这里预览：${name}` : `Image cannot be previewed here: ${name}`}</p>
+  return <a className="activity-image" href={src} target="_blank" rel="noopener noreferrer"><img src={src} alt={name} loading="lazy" onError={() => setFailed(true)} /></a>
+}
+
+const readTools = ['Read', 'NotebookRead', 'view']
+
+// 点开一步看到的内容按工具分：改动是红减绿加；读取文本是带行号的内容、读取图片直接显示图；
+// 命令是命令行加输出；其余列参数键值和结果。不把原始 JSON 参数摆出来。
+function ToolDetail({ tool, zh, cwd, taskID }: { tool: Operation; zh: boolean; cwd?: string; taskID?: string }) {
+  const diff = editPreview(tool.tool, tool.input, tool.detail)
+  if (diff) return <div className="activity-diff">{diff.map((entry, index) => <div key={index} className={`is-${entry.type}`}>{entry.type === 'add' ? '+' : entry.type === 'del' ? '−' : ' '} {safeEvidence(entry.text)}</div>)}</div>
+  const path = filePathOf(tool.input), reading = readTools.includes(tool.tool)
+  if (reading && path && isImagePath(path)) return <ActivityImage src={taskID ? taskFileURL(taskID, path) : ''} name={path.split(/[\\/]/).pop() || path} zh={zh} />
+  const command = commandOf(tool.tool, tool.input, tool.summary)
+  const fields = reading || command ? [] : inputFields(tool.input)
+  void cwd
+  return <>
+    {command && <pre className="activity-command"><span aria-hidden="true">$ </span>{safeEvidence(command)}</pre>}
+    {fields.length > 0 && <dl className="activity-fields">{fields.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{safeEvidence(value)}</dd></div>)}</dl>}
+    {tool.detail && <pre className={reading ? 'activity-code' : undefined}>{safeEvidence(tool.detail)}</pre>}
+  </>
+}
+
+// RowControl 让外面接管一行的展开：精简态里当前一步的展开由过程区管理，换了一步就收回。
+type RowControl = { open?: boolean; onToggle?: () => void }
+
+// 一步一行：圆点、动词、对象（读取 c-done.png、编辑 v3.css、跑测试）。不出现工具名和命令原文，
+// 点开才看内容（见 ToolDetail）；没成功的一步是琥珀点加中性标签，不标红。
+// 连着几步同一个动作也是一步一行，不合并、不计数（用户 11-21：×N 效果不好）。
+function ActivityTool({ tool, active, zh, cwd, taskID, open: controlled, onToggle }: { tool: Operation; active: boolean; zh: boolean; cwd?: string; taskID?: string } & RowControl) {
+  const [own, setOwn] = useState(false)
+  const open = controlled ?? own
+  const toggle = onToggle ?? (() => setOwn(!own))
   const running = !tool.resolved && active, unfinished = !tool.resolved && !active
-  const arg = toolArgument(tool.tool, tool.input, tool.summary, cwd)
+  const line = toolLine(tool.tool, tool.input, tool.summary, cwd, zh, tool.detail)
+  const full = toolArgument(tool.tool, tool.input, tool.summary, cwd)
   const state = running ? 'running' : unfinished ? 'unfinished' : tool.status
   return <div className={`activity-tool is-${state}`}>
-    <button type="button" className="activity-line" aria-expanded={open} title={tool.tool} onClick={() => setOpen(!open)}>
+    <button type="button" className="activity-line" aria-expanded={open} title={full || tool.tool} onClick={toggle}>
       <span className="activity-dot" aria-hidden="true" />
-      <b>{toolName(tool.tool, zh)}</b>
-      {arg && <span className="activity-arg">{safeEvidence(arg)}</span>}
-      {running && (tool.elapsed || 0) >= 5 && <span className="activity-meta">{duration((tool.elapsed || 0) * 1000, zh)}</span>}
-      {tool.status === 'error' && <span className="activity-tag is-danger">{tool.denied ? (zh ? '已拒绝' : 'Denied') : (zh ? '失败' : 'Failed')}</span>}
+      <b className="activity-verb">{safeEvidence(line.verb)}</b>
+      {line.object && <span className={`activity-arg${line.mono ? ' is-mono' : ''}`}>{safeEvidence(line.object)}</span>}
+      {tool.status === 'error' && <span className="activity-tag is-warn">{tool.denied ? (zh ? '未批准' : 'Not approved') : (zh ? '没成功' : 'Did not work')}</span>}
       {unfinished && <span className="activity-tag">{zh ? '未完成' : 'Unfinished'}</span>}
+      {running && (tool.elapsed || 0) >= 5 && <span className="activity-meta">{zh ? '运行中 · ' : 'running · '}{duration((tool.elapsed || 0) * 1000, zh)}</span>}
       <ChevronRight className="activity-chevron" size={12} aria-hidden="true" />
     </button>
     {open && <div className="activity-evidence">
-      {tool.input && <><small>{zh ? '参数 / 操作' : 'Arguments / operation'}</small><pre>{safeEvidence(tool.input)}</pre></>}
-      {tool.detail && <><small>{zh ? '结果' : 'Result'}</small><pre>{safeEvidence(tool.detail)}</pre></>}
-      {!tool.resolved && <p className="muted">{running ? (isQuestionTool(tool.tool) ? (zh ? '等待你在问题卡上回答' : 'Waiting for your answer on the question card') : zh ? '等待工具结果' : 'Waiting for tool result') : (zh ? '未记录结果' : 'No result recorded')}</p>}
+      <ToolDetail tool={tool} zh={zh} cwd={cwd} taskID={taskID} />
+      {!tool.resolved && <p className="muted">{running ? (isQuestionTool(tool.tool) ? (zh ? '等待你在输入框上方回答' : 'Waiting for your answer above the composer') : zh ? '等待结果' : 'Waiting for the result') : (zh ? '未记录结果' : 'No result recorded')}</p>}
     </div>}
   </div>
 }
 
-// 连续的几步工具操作收成一行「N 步操作 Bash×2 · Read」，点开看每一步；正在执行的那一组自动展开，
-// 执行完自动收起，用户手动点过之后不再自动切换。只有一步的不分组，子 Agent 单独成行。
-function ActivityToolGroup({ tools, active, zh, cwd }: { tools: Operation[]; active: boolean; zh: boolean; cwd?: string }) {
-  const running = active && tools.some(tool => !tool.resolved)
-  const [open, setOpen] = useState(running)
-  const toggled = useRef(false), wasRunning = useRef(running)
-  useEffect(() => {
-    if (wasRunning.current === running) return
-    wasRunning.current = running
-    if (!toggled.current) setOpen(running)
-  }, [running])
-  const counts = new Map<string, number>()
-  for (const tool of tools) { const name = toolName(tool.tool, zh); counts.set(name, (counts.get(name) || 0) + 1) }
-  const kinds = [...counts].map(([name, n]) => n > 1 ? `${name}×${n}` : name).join(' · ')
-  const failed = tools.filter(tool => tool.status === 'error').length
-  const unfinished = !active && tools.some(tool => !tool.resolved)
-  const state = running ? 'running' : unfinished ? 'unfinished' : failed ? 'error' : 'done'
-  return <div className={`activity-tool activity-group is-${state}`}>
-    <button type="button" className="activity-line" aria-expanded={open} onClick={() => { toggled.current = true; setOpen(!open) }}>
-      <span className="activity-dot" aria-hidden="true" />
-      <b>{zh ? `${tools.length} 步操作` : `${tools.length} steps`}</b>
-      <span className="activity-arg">{kinds}</span>
-      {failed > 0 && <span className="activity-tag is-danger">{zh ? `失败 ${failed}` : `${failed} failed`}</span>}
-      {unfinished && <span className="activity-tag">{zh ? '未完成' : 'Unfinished'}</span>}
-      <ChevronRight className="activity-chevron" size={12} aria-hidden="true" />
-    </button>
-    {open && <div className="activity-evidence activity-group-body">{tools.map(tool => <ActivityTool key={tool.id} tool={tool} active={active} zh={zh} cwd={cwd} />)}</div>}
-  </div>
-}
-
-function ActivitySubagent({ call, agent, active, zh, cwd }: { call?: Operation; agent: Subagent; active: boolean; zh: boolean; cwd?: string }) {
-  const [open, setOpen] = useState(false)
+function ActivitySubagent({ call, agent, active, zh, cwd, taskID, open: controlled, onToggle }: { call?: Operation; agent: Subagent; active: boolean; zh: boolean; cwd?: string; taskID?: string } & RowControl) {
+  const [own, setOwn] = useState(false)
+  const open = controlled ?? own
+  const toggle = onToggle ?? (() => setOwn(!own))
   const state = subagentState(agent, call, active)
   const running = state === 'running'
   const steps = [...agent.steps.values()]
   const description = agent.description || toolArgument('Agent', call?.input, call?.summary, cwd)
   const conclusion = agent.conclusion || (call?.resolved && !asyncLaunch.test(call.detail || '') ? call.detail : '')
-  const label = { running: zh ? '进行中' : 'Running', done: '', error: zh ? '失败' : 'Failed', stopped: zh ? '已停止' : 'Stopped', unfinished: zh ? '未完成' : 'Unfinished' }[state]
+  const label = { running: zh ? '进行中' : 'Running', done: '', error: zh ? '没成功' : 'Did not work', stopped: zh ? '已停止' : 'Stopped', unfinished: zh ? '未完成' : 'Unfinished' }[state]
   return <div className={`activity-tool activity-subagent is-${state === 'stopped' ? 'unfinished' : state}`}>
-    <button type="button" className="activity-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <button type="button" className="activity-line" aria-expanded={open} onClick={toggle}>
       <span className="activity-dot" aria-hidden="true" />
-      <b>{zh ? '子 Agent' : 'Subagent'}</b>
+      <b className="activity-verb">{zh ? '交给助手' : 'Delegated'}</b>
       {description && <span className="activity-subagent-title">{safeEvidence(description)}</span>}
       <span className="activity-count">{zh ? `${steps.length} 步` : `${steps.length} steps`}</span>
-      {label && <span className={`activity-tag${state === 'error' ? ' is-danger' : ''}`}>{label}</span>}
+      {label && <span className={`activity-tag${state === 'error' ? ' is-warn' : ''}`}>{label}</span>}
       <ChevronRight className="activity-chevron" size={12} aria-hidden="true" />
     </button>
     {open && <div className="activity-evidence activity-subagent-body">
-      {steps.map(step => <ActivityTool key={step.id} tool={step} active={active && running} zh={zh} cwd={cwd} />)}
+      {steps.map(step => <ActivityTool key={step.id} tool={step} active={active && running} zh={zh} cwd={cwd} taskID={taskID} />)}
       {!steps.length && <p className="muted">{running ? (zh ? '正在准备…' : 'Starting…') : (zh ? '没有记录到操作' : 'No steps recorded')}</p>}
       {conclusion && <><small>{zh ? '结论' : 'Conclusion'}</small><div className="activity-subagent-conclusion"><MarkdownContent>{safeEvidence(conclusion)}</MarkdownContent></div></>}
     </div>}
   </div>
 }
 
-// TaskActivity 一轮执行：工作中摊开，头部是实时状态「处理中… 第 N 步」，
-// 下面按顺序列出旁白、思考与每一步工具；收工后自动收成一行「已完成 N 步操作 · 用时 X」，
+// TaskActivity 一轮执行：运行中始终是精简态，头部「正在做 · 第 N 步 · 几秒前有进展」下只有当前这句旁白
+// （和它之后的插话）和当前一步一行；点当前一步只展开它自己的内容，换了一步就收回；点头部才展开全部执行。
+// 收工后自动收成一行「已完成 N 步操作 · 用时 X」，点开是逐级的：先精简态，再全部平铺，再收回。
 // 用户手动展开或收起过之后不再自动切换。没有工具步骤的一轮直接显示文字，不套过程组。
-export function TaskActivity({ events, active, completedAt, finalText, cwd }: { events: TaskEvent[]; active: boolean; completedAt?: string; finalText?: string; cwd?: string }) {
+// who 是这段过程的干活者（群里是群主或成员的头像和名字），写在头部“正在做”前面；taskID 用来预览读过的图片。
+export function TaskActivity({ events, active, completedAt, finalText, cwd, taskID, who }: { events: TaskEvent[]; active: boolean; completedAt?: string; finalText?: string; cwd?: string; taskID?: string; who?: React.ReactNode }) {
   const zh = useI18n().locale === 'zh-CN'
   const cancelled = events.some(event => event.kind === 'cancelled')
   active = active && !events.some(event => terminalKinds.includes(event.kind))
   const { tools, subagents, pieces, read, diagnostics, state, lastProgressAt } = trajectory(events)
   const toolList = [...tools.values()]
   const working = active
-  const [open, setOpen] = useState(working)
+  // 逐级展开（用户 11-21）：做完后头部收成一行；点一下先看精简态（最后一段旁白 + 最后一步），再点才是全部步骤，再点收起。
+  // 运行中默认就是精简态，点一下直接全部。用户点过之后不再自动切换。
+  const [level, setLevel] = useState<0 | 1 | 2>(0)
+  const open = level === 2
+  const setOpen = (value: boolean) => setLevel(value ? 2 : 0)
+  // 精简态里点开的是哪一步：只记步骤 ID，新一步换上来时 ID 对不上就自然是收着的；做完、点头部切层时也收回。
+  const [liteOpenID, setLiteOpenID] = useState<string | null>(null)
+  // 全部列表里点开了哪几段的步骤（按每段第一条的 key 记）。
+  const [openGroups, setOpenGroups] = useState<Set<number>>(() => new Set())
   const toggled = useRef(false), wasWorking = useRef(working)
   useEffect(() => {
     if (wasWorking.current === working) return
     wasWorking.current = working
-    if (!toggled.current) setOpen(working)
+    setLiteOpenID(null)
+    if (!toggled.current) setLevel(0)
   }, [working])
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -308,76 +334,106 @@ export function TaskActivity({ events, active, completedAt, finalText, cwd }: { 
     visible = visible.slice(0, end)
   }
   const tail = visible.at(-1)
+  // 每一步单独一行；子 Agent 也是一行，点开看它自己的步骤。
+  const stepRows = (ids: string[]) => ids.map(id => {
+    const agent = subagents.get(id)
+    return agent ? <ActivitySubagent key={id} call={tools.get(id)} agent={agent} active={active} zh={zh} cwd={cwd} taskID={taskID} />
+      : <ActivityTool key={id} tool={tools.get(id)!} active={active} zh={zh} cwd={cwd} taskID={taskID} />
+  })
   const render = (piece: Piece) => {
-    if (piece.kind === 'tools') {
-      // 子 Agent 单独成行；其余连续的工具两步以上收成一组。组的 key 取第一步的 ID，后续步骤并进来时不重建。
-      const rows: ReactNode[] = []
-      let run: Operation[] = []
-      const flush = () => {
-        if (run.length === 1) rows.push(<ActivityTool key={run[0].id} tool={run[0]} active={active} zh={zh} cwd={cwd} />)
-        else if (run.length > 1) rows.push(<ActivityToolGroup key={run[0].id} tools={run} active={active} zh={zh} cwd={cwd} />)
-        run = []
-      }
-      for (const id of piece.ids) {
-        const agent = subagents.get(id)
-        if (agent) { flush(); rows.push(<ActivitySubagent key={id} call={tools.get(id)} agent={agent} active={active} zh={zh} cwd={cwd} />) }
-        else run.push(tools.get(id)!)
-      }
-      flush()
-      return rows
-    }
+    if (piece.kind === 'tools') return stepRows(piece.ids)
     if (piece.kind === 'user') return <ActivityUserMessage key={piece.key} event={piece.event} read={read.has(piece.key)} active={active} zh={zh} />
     if (piece.kind === 'thought') return <ActivityThought key={piece.key} text={piece.text} live={active && piece === tail} zh={zh} />
     return <ActivityText key={piece.key} text={conversationText(activitySummary(piece.text))} streaming={active} tail={active && piece === tail} />
   }
+  // 全部列表里，每段旁白下面连续的步骤和思考收成一行「N 步操作」，点开才按顺序列出来（用户 11-21：展开后命令还是折叠的，
+  // 再点才展开）。只有思考、没有步骤的一组照旧一行一条。运行中的那组圆点呼吸、行尾写正在做哪一步；有没成功的标出来。
+  type FoldGroup = { key: number; pieces: Piece[] }
+  const bodyItems: Array<Piece | FoldGroup> = []
+  for (const piece of visible) {
+    if (piece.kind !== 'tools' && piece.kind !== 'thought') { bodyItems.push(piece); continue }
+    const last = bodyItems.at(-1)
+    if (last && 'pieces' in last) last.pieces.push(piece)
+    else bodyItems.push({ key: piece.key, pieces: [piece] })
+  }
+  const foldRow = (group: FoldGroup) => {
+    const ids = group.pieces.flatMap(piece => piece.kind === 'tools' ? piece.ids : [])
+    if (!ids.length) return group.pieces.map(piece => render(piece))
+    const open = openGroups.has(group.key)
+    const failed = ids.filter(id => tools.get(id)?.status === 'error').length
+    const current = active ? ids.map(id => tools.get(id)!).find(tool => !tool.resolved) : undefined
+    const currentLine = current ? toolLine(current.tool, current.input, current.summary, cwd, zh, current.detail) : undefined
+    return <div key={group.key} className={`activity-fold${current ? ' is-running' : failed ? ' is-error' : ''}`}>
+      <button type="button" className="activity-line" aria-expanded={open} onClick={() => setOpenGroups(previous => { const next = new Set(previous); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next })}>
+        <span className="activity-dot" aria-hidden="true" />
+        <b className="activity-verb">{zh ? `${ids.length} 步操作` : `${ids.length} step${ids.length > 1 ? 's' : ''}`}</b>
+        {failed > 0 && <span className="activity-tag is-warn">{zh ? `${failed} 步没成功` : `${failed} did not work`}</span>}
+        {currentLine && <span className="activity-meta">{zh ? '正在 ' : 'Now: '}{safeEvidence(currentLine.verb)}{currentLine.object ? ` ${safeEvidence(currentLine.object)}` : ''}</span>}
+        <ChevronRight className="activity-chevron" size={12} aria-hidden="true" />
+      </button>
+      {open && <div className="activity-fold-body">{group.pieces.map(piece => render(piece))}</div>}
+    </div>
+  }
   const retrying = state === 'network_retry' ? (zh ? '连接异常，正在重试' : 'Connection error, retrying') : state === 'retry' ? (zh ? '请求重试中' : 'Retrying request') : ''
-  const stale = working && !!lastProgressAt && now - Date.parse(lastProgressAt) >= 30000
+  const quiet = working && lastProgressAt ? now - Date.parse(lastProgressAt) : 0
+  const fresh = working && lastProgressAt ? freshness(quiet, zh) : undefined
   const unfinished = toolList.some(tool => !tool.resolved)
 
   if (!toolList.length) {
-    const status = retrying || (tail?.kind === 'thought' ? '' : !tail ? (zh ? '等待响应' : 'Waiting for response') : '')
+    const status = retrying || (tail?.kind === 'thought' ? '' : !tail ? (zh ? '正在开始' : 'Starting') : '')
     return <div className="task-activity is-plain">
-      {visible.map(render)}
+      {visible.map(piece => render(piece))}
       {active && status && <div className="thinking" role="status"><span>{status}</span><i /><i /><i /></div>}
       {!active && diagnostics && <pre className="activity-diagnostics">{diagnostics}</pre>}
     </div>
   }
 
   const runningTool = active ? [...toolList].reverse().find(tool => !tool.resolved) : undefined
-  const waitingAgents = active ? [...subagents.entries()].filter(([id, agent]) => subagentState(agent, tools.get(id), true) === 'running') : []
-  const failed = toolList.filter(tool => tool.status === 'error').length
-  // 收起后插话也藏在过程里，头部提示一下，免得以为消息丢了。
+  // 做完收起后插话藏在过程里，头部提示一下，免得以为消息丢了；运行中精简态里本来就看得到。
   const steered = pieces.filter(piece => piece.kind === 'user').length
   const startedAt = events.find(event => Number.isFinite(Date.parse(event.time)))?.time
   const end = active ? now : Date.parse(events.find(event => terminalKinds.includes(event.kind))?.time || completedAt || [...events].reverse().find(event => Number.isFinite(Date.parse(event.time)))?.time || '')
   const elapsed = Number.isFinite(end) && startedAt ? end - Date.parse(startedAt) : NaN
-  let primary: string, arg = ''
-  if (working) {
-    if (retrying) primary = retrying
-    else if (runningTool) { primary = isQuestionTool(runningTool.tool) ? (zh ? '等待你回答' : 'Waiting for your answer') : toolName(runningTool.tool, zh); arg = toolArgument(runningTool.tool, runningTool.input, runningTool.summary, cwd) }
-    else if (waitingAgents.length) { primary = zh ? `等待 ${waitingAgents.length} 个子 Agent` : `Waiting for ${waitingAgents.length} subagent${waitingAgents.length > 1 ? 's' : ''}`; arg = waitingAgents.map(([, agent]) => agent.description).filter(Boolean).join(' · ') }
-    else primary = tail?.kind === 'thought' ? (zh ? '思考中…' : 'Thinking…') : (zh ? '处理中…' : 'Working…')
-  } else if (cancelled) primary = zh ? `已停止 · ${toolList.length} 步操作` : `Stopped · ${toolList.length} steps`
+  let primary: string
+  if (working) primary = retrying || (runningTool && isQuestionTool(runningTool.tool) ? (zh ? '等待你回答' : 'Waiting for your answer') : zh ? '正在做' : 'Working')
+  else if (cancelled) primary = zh ? `已停止 · ${toolList.length} 步操作` : `Stopped · ${toolList.length} steps`
   else if (unfinished) primary = zh ? `已中断 · ${toolList.length} 步操作` : `Interrupted · ${toolList.length} steps`
   else primary = zh ? `已完成 ${toolList.length} 步操作` : `Completed ${toolList.length} steps`
-  // 中途失败、随后处理好的不标红：有最终答复就算完成，没有答复且最后一步失败才标红
+  // 精简态：最近一句旁白起的旁白和插话，下面只有这一段当前的一步，就这些。前面的步骤只在点头部后的全部列表里。
+  // 点当前一步只展开它自己的内容，新一步换上来时收着。正在思考时最下面露一行「思考中」。
+  let liteFrom = visible.length - 1
+  while (liteFrom > 0 && visible[liteFrom].kind !== 'text') liteFrom--
+  const liteSlice = visible.slice(Math.max(liteFrom, 0))
+  const liteNarration = liteSlice.filter(piece => piece.kind === 'text' || piece.kind === 'user')
+  const latestStep = liteSlice.flatMap(piece => piece.kind === 'tools' ? piece.ids : []).at(-1)
+  const latestRow = (id: string) => {
+    const agent = subagents.get(id)
+    const control: RowControl = { open: liteOpenID === id, onToggle: () => setLiteOpenID(liteOpenID === id ? null : id) }
+    return agent ? <ActivitySubagent key={id} call={tools.get(id)} agent={agent} active={active} zh={zh} cwd={cwd} taskID={taskID} {...control} />
+      : <ActivityTool key={id} tool={tools.get(id)!} active={active} zh={zh} cwd={cwd} taskID={taskID} {...control} />
+  }
+  const liteThought = tail?.kind === 'thought' ? tail : undefined
+  // 中途没成功、随后处理好的不标红：有最终答复就算完成，没有答复且最后一步失败才标出来
   const outcome = working ? 'running' : cancelled || unfinished ? 'unfinished' : finalText === undefined && toolList.at(-1)?.status === 'error' ? 'error' : 'done'
   return <div className="task-activity">
-    <button type="button" className={`activity-head is-${outcome}`} aria-expanded={open} onClick={() => { toggled.current = true; setOpen(!open) }} title={open ? (zh ? '收起过程' : 'Collapse') : (zh ? '展开完整过程' : 'Show full activity')}>
+    <button type="button" className={`activity-head is-${outcome}`} aria-expanded={level > 0} onClick={() => { toggled.current = true; setLiteOpenID(null); if (working) setOpen(!open); else setLevel(level === 0 ? 1 : level === 1 ? 2 : 0) }} title={level === 2 ? (zh ? '收起' : 'Collapse') : level === 1 ? (zh ? '展开全部步骤' : 'Show all steps') : (zh ? '看最近一步' : 'Show the latest step')}>
       <span className="activity-dot" aria-hidden="true" />
+      {who}
       <span className="activity-primary">{safeEvidence(primary)}</span>
-      {arg && <span className="activity-arg">{safeEvidence(arg)}</span>}
       {working && <span className="activity-count">{zh ? `第 ${toolList.length} 步` : `Step ${toolList.length}`}</span>}
-      {stale && <span className="activity-tag">{zh ? '暂未收到新进展' : 'No new progress yet'}</span>}
-      {!open && steered > 0 && <span className="activity-tag">{zh ? `含 ${steered} 条插话` : `${steered} message${steered > 1 ? 's' : ''} from you`}</span>}
-      {!working && failed > 0 && <span className="activity-tag is-danger">{zh ? `失败 ${failed}` : `${failed} failed`}</span>}
+      {fresh && <span className={`activity-tag${fresh.stale ? ' is-stale' : ''}`}>{fresh.text}</span>}
+      {!open && !working && steered > 0 && <span className="activity-tag">{zh ? `含 ${steered} 条插话` : `${steered} message${steered > 1 ? 's' : ''} from you`}</span>}
       {Number.isFinite(elapsed) && (working || elapsed >= 3000) && <span className="activity-meta">{working ? '' : (zh ? '用时 ' : '')}{duration(elapsed, zh)}</span>}
       <ChevronRight className="activity-chevron" size={12} aria-hidden="true" />
     </button>
-    {open && <div className="activity-body">
-      {visible.map(render)}
+    {open ? <div className="activity-body">
+      {bodyItems.map(item => 'pieces' in item ? foldRow(item) : render(item))}
       {!active && unfinished && <p className="muted">{zh ? '执行已停止，部分操作未记录结果。' : 'Execution stopped; some operations have no recorded result.'}</p>}
       {diagnostics && <pre className="activity-diagnostics">{diagnostics}</pre>}
+    </div> : (working || level === 1) && <div className="activity-lite">
+      {liteNarration.map(piece => render(piece))}
+      {latestStep && latestRow(latestStep)}
+      {liteThought && render(liteThought)}
     </div>}
   </div>
 }
@@ -421,14 +477,14 @@ export function taskTranscript(events: TaskEvent[], status?: string, updatedAt?:
       const text = event.kind === 'user' || event.kind === 'scheduled' ? event.text : conversationText(activitySummary(event.text || event.proposal?.text || '', false))
       rows.push(text === event.text ? event : { ...event, text })
       group = undefined
-    } else if (event.kind === 'runtime_switched' || event.kind === 'queued') {
+    } else if (event.kind === 'runtime_switched' || event.kind === 'queued' || event.kind === 'watch_created' || event.kind === 'group_task' || event.kind === 'group_note' || event.kind === 'relay' || event.kind === 'coordination') {
       // 运行时切换、排队等执行名额是对话里的一条分隔提示，不并入执行过程。
       rows.push(event)
       group = undefined
-    } else if (event.kind === 'step' || event.kind === 'changes') {
-      // 成果轮次的分隔与代码变更是独立行，不并入执行过程。
+    } else if (event.kind === 'step') {
+      // 成果轮次的分隔是独立行，不并入执行过程。
       rows.push(event)
-      if (event.kind === 'step') group = undefined
+      group = undefined
     } else if (['completed', 'stopped', 'cancelled', 'paused', 'blocked', 'interrupted'].includes(event.kind)) {
       // 状态事件可能携带回合上限等恢复原因；仅投影脱敏后的正文，不展开协议或 proposal。
       const text = activitySummary(safeEvidence(event.text || ''))
