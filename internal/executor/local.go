@@ -182,6 +182,9 @@ func (Local) ReadConfined(_ context.Context, req ConfinedRead) (ConfinedFile, er
 
 // openConfined 独立打开每级目录并拒绝符号链接和硬链接；即使并发重命名，os.Root 仍限制在根目录内。
 func openConfined(base, name string) (*os.File, int64, func(), error) {
+	// 调用方统一用 "/" 传相对路径（同一份协议要跨设备），这里先换成当前系统的分隔符，
+	// 否则 Windows 上 filepath.Clean 会把 "shots/a.png" 变成 "shots\a.png" 而判定为非法。
+	name = filepath.FromSlash(name)
 	if !filepath.IsLocal(name) || filepath.Clean(name) != name {
 		return nil, 0, nil, errors.New("invalid artifact path")
 	}
