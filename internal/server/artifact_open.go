@@ -81,7 +81,7 @@ func (s *Service) openTaskArtifact(w http.ResponseWriter, r *http.Request) {
 }
 
 // openTaskPath 打开对话正文里写的一个本地路径（没登记成产出的文件，用户 11-21：点了应该能正确打开）：
-// 只接受工作目录内已存在的文件，其余和打开产出一样交给系统默认应用。
+// 文件交给系统默认应用，目录在文件管理器里打开；可以在工作目录之外（用户 11-22），只要求在设备上存在。
 func (s *Service) openTaskPath(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !localWorkspaceRequest(r) || r.Header.Get("X-Milo-Workspace") != "1" {
@@ -98,11 +98,8 @@ func (s *Service) openTaskPath(w http.ResponseWriter, r *http.Request) {
 	}
 	located, err := s.Store.LocateTaskPath(r.PathValue("id"), input.Path)
 	switch {
-	case errors.Is(err, task.ErrFileOutsideWorkspace):
-		writeError(w, http.StatusForbidden, errors.New("只能打开任务工作目录里的文件"))
-		return
 	case errors.Is(err, os.ErrNotExist):
-		writeError(w, http.StatusNotFound, errors.New("文件不存在："+input.Path))
+		writeError(w, http.StatusNotFound, errors.New("这个路径在设备上不存在："+input.Path))
 		return
 	case err != nil:
 		writeLoadError(w, err)
