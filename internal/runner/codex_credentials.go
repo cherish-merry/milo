@@ -51,6 +51,15 @@ func codexHome() string {
 	return filepath.Join(home, ".codex")
 }
 
+// selectedCodexProvider 是当前生效配置里的 provider：Milo 不传 --profile，profile 指定的那一份覆盖顶层。
+func selectedCodexProvider(config codexProviderConfig) string {
+	provider := config.ModelProvider
+	if profile, ok := config.Profiles[config.Profile]; ok && config.Profile != "" && profile.ModelProvider != "" {
+		provider = profile.ModelProvider
+	}
+	return provider
+}
+
 func codexRequiredEnv() codexEnvRequirement {
 	dir := codexHome()
 	if dir == "" {
@@ -61,17 +70,36 @@ func codexRequiredEnv() codexEnvRequirement {
 	if _, err := toml.DecodeFile(path, &config); err != nil {
 		return codexEnvRequirement{}
 	}
-	// Milo 不传 --profile，生效的是配置里 profile 指定的那一份。
-	provider := config.ModelProvider
-	if profile, ok := config.Profiles[config.Profile]; ok && config.Profile != "" && profile.ModelProvider != "" {
-		provider = profile.ModelProvider
-	}
+	provider := selectedCodexProvider(config)
 	entry, ok := config.ModelProviders[provider]
 	// 配了固定令牌的 provider 不读环境变量。
 	if !ok || entry.EnvKey == "" || entry.ExperimentalBearerToken != "" || !platform.ValidEnvName(entry.EnvKey) {
 		return codexEnvRequirement{}
 	}
 	return codexEnvRequirement{Name: entry.EnvKey, Provider: provider, Config: path}
+}
+
+// CodexConfiguredAuth 报告当前 Codex 配置选中的 provider 是否自带凭据、不需要 `codex login`：
+// 固定 bearer token，或配置了 env_key（变量由 withCodexNativeEnvironment 在启动前补齐；真的缺失时
+// 模型目录会标出来，而不是把可用的 Codex 卡在“未登录”）。内置 provider 或读不到配置时返回 false，
+// 交给 `codex login status` 判断。
+func CodexConfiguredAuth() bool {
+	dir := codexHome()
+	if dir == "" {
+		return false
+	}
+	var config codexProviderConfig
+	if _, err := toml.DecodeFile(filepath.Join(dir, "config.toml"), &config); err != nil {
+		return false
+	}
+	entry, ok := config.ModelProviders[selectedCodexProvider(config)]
+	if !ok {
+		return false
+	}
+	if strings.TrimSpace(entry.ExperimentalBearerToken) != "" {
+		return true
+	}
+	return entry.EnvKey != "" && platform.ValidEnvName(entry.EnvKey)
 }
 
 // MissingEnvironmentError 表示 Codex 原生连接要求的环境变量拿不到。错误文字只含变量名和配置位置，不含任何值。

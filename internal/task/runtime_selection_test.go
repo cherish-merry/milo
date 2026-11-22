@@ -47,3 +47,16 @@ func TestCodexAuth(t *testing.T) {
 		t.Fatalf("old cli: got %q", got)
 	}
 }
+
+func TestCodexAuthStatus(t *testing.T) {
+	// API key 模式的 provider 不需要 `codex login`，配置里有凭据就按已登录处理。
+	if got := codexAuthStatus([]byte("Not logged in\n"), errors.New("exit status 1"), true); got != AuthSignedIn {
+		t.Fatalf("configured provider: got %q", got)
+	}
+	if got := codexAuthStatus([]byte("Not logged in\n"), errors.New("exit status 1"), false); got != AuthLoginRequired {
+		t.Fatalf("unconfigured provider: got %q", got)
+	}
+	if got := codexAuthStatus(nil, errors.New("timeout"), false); got != AuthUnknown {
+		t.Fatalf("unknown probe: got %q", got)
+	}
+}

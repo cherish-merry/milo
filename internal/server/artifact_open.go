@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -106,6 +108,59 @@ func (s *Service) openTaskPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.openLocatedFile(w, r, located, input.Reveal)
+}
+
+// externalURL 只接受带主机名的 http(s) 链接，避免把 javascript:、file: 等交给系统打开器。
+func externalURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 4096 {
+		return "", errors.New("链接为空或过长")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", errors.New("只支持 http 或 https 链接")
+	}
+	return parsed.String(), nil
+}
+
+// openExternalURL 在本机用系统默认浏览器打开 http(s) 链接。桌面壳里 target=_blank
+// 在 Windows 上不保证能拉起系统浏览器，任务正文和成果面板里的链接改由这里打开。
+func (s *Service) openExternalURL(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !localWorkspaceRequest(r) || r.Header.Get("X-Milo-Workspace") != "1" {
+		writeError(w, http.StatusForbidden, errors.New("打开链接仅支持本机同源访问"))
+		return
+	}
+	var input struct {
+		URL string `json:"url"`
+	}
+	if err := decodeChatJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	target, err := externalURL(input.URL)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	command, ok := openFileCommand(runtime.GOOS, target, false)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, errors.New("当前系统不支持打开链接"))
+		return
+	}
+	command.Timeout = 30 * time.Second
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	result, err := (executor.Local{DataDir: s.DataDir}).Run(ctx, command)
+	// rundll32 启动浏览器后立刻返回 0；其他系统用 open/xdg-open 的退出码判断是否成功。
+	if err == nil && runtime.GOOS != "windows" {
+		err = result.Err()
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, errors.New("没能打开链接："+err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"opened": true})
 }
 
 // openLocatedFile 在文件所在设备上用默认应用打开它；可执行类型只在文件管理器里选中。

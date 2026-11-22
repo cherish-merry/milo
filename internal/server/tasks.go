@@ -23,6 +23,7 @@ func (s *Service) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/tasks/{id}/artifacts/{artifactID}", s.taskArtifact)
 	mux.HandleFunc("POST /api/tasks/{id}/artifacts/{artifactID}/open", s.openTaskArtifact)
 	mux.HandleFunc("POST /api/tasks/{id}/open", s.openTaskPath)
+	mux.HandleFunc("POST /api/open-url", s.openExternalURL)
 	mux.HandleFunc("GET /api/tasks/{id}/files", s.taskFile)
 	mux.HandleFunc("POST /api/tasks/{id}/manage", s.manageTask)
 	mux.HandleFunc("GET /api/tasks", s.listTasks)

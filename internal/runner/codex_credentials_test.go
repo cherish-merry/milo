@@ -85,6 +85,52 @@ env_key = "NOT A NAME"
 	}
 }
 
+func TestCodexConfiguredAuth(t *testing.T) {
+	cases := []struct {
+		name, config string
+		want         bool
+	}{
+		{"bearer token", `model_provider = "tokenhub"
+[model_providers.tokenhub]
+experimental_bearer_token = "inline"
+`, true},
+		{"env key", tokenhubConfig, true},
+		{"profile provider", `model_provider = "openai"
+profile = "work"
+[profiles.work]
+model_provider = "tokenhub"
+[model_providers.tokenhub]
+env_key = "` + testProviderKey + `"
+`, true},
+		{"bearer token on profile", `model_provider = "openai"
+profile = "work"
+[profiles.work]
+model_provider = "tokenhub"
+[model_providers.tokenhub]
+experimental_bearer_token = "inline"
+`, true},
+		{"built-in provider", `model_provider = "openai"`, false},
+		{"provider without credentials", `model_provider = "tokenhub"
+[model_providers.tokenhub]
+base_url = "https://gateway.example.com/v1"
+`, false},
+		{"invalid env name", `model_provider = "tokenhub"
+[model_providers.tokenhub]
+env_key = "NOT A NAME"
+`, false},
+		{"unreadable", `model_provider = [`, false},
+		{"no config", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			useCodexConfig(t, c.config, nil)
+			if got := CodexConfiguredAuth(); got != c.want {
+				t.Fatalf("configured auth = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestCodexNativeEnvironment(t *testing.T) {
 	base := &modelRoutingRunner{}
 

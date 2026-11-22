@@ -97,7 +97,12 @@ export function ChatComposer({ conversationId, send, streaming, queueWhileStream
   }
   useLayoutEffect(() => {
     const element = textarea.current
-    if (element) { element.style.height = 'auto'; element.style.height = `${Math.min(element.scrollHeight, 140)}px` }
+    if (!element) return
+    element.style.height = 'auto'
+    // Windows 上自动高度和内容差 1px 时会出现原生滚动条：没到上限就收起，
+    // 避免输入框右侧多出一条无用的滚动条。
+    element.style.overflowY = element.scrollHeight > 140 ? 'auto' : 'hidden'
+    element.style.height = `${Math.min(element.scrollHeight, 140)}px`
   }, [draft.text, key])
   function update(id: string, next: Draft) { store.set(id, next) }
   const fileInput = useRef<HTMLInputElement>(null)
