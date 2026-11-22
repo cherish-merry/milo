@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/milo-dev/milo/internal/clientpath"
 	"github.com/milo-dev/milo/internal/executor"
 )
 
@@ -93,20 +95,18 @@ func (f *Store) LocateTaskArtifact(taskID, artifactID string) (LocatedArtifact, 
 	return located, nil
 }
 
-// LocateTaskPath 找到对话正文里写的一个路径在设备上的文件，供系统默认应用打开：
-// 相对工作目录，或工作目录内的绝对路径；不在工作目录里或不存在的不打开。看到的就是现在磁盘上的文件，不核对版本。
+// LocateTaskPath 找到对话正文里写的一个路径在设备上的位置，供系统默认应用打开（目录在文件管理器里打开）。
+// 相对路径按工作目录解析，`~` 是设备上的用户目录，绝对路径可以在工作目录之外：Agent 按要求把文件搬到仓库外、
+// 或引用系统里别处的目录时，用户点了也要能开（用户 11-22）。只要求它在设备上存在；看到的就是现在磁盘上的东西，不核对版本。
+// 可执行文件由调用方只在文件管理器里选中，不会被运行。
 func (f *Store) LocateTaskPath(taskID, name string) (LocatedArtifact, error) {
 	t, err := f.LoadTask(taskID)
 	if err != nil {
 		return LocatedArtifact{}, err
 	}
-	workspace, err := f.TaskExecutionDirectory(t)
-	if err != nil {
-		return LocatedArtifact{}, err
-	}
-	rel, ok := workspaceRelative(workspace, name)
-	if !ok {
-		return LocatedArtifact{}, ErrFileOutsideWorkspace
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return LocatedArtifact{}, os.ErrNotExist
 	}
 	ex, err := f.ExecutorFor(t)
 	if err != nil {
@@ -118,10 +118,24 @@ func (f *Store) LocateTaskPath(taskID, name string) (LocatedArtifact, error) {
 	if err != nil {
 		return LocatedArtifact{}, err
 	}
-	if _, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: workspace, Name: rel, Hash: true}); err != nil {
+	if name == "~" || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, `~\`) {
+		if info.Home == "" {
+			return LocatedArtifact{}, errors.New("设备没有提供用户目录，无法解析 ~")
+		}
+		name = clientpath.Join(info.Home, strings.TrimLeft(name[1:], `/\`))
+	}
+	if !clientpath.IsAbs(name) {
+		workspace, err := f.TaskExecutionDirectory(t)
+		if err != nil {
+			return LocatedArtifact{}, err
+		}
+		name = clientpath.Join(workspace, name)
+	}
+	name = clientpath.Clean(name)
+	if _, err := ex.Stat(ctx, name); err != nil {
 		return LocatedArtifact{}, fmt.Errorf("%w: %v", os.ErrNotExist, err)
 	}
-	return LocatedArtifact{Executor: ex, Info: info, Path: filepath.Join(workspace, rel)}, nil
+	return LocatedArtifact{Executor: ex, Info: info, Path: name}, nil
 }
 
 func sha256Of(data []byte) []byte {
