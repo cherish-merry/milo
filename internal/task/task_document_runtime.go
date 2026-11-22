@@ -319,7 +319,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	cost = response.CostUSD
 	// 轮次结束：落盘剩余流式正文，再采纳最终文档与发布。
 	observer.tick(true)
-	denied, observedErr := observer.result()
+	denied, denials, observedErr := observer.result()
 	if observedErr != nil {
 		invokeErr = observedErr
 	}
@@ -370,7 +370,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		return finish("failed", invokeErr)
 	}
 	if denied {
-		return finish("blocked", errTaskPermissionDenied)
+		return finish("blocked", permissionDeniedError(denials))
 	}
 	return finish("paused", nil)
 }

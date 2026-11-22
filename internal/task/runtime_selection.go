@@ -45,6 +45,10 @@ const (
 	InstallManual     = "manual"
 )
 
+// deepSeekProbeTimeout 是 dsh ACP 能力探测的超时：dsh 是 Node 程序，加载 ACP profile 冷启动实测
+// 可达 5–12 秒，原来的 8 秒会把可用的 dsh 误判成探测失败。
+const deepSeekProbeTimeout = 20 * time.Second
+
 // probeOutput 运行一次只读探测（--help、--version、登录状态）并返回合并的输出：带超时，
 // 被探测程序若派生了持有管道的子进程，WaitDelay 保证探测按时返回。
 func probeOutput(ctx context.Context, timeout time.Duration, binary string, args ...string) ([]byte, error) {
@@ -89,6 +93,15 @@ func codexAuth(out []byte, err error) string {
 		return AuthLoginRequired
 	}
 	return AuthUnknown
+}
+
+// codexAuthStatus 在 `codex login status` 之外看配置：API key 模式的 provider 本来就不需要登录，
+// 配了固定令牌或 env_key 时按已登录处理，避免把可用的 Codex 卡在“未登录”而读不到模型。
+func codexAuthStatus(out []byte, err error, configured bool) string {
+	if configured {
+		return AuthSignedIn
+	}
+	return codexAuth(out, err)
 }
 
 type TaskProvider struct {
@@ -274,7 +287,8 @@ func discoverCodex(ctx context.Context, agent runner.Agent) TaskProvider {
 	}()
 	go func() {
 		defer wg.Done()
-		codex.Auth = codexAuth(probeOutput(ctx, 5*time.Second, codexBinary, "login", "status"))
+		out, err := probeOutput(ctx, 5*time.Second, codexBinary, "login", "status")
+		codex.Auth = codexAuthStatus(out, err, runner.CodexConfiguredAuth())
 	}()
 	for i, command := range commands {
 		wg.Add(1)
@@ -382,8 +396,8 @@ func discoverDeepSeek(ctx context.Context, agent runner.Agent) TaskProvider {
 		return TaskProvider{Info: info, Agent: deepseek}
 	}
 	info.Installed = true
-	// dsh 是 Node 程序，首次启动 profile 要初始化目录，给的时间比其他 CLI 宽一些。
-	probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	// dsh 是 Node 程序，加载 ACP profile 冷启动要数秒到十几秒，给的时间比其他 CLI 宽。
+	probeCtx, cancel := context.WithTimeout(ctx, deepSeekProbeTimeout)
 	defer cancel()
 	probe := platform.CommandContext(probeCtx, path, "--profile", "acp", "--help")
 	probe.WaitDelay = time.Second

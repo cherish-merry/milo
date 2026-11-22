@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, ExternalLink, FileText, FolderOpen, Link2, LoaderCircle, MonitorPlay, Package, SquareArrowOutUpRight, X } from 'lucide-react'
 import { API_URL, ApiError } from '../api'
+import { externalLink } from '../externalLink'
 import { taskAPI } from './api'
 import { ArtifactDocument, boundedText } from './ArtifactDocument'
 import type { Task, TaskArtifact, TaskOutput } from './model'
@@ -147,8 +148,8 @@ export function TaskOutputList({ task, outputs, zh, empty }: { task: Pick<Task, 
     }
     if ((output.type === 'link' || output.type === 'preview') && url) return <li key={output.id} className="task-output">
       {output.type === 'preview' ? <MonitorPlay size={16} aria-hidden="true" /> : <Link2 size={16} aria-hidden="true" />}
-      <div><a className="task-output-title" href={url} target="_blank" rel="noopener noreferrer">{title}</a><small>{output.text || new URL(url).host}</small></div>
-      <a className="task-output-action" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${zh ? '打开' : 'Open'} · ${title}`} title={zh ? '打开' : 'Open'}><ExternalLink size={15} /></a>
+      <div><a className="task-output-title" href={url} target="_blank" rel="noopener noreferrer" {...externalLink(url)}>{title}</a><small>{output.text || new URL(url).host}</small></div>
+      <a className="task-output-action" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${zh ? '打开' : 'Open'} · ${title}`} title={zh ? '打开' : 'Open'} {...externalLink(url)}><ExternalLink size={15} /></a>
     </li>
     return <li key={output.id} className="task-output"><FileText size={16} aria-hidden="true" /><div><strong>{title}</strong>{output.text && <small>{output.text}</small>}</div></li>
   })}{preview && <ArtifactPreview taskID={task.id} artifact={preview.artifact} displayName={preview.name} zh={zh} close={() => setPreview(undefined)} opener={opener} />}</ul>

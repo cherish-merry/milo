@@ -318,9 +318,40 @@ func TestClassifierUnavailableDenialDoesNotBlockTurn(t *testing.T) {
 	if got.Status == "blocked" {
 		t.Fatalf("classifier outage must not block the turn: status = %q", got.Status)
 	}
-	h.agent.usage = []runner.AgentProgress{{Kind: "denied", Tool: "Bash", ToolUseID: "t2", IsError: true}}
+	h.agent.usage = []runner.AgentProgress{{Kind: "denied", Tool: "Bash", ToolUseID: "t2", Summary: "Bash rm -rf build/cache", IsError: true}}
 	h.say("再查")
 	if got, _ = h.store.LoadTask(h.id); got.Status != "blocked" {
 		t.Fatalf("real denial must block the turn: status = %q", got.Status)
+	}
+	note := ""
+	for _, event := range got.Events {
+		if event.Kind == "blocked" {
+			note = event.Text
+		}
+	}
+	if !strings.Contains(note, "Bash rm -rf build/cache") || !strings.Contains(note, "授权") {
+		t.Fatalf("blocked note should name the denied operation and the next step: %q", note)
+	}
+}
+
+// 拒绝之后 Agent 问过用户，说明已经把决定交给用户：用户授权重试时，
+// 终态结果里仍列着的第一次拒绝不再把整轮标成 blocked。
+func TestDenialFollowedByQuestionDoesNotBlockTurn(t *testing.T) {
+	brief := ""
+	h := newTurnHarness(t, &brief)
+	h.agent.usage = []runner.AgentProgress{
+		{Kind: "tool_use", Tool: "Bash", ToolUseID: "t1", Summary: "Bash touch out.txt"},
+		{Kind: "tool_result", Tool: "Bash", ToolUseID: "t1", IsError: true, Detail: "permission denied"},
+		{Kind: "tool_use", Tool: runner.QuestionToolName, ToolUseID: "q1", Summary: "要授权重试吗"},
+		{Kind: "tool_result", Tool: runner.QuestionToolName, ToolUseID: "q1", Detail: "「授权」：要"},
+		{Kind: "denied", Tool: "Bash", ToolUseID: "t1", Summary: "Bash touch out.txt", IsError: true},
+	}
+	h.say("跑一下")
+	got, err := h.store.LoadTask(h.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status == "blocked" {
+		t.Fatalf("a denial surfaced to the user must not block the turn: status = %q", got.Status)
 	}
 }

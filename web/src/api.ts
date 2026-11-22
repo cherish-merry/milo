@@ -14,6 +14,16 @@ export class ApiError extends Error {
   }
 }
 
+// 桌面壳里 target=_blank 在 Windows 上不保证能拉起系统浏览器：任务正文和成果面板里的
+// http(s) 链接改由本机后端用默认浏览器打开；网页版仍交给浏览器自己处理。
+export function inDesktopShell(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+}
+
+export function openExternalURL(url: string): Promise<unknown> {
+  return request('/api/open-url', { method: 'POST', headers: { 'X-Milo-Workspace': '1' }, body: JSON.stringify({ url }) })
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetchWithDiagnostics(`${API_URL}${path}`, {
     ...init,

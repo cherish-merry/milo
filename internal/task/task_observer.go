@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -11,9 +12,17 @@ import (
 	"github.com/milo-dev/milo/internal/runner"
 )
 
+// deniedOperation 是一项没获运行时许可的操作。order 是它最初那个工具调用在事件流里的位置，
+// 用来判断之后 Agent 有没有把这件事交给用户决定。
+type deniedOperation struct {
+	summary string
+	order   int
+}
+
 // taskStageObserver 让需求判断和报告与执行共享持久证据和产物规则。
 // 写日志失败时立即取消当前调用，绝不自动重试业务操作。权限拒绝只记录、不取消：
-// Claude 在终态 result 中报告拒绝，Codex 拒绝后智能体会在本轮内调整，最终答复仍需保存。
+// Claude 在终态 result 中报告拒绝，Codex 拒绝后智能体会在本轮内调整，最终答复仍需保存；
+// 拒绝之后 Agent 已经问过用户的，算把决定交给了用户，不再把整轮标 blocked。
 type taskStageObserver struct {
 	mu        sync.Mutex
 	rt        TaskRuntime
@@ -25,7 +34,11 @@ type taskStageObserver struct {
 	deltaKind string          // delta 的事件类型：text_delta 或 thinking_delta
 	flushed   time.Time
 	err       error
-	denied    bool
+	denials   []deniedOperation // 本轮没获许可的操作，按工具调用去重
+	deniedBy  map[string]bool   // 已记过的工具调用 ID
+	order     int               // 已处理的事件数，用来比较操作和提问的先后
+	toolAt    map[string]int    // 每个工具调用最后一次出现在事件流里的位置
+	askedAt   int               // 最近一次提问（AskUser）在事件流里的位置
 	// docReads/docAdopted 给锁外的文档读取编号：轮询和生命周期事件可能同时读，
 	// 较早开始的读取晚于较新的读取返回时丢弃，不把旧文档覆盖回去。
 	docReads, docAdopted uint64
@@ -112,6 +125,19 @@ func (o *taskStageObserver) observeLocked(p *runner.AgentProgress) (uint64, bool
 	if o.err != nil {
 		return 0, false
 	}
+	// 记下事件顺序：终态 result 里报告的拒绝要回溯到它最初那次工具调用，
+	// 再和其后有没有提问比先后，判断 Agent 有没有把决定交给用户。
+	o.order++
+	order := o.order
+	if p.ToolUseID != "" && p.Kind != "denied" {
+		if o.toolAt == nil {
+			o.toolAt = map[string]int{}
+		}
+		o.toolAt[p.ToolUseID] = order
+	}
+	if p.Kind == "tool_use" && p.Tool == runner.QuestionToolName {
+		o.askedAt = order
+	}
 	if p.Kind == "context" {
 		// 上下文用量只更新任务上的记录，随下一次事件或本轮结束落盘，不写成过程事件。
 		if p.ContextUsed > 0 {
@@ -156,12 +182,38 @@ func (o *taskStageObserver) observeLocked(p *runner.AgentProgress) (uint64, bool
 	// 安全检查暂时不可用造成的拦截是临时故障，不是拒绝：Agent 当场看得到报错，可以重试或换办法，
 	// 本轮照常结束，不记成 blocked。拦截事件仍记入执行记录，操作本身也没有被放行。
 	if p.Kind == "denied" && !strings.HasPrefix(p.DiagnosticHint, "classifier_unavailable") {
-		o.denied = true
+		o.noteDenied(p, order)
 	}
 	p.Input = nil
 	p.Summary = runner.SafeToolEvidence(p.Summary)
 	p.Detail = runner.SafeToolEvidence(p.Detail)
 	return o.beginDocumentRead(), true
+}
+
+// noteDenied 记下一项没获许可的操作；同一工具调用只记一次，摘要为空时用工具名。调用方持有锁。
+func (o *taskStageObserver) noteDenied(p *runner.AgentProgress, order int) {
+	if p.ToolUseID != "" {
+		if o.deniedBy == nil {
+			o.deniedBy = map[string]bool{}
+		}
+		if o.deniedBy[p.ToolUseID] {
+			return
+		}
+		o.deniedBy[p.ToolUseID] = true
+	}
+	// Claude 在终态 result 里才报告拒绝，改用这个工具调用最初出现的位置，
+	// 才能和中间的提问比先后。
+	if original, ok := o.toolAt[p.ToolUseID]; ok {
+		order = original
+	}
+	summary := strings.TrimSpace(runner.SafeToolEvidence(p.Summary))
+	if summary == "" {
+		summary = p.Tool
+	}
+	if summary == "" {
+		summary = "未知操作"
+	}
+	o.denials = append(o.denials, deniedOperation{summary: summary, order: order})
 }
 
 // tick 由独立轮询与轮次结束调用：落盘到期的流式正文，采纳静默期间的文档变化。
@@ -198,11 +250,33 @@ func (o *taskStageObserver) tick(final bool) {
 	o.mu.Unlock()
 }
 
-var errTaskPermissionDenied = errors.New("本轮有操作未获运行时许可，未被执行；具体原因和操作保留在执行记录中")
+// permissionDeniedError 告诉用户哪些操作没获许可、下一步可以怎么做；具体原因留在执行记录里。
+func permissionDeniedError(denials []string) error {
+	if len(denials) == 0 {
+		return errors.New("本轮有操作未获运行时许可，未被执行；需要你授权或换种方式后重试，原因见执行记录")
+	}
+	shown := denials
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	text := strings.Join(shown, "、")
+	if len(denials) > len(shown) {
+		text = fmt.Sprintf("%s 等 %d 项", text, len(denials))
+	}
+	return fmt.Errorf("本轮有操作未获运行时许可，未被执行：%s。需要你授权或换种方式后重试，原因见执行记录", text)
+}
 
-// result 返回本轮是否出现权限拒绝，以及写日志等观察错误。
-func (o *taskStageObserver) result() (bool, error) {
+// result 返回本轮还有哪些没交给用户决定的拒绝操作，以及写日志等观察错误。
+// Agent 在拒绝之后问过用户的，算已经把决定交给用户：用户可能已经授权重试，
+// 不能因为终态结果里仍列着第一次拒绝就把整轮标成 blocked。
+func (o *taskStageObserver) result() (bool, []string, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.denied, o.err
+	var pending []string
+	for _, denial := range o.denials {
+		if o.askedAt <= denial.order {
+			pending = append(pending, denial.summary)
+		}
+	}
+	return len(pending) > 0, pending, o.err
 }

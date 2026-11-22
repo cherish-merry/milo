@@ -13,7 +13,7 @@ import (
 )
 
 // runtimeDiscoveryTTL 是本地 CLI 探测结果的有效期。探测（各 CLI 的 --help）要启动进程，
-// dsh 一次就要近一秒；结果只在 CLI 装上、卸载、升级时才会变，所以缓存起来，
+// dsh 冷启动加载 ACP profile 要数秒到十几秒；结果只在 CLI 装上、卸载、升级时才会变，所以缓存起来，
 // 每次用之前只核对一次可执行文件（路径、大小、修改时间），变了就重新探测。
 const runtimeDiscoveryTTL = 10 * time.Minute
 
