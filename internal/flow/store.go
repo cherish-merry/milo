@@ -60,7 +60,7 @@ func SyncWrite(path string, data []byte, mode os.FileMode) error {
 	if err = file.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(tmp, path); err != nil {
+	if err = platform.Rename(tmp, path); err != nil {
 		return err
 	}
 	if err = platform.SyncDir(filepath.Dir(path)); err != nil {
