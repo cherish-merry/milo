@@ -72,9 +72,11 @@ var askUserToolDefinition = map[string]any{
 
 // askToolServer 是一轮的 AskUser MCP 服务；URL 带这一轮专用的随机路径，只在回环地址上监听。
 type askToolServer struct {
-	URL     string
-	session string
-	ask     ProviderQuestionHandler
+	URL      string
+	session  string
+	ask      ProviderQuestionHandler
+	progress ProgressHandler
+	extra    []MiloTool
 	ctx     context.Context
 	cancel  context.CancelFunc
 	server  *http.Server
@@ -84,8 +86,13 @@ type askToolServer struct {
 
 // startAskToolServer 开启这一轮的 AskUser 服务；ctx 结束或调用 Close 时撤回所有未回答的提问。
 func startAskToolServer(ctx context.Context, session string, ask ProviderQuestionHandler) (*askToolServer, error) {
-	if ask == nil {
-		return nil, errors.New("question handler is required")
+	return startMiloToolServer(ctx, session, ask, nil)
+}
+
+// startMiloToolServer 开启这一轮 Milo 自带工具的服务：有提问处理时带 AskUser，有进度处理时带 UpdateProgress，至少要有一个。
+func startMiloToolServer(ctx context.Context, session string, ask ProviderQuestionHandler, progress ProgressHandler, extra ...MiloTool) (*askToolServer, error) {
+	if ask == nil && progress == nil && len(extra) == 0 {
+		return nil, errors.New("question, progress or extra tool handler is required")
 	}
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
@@ -95,7 +102,7 @@ func startAskToolServer(ctx context.Context, session string, ask ProviderQuestio
 	if err != nil {
 		return nil, err
 	}
-	s := &askToolServer{session: session, ask: ask}
+	s := &askToolServer{session: session, ask: ask, progress: progress, extra: extra}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	token := hex.EncodeToString(raw)
 	mux := http.NewServeMux()
@@ -161,7 +168,17 @@ func (s *askToolServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		writeAskRPC(w, request.ID, map[string]any{}, nil)
 	case "tools/list":
-		writeAskRPC(w, request.ID, map[string]any{"tools": []any{askUserToolDefinition}}, nil)
+		tools := []any{}
+		if s.ask != nil {
+			tools = append(tools, askUserToolDefinition)
+		}
+		if s.progress != nil {
+			tools = append(tools, updateProgressToolDefinition)
+		}
+		for _, tool := range s.extra {
+			tools = append(tools, tool.Definition)
+		}
+		writeAskRPC(w, request.ID, map[string]any{"tools": tools}, nil)
 	case "tools/call":
 		var params struct {
 			Name      string          `json:"name"`
@@ -171,7 +188,27 @@ func (s *askToolServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeAskRPC(w, request.ID, nil, &askRPCError{Code: -32602, Message: "invalid params"})
 			return
 		}
-		if params.Name != AskUserToolName {
+		if params.Name == UpdateProgressToolName && s.progress != nil {
+			text, err := s.progress(r.Context(), params.Arguments)
+			if err != nil {
+				writeAskRPC(w, request.ID, askToolResult("进度没有更新："+err.Error(), true), nil)
+				return
+			}
+			writeAskRPC(w, request.ID, askToolResult(text, false), nil)
+			return
+		}
+		for _, tool := range s.extra {
+			if tool.Name() == params.Name && tool.Handle != nil {
+				text, err := tool.Handle(r.Context(), params.Arguments)
+				if err != nil {
+					writeAskRPC(w, request.ID, askToolResult(params.Name+" 没有完成："+err.Error(), true), nil)
+					return
+				}
+				writeAskRPC(w, request.ID, askToolResult(text, false), nil)
+				return
+			}
+		}
+		if params.Name != AskUserToolName || s.ask == nil {
 			writeAskRPC(w, request.ID, askToolResult("unknown tool: "+params.Name, true), nil)
 			return
 		}

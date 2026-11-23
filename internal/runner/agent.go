@@ -40,6 +40,10 @@ type AgentProgress struct {
 	// Kind 为 context 时：最近一次模型调用的上下文 token 数，以及模型的上下文窗口（未知时为 0）。
 	ContextUsed   int `json:",omitempty"`
 	ContextWindow int `json:",omitempty"`
+	// Kind 为 todos 时：运行时自带待办的变化（见 todos.go）。TodoMerge 为假时 Todos 是整份清单；
+	// 为真时按 ID 合并，文字为空的沿用原来的，状态为 deleted 的删掉。
+	Todos     []TodoItem `json:",omitempty"`
+	TodoMerge bool       `json:",omitempty"`
 }
 
 type AgentRequest struct {
@@ -71,6 +75,10 @@ type AgentRequest struct {
 	// QuestionHandler 接收运行器自带的提问（AskUserQuestion、requestUserInput）；为空时保持原行为：
 	// Claude 不开放提问工具，Codex 的提问回空答案。只在有 PermissionHandler 的交互通道上生效。
 	QuestionHandler ProviderQuestionHandler
+	// Progress 非空时这一轮接入 Milo 的 UpdateProgress 工具（见 progress_tool.go），Agent 一次调用就能更新清单项状态。
+	Progress ProgressHandler
+	// MiloTools 是这一轮额外接入的 Milo 工具（见 MiloTool），和进度工具在同一个服务里，预先放行。
+	MiloTools []MiloTool
 	// Tools 非空时不用运行器自带的文件和命令工具，改用转发回用户本机执行的工具（推理服务器上使用）。
 	Tools *ProxiedTools
 	// Gateway 非空时模型调用经推理服务器的模型网关发出（推理服务器上使用）。
@@ -119,10 +127,41 @@ func ToolDisplayName(name string) string {
 // proxiedReadTools 只读、且工具桥限定在任务工作目录内，预先放行；写入和命令照常走权限判断。
 var proxiedReadTools = []string{proxiedToolPrefix + "Read", proxiedToolPrefix + "Glob", proxiedToolPrefix + "Grep"}
 
-// claudeToolArgs 返回工具相关参数和运行器的工作目录。
-func claudeToolArgs(r AgentRequest) ([]string, string, error) {
+// claudeProgressServer 是 Claude 里 Milo 进度工具服务的名字：工具桥已占用 milo，所以另起一个。
+const claudeProgressServer = "milo_task"
+
+// claudeProgressTool 是 Claude 里进度工具的全名，预先放行：它只改任务自己的清单。
+const claudeProgressTool = "mcp__" + claudeProgressServer + "__" + UpdateProgressToolName
+
+// claudeToolArgs 返回工具相关参数和运行器的工作目录；progressURL 非空时接入这一轮的进度工具服务。
+func claudeToolArgs(r AgentRequest, progressURL ...string) ([]string, string, error) {
+	servers := map[string]any{}
+	allowed := []string{}
+	if len(progressURL) > 0 && progressURL[0] != "" {
+		servers[claudeProgressServer] = map[string]string{"type": "http", "url": progressURL[0]}
+		if r.Progress != nil {
+			allowed = append(allowed, claudeProgressTool)
+		}
+		for _, tool := range r.MiloTools {
+			allowed = append(allowed, "mcp__"+claudeProgressServer+"__"+tool.Name())
+		}
+	}
+	// 有清单的任务开放 Claude 自带的任务工具：Agent 用它随做随勾，Milo 把勾选画成清单项的进度（见 todos.go）。
+	todo := ""
+	if r.Progress != nil {
+		todo = ",TaskCreate,TaskUpdate,TaskList,TaskGet"
+		allowed = append(allowed, "TaskCreate", "TaskUpdate", "TaskList", "TaskGet")
+	}
 	if r.Tools == nil {
-		return []string{"--tools", "Read,Glob,Grep,Bash,Write,Edit,Skill,Agent" + claudeQuestionTool(r)}, r.Workspace, nil
+		args := []string{"--tools", "Read,Glob,Grep,Bash,Write,Edit,Skill,Agent" + todo + claudeQuestionTool(r)}
+		if len(servers) > 0 {
+			config, err := json.Marshal(map[string]any{"mcpServers": servers})
+			if err != nil {
+				return nil, "", err
+			}
+			args = append(args, "--mcp-config", string(config), "--allowedTools", strings.Join(allowed, ","))
+		}
+		return args, r.Workspace, nil
 	}
 	if r.Tools.MCPURL == "" || !filepath.IsAbs(r.Tools.HostDir) {
 		return nil, "", errors.New("proxied tools require a bridge URL and host directory")
@@ -130,11 +169,13 @@ func claudeToolArgs(r AgentRequest) ([]string, string, error) {
 	if err := os.MkdirAll(r.Tools.HostDir, 0o700); err != nil {
 		return nil, "", err
 	}
-	config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{ProxiedToolServer: map[string]string{"type": "http", "url": r.Tools.MCPURL}}})
+	servers[ProxiedToolServer] = map[string]string{"type": "http", "url": r.Tools.MCPURL}
+	config, err := json.Marshal(map[string]any{"mcpServers": servers})
 	if err != nil {
 		return nil, "", err
 	}
-	return []string{"--tools", "Skill,Agent" + claudeQuestionTool(r), "--mcp-config", string(config), "--allowedTools", strings.Join(proxiedReadTools, ",")}, r.Tools.HostDir, nil
+	allowed = append(append([]string{}, proxiedReadTools...), allowed...)
+	return []string{"--tools", "Skill,Agent" + todo + claudeQuestionTool(r), "--mcp-config", string(config), "--allowedTools", strings.Join(allowed, ",")}, r.Tools.HostDir, nil
 }
 
 type AgentResponse struct {
@@ -299,6 +340,30 @@ type claudeStreamDecoder struct {
 	noop bool
 	// agentTasks 把 CLI 的后台任务 ID 映射到派出子 Agent 的工具调用 ID。
 	agentTasks map[string]string
+	// todoCalls 是主 Agent 调用的任务工具（TaskCreate 等）：不作为执行步骤显示，结果到了变成待办进度。
+	todoCalls map[string]claudeTodoCall
+}
+
+type claudeTodoCall struct {
+	name  string
+	input json.RawMessage
+}
+
+// todoCall 认出主 Agent 的任务工具调用并记下参数；子 Agent 的照常当作它自己的步骤。
+func (d *claudeStreamDecoder) todoCall(sub bool, id, name string, input json.RawMessage) bool {
+	if sub || !claudeTodoTools[name] {
+		return false
+	}
+	if d.todoCalls == nil {
+		d.todoCalls = map[string]claudeTodoCall{}
+	}
+	call := d.todoCalls[id]
+	call.name = name
+	if len(input) > 0 && string(input) != "{}" && string(input) != "null" {
+		call.input = append(json.RawMessage(nil), input...)
+	}
+	d.todoCalls[id] = call
+	return true
 }
 
 // abandonSubagents 在进程结束时把仍在运行的子 Agent 记为已停止，界面不再显示为进行中。
@@ -532,6 +597,9 @@ func (d *claudeStreamDecoder) consume(line []byte) {
 				d.partialThinking = false
 			case "tool_use":
 				block.Name = ToolDisplayName(block.Name)
+				if d.todoCall(sub, block.ID, block.Name, block.Input) {
+					continue
+				}
 				d.tools[block.ID] = block.Name
 				summary := summarizeToolUse(block.Name, block.Input)
 				if !d.emittedTools[block.ID] {
@@ -557,6 +625,9 @@ func (d *claudeStreamDecoder) consume(line []byte) {
 		case event.Event.Type == "content_block_start" && event.Event.ContentBlock.Type == "tool_use":
 			block := event.Event.ContentBlock
 			block.Name = ToolDisplayName(block.Name)
+			if d.todoCall(sub, block.ID, block.Name, block.Input) {
+				break
+			}
 			d.tools[block.ID] = block.Name
 			if !d.emittedTools[block.ID] {
 				d.emittedTools[block.ID] = true
@@ -567,6 +638,9 @@ func (d *claudeStreamDecoder) consume(line []byte) {
 		toolID := event.ToolUseID
 		if index := strings.Index(toolID, "-heartbeat-"); index > 0 {
 			toolID = toolID[:index]
+		}
+		if _, todo := d.todoCalls[toolID]; todo {
+			break
 		}
 		tool := event.ToolName
 		if tool == "" {
@@ -591,6 +665,13 @@ func (d *claudeStreamDecoder) consume(line []byte) {
 	case "user":
 		for _, block := range event.messageContent() {
 			if block.Type != "tool_result" {
+				continue
+			}
+			if call, todo := d.todoCalls[block.ToolUseID]; todo {
+				delete(d.todoCalls, block.ToolUseID)
+				if progress, ok := claudeTodoProgress(call.name, call.input, summarizeToolResult(block.Content)); ok && !block.IsError {
+					emit(progress)
+				}
 				continue
 			}
 			detail := SafeToolEvidence(summarizeToolResult(block.Content))
@@ -808,6 +889,10 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 		return AgentResponse{}, errors.New("workspace and valid UUID session are required")
 	}
 	ctx = withProcessEnvironment(ctx, claudeCacheEnvironment())
+	if r.Gateway == nil {
+		// Milo 任务用 Milo 自己的共享记忆，Claude Code 自带的自动记忆关掉（推理服务器上仍用按用户托管的记忆目录）。
+		ctx = withProcessEnvironment(ctx, modelProcessEnvironment{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"})
+	}
 	binary := a.Binary
 	if binary == "" {
 		binary = "claude"
@@ -816,7 +901,17 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 	if runner == nil {
 		runner = OSProcessRunner{}
 	}
-	toolArgs, cwd, err := claudeToolArgs(r)
+	var progressURL string
+	if r.Progress != nil || len(r.MiloTools) > 0 {
+		// 这一轮接入 Milo 的进度工具和共享记忆等工具：Agent 开始或做完一项时调一次，不用读写整份 task.json。
+		server, serverErr := startMiloToolServer(ctx, r.SessionID, nil, r.Progress, r.MiloTools...)
+		if serverErr != nil {
+			return AgentResponse{}, serverErr
+		}
+		defer server.Close()
+		progressURL = server.URL
+	}
+	toolArgs, cwd, err := claudeToolArgs(r, progressURL)
 	if err != nil {
 		return AgentResponse{}, err
 	}

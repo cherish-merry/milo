@@ -41,6 +41,8 @@ export const taskAPI = {
   setEffort: (id: string, effort: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_effort', effort }),
   // 确认计划与继续执行会启动执行，工作空间任务需要本机同源标记。
   approvePlan: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'approve_plan' }, undefined, true),
+  // 删掉交付物的一个旧版本（最新版不能删），返回任务快照。
+  deleteVersion: (id: string, artifactID: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'delete_version', artifact_id: artifactID }),
   skipStep: (id: string, nodeID: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'skip_step', node_id: nodeID }),
   answerGate: (id: string, nodeID: string, decision: GateDecision, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'answer_gate', node_id: nodeID, decision }, undefined, true),
   resume: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'resume' }, undefined, true),

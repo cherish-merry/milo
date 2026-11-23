@@ -50,9 +50,11 @@ const (
 	// 旧文档的外部引用：有 URL 时等同链接，没有时只是文字说明。
 	OutputReference = "reference"
 
-	maxOutputVersions   = 10
-	maxTaskStoredBytes  = 24 << 20
-	maxLinkedOutputSize = 4 << 30
+	maxOutputVersions = 10
+	// 版本满了：用户删掉旧版本后提示随之清掉（见 DeleteOutputVersion）。
+	outputVersionLimitIssue = "版本数已达上限，删掉旧版本后下一轮再归档"
+	maxTaskStoredBytes      = 24 << 20
+	maxLinkedOutputSize     = 4 << 30
 )
 
 func taskOutputs(t *Task) []TaskOutput {
@@ -216,7 +218,7 @@ func (f *Store) publishTaskOutputs(t *Task, workspace string) bool {
 			continue
 		}
 		if len(versions) >= maxOutputVersions {
-			issues[output.ID] = "版本数已达上限，最新改动未归档"
+			issues[output.ID] = outputVersionLimitIssue
 			continue
 		}
 		artifact := TaskArtifact{ID: flow.NewUUID(), OutputID: output.ID, Name: filepath.Base(path), SHA256: hash, Size: int(file.Size), EvidenceID: "publish:" + output.ID + ":" + hash, CreatedAt: f.Now().UTC()}

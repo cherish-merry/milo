@@ -12,6 +12,9 @@
 .progress-graph-title { font-size: var(--milo-fs-sm); font-weight: 600; color: var(--milo-text-strong); overflow: hidden; text-overflow: ellipsis; }
 .progress-graph-meta { font-size: var(--milo-fs-xs); color: var(--milo-text-3); overflow: hidden; text-overflow: ellipsis; }
 .progress-graph-meta.is-stale { color: var(--milo-warning); }
+/* 地方不够时先省略后面的说明（子步骤、当前在做的那条），标题最多留 16 个字宽。 */
+.progress-graph-title { flex: 0 0 auto; max-width: 16em; }
+.progress-graph-meta { flex: 0 1 auto; min-width: 0; }
 .progress-graph-right { display: flex; align-items: center; gap: 8px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--milo-line); font-size: var(--milo-fs-xs); color: var(--milo-text-3); font-variant-numeric: tabular-nums; }
 /* 「结果」药丸：Radix 的 soft 变体，做完变绿；悬停或打开时变实心。 */
 .progress-graph-results { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border: 0; border-radius: var(--milo-r-pill); background: var(--milo-accent-soft); color: var(--milo-accent-text); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; transition: background-color var(--milo-motion-fast), color var(--milo-motion-fast); }
@@ -43,7 +46,7 @@
 .progress-graph .check { fill: none; stroke: var(--milo-on-accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .progress-graph .pnode.is-result.is-done .check { stroke: #fff; }
 .progress-graph .sub { font: 600 10px var(--milo-font-mono); fill: var(--milo-accent-text); }
-.progress-graph .lbl { font: 500 12px var(--milo-font); fill: var(--milo-text-2); }
+.progress-graph .lbl { font: 500 12px var(--milo-font); fill: var(--milo-text-2); paint-order: stroke; stroke: var(--milo-raised); stroke-width: 4px; stroke-linejoin: round; }
 .progress-graph .pnode.is-active .lbl, .progress-graph .pnode.is-wait .lbl { fill: var(--milo-text-strong); font-weight: 600; }
 .progress-graph .pnode.is-queued .lbl, .progress-graph .pnode.is-result .lbl { fill: var(--milo-text-4); }
 .progress-graph .pnode.is-result.is-done .lbl { fill: var(--milo-success); font-weight: 600; }
@@ -56,10 +59,27 @@
 .progress-graph .hit { fill: transparent; cursor: default; }
 .progress-graph .pnode.is-clickable .hit { cursor: pointer; }
 .progress-graph .pnode.is-clickable:hover .lbl { text-decoration: underline; text-underline-offset: 2px; }
+/* 推测在做的项（Agent 还没报，按顺序推测）：灰色虚线、不呼吸，Agent 一报就换成主色。 */
+.progress-graph .pnode.is-guess .node.is-active { fill: var(--milo-ink-50); stroke: var(--milo-ink-400); stroke-dasharray: 3 2; }
+.progress-graph .pnode.is-guess .halo { display: none; }
+.progress-graph .pnode.is-guess .track { stroke: var(--milo-ink-100); }
+.progress-graph .pnode.is-guess .arc { stroke: var(--milo-ink-400); }
+.progress-graph .pnode.is-guess .lbl { fill: var(--milo-text-2); font-weight: 500; }
+/* 待办都勾完、等 Agent 验收：环已满，不再呼吸。 */
+.progress-graph .pnode.is-review .halo { display: none; }
 @keyframes progress-graph-pulse { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(1.6); opacity: 0; } }
 
 /* 图下面一行说明：没悬停写当前那一项，悬停哪个节点换成哪个；固定占一行，不会盖住图。 */
 .progress-graph-caption { width: 0; min-width: 100%; margin: 2px 0 0; min-height: 18px; text-align: center; font-size: var(--milo-fs-xs); line-height: 18px; color: var(--milo-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 清单还没写出来时，浮层里列 Agent 自己的待办：勾掉的变淡，正在做的加粗。 */
+.progress-graph-todos { min-width: 260px; max-width: min(440px, 80vw); margin: 2px 0 4px; padding: 0; list-style: none; font-size: var(--milo-fs-sm); line-height: 1.5; }
+.progress-graph-todos li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; color: var(--milo-text-2); }
+.progress-graph-todos li::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--milo-ink-300); transform: translateY(-1px); }
+.progress-graph-todos li.is-in_progress { color: var(--milo-text-strong); font-weight: 600; }
+.progress-graph-todos li.is-in_progress::before { border-color: var(--milo-accent); background: var(--milo-accent-soft); }
+.progress-graph-todos li.is-completed { color: var(--milo-text-3); }
+.progress-graph-todos li.is-completed::before { border-color: var(--milo-accent); background: var(--milo-accent); }
 
 /* 「结果」打开时，同一个浮层换成交付物清单：只放文件，不放交代（用户 11-20：结果不放这么重的信息）。 */
 .progress-graph-body > div.is-results { width: min(380px, 90vw); padding: 8px; }

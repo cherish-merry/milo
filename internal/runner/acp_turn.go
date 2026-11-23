@@ -53,9 +53,10 @@ func runACPTurn(ctx context.Context, duplex DuplexProcessRunner, binary string, 
 	turn.stop = stop
 	finished := make(chan struct{})
 	go turn.watchCancel(ctx, finished)
-	if turn.request.QuestionHandler != nil {
-		// ACP 没有标准的提问请求：这一轮接入 Milo 的 AskUser 工具，用户停止或这一轮结束时撤回未回答的提问。
-		server, err := startAskToolServer(ctx, turn.request.SessionID, turn.request.QuestionHandler)
+	if turn.request.QuestionHandler != nil || turn.request.Progress != nil || len(turn.request.MiloTools) > 0 {
+		// ACP 没有标准的提问请求：这一轮接入 Milo 的 AskUser 工具，用户停止或这一轮结束时撤回未回答的提问；
+		// 同一个服务里还有更新进度的 UpdateProgress。
+		server, err := startMiloToolServer(ctx, turn.request.SessionID, turn.request.QuestionHandler, turn.request.Progress, turn.request.MiloTools...)
 		if err != nil {
 			return AgentResponse{}, err
 		}
@@ -592,6 +593,7 @@ func (t *acpTurn) update(raw json.RawMessage) {
 			RawOutput json.RawMessage `json:"rawOutput"`
 			Used      int             `json:"used"`
 			Size      int             `json:"size"`
+			Entries   json.RawMessage `json:"entries"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(raw, &params) != nil || (t.response.SessionID != "" && params.SessionID != t.response.SessionID) {
@@ -612,10 +614,23 @@ func (t *acpTurn) update(raw json.RawMessage) {
 		}
 		t.chunk.WriteString(content.Text)
 		t.streamChunk(update.Kind, content.Text)
+	case "plan":
+		// 标准的计划更新（Grok 每次写待办都会发）：整份清单，变成待办进度。
+		if progress, ok := acpPlanProgress(t.response.SessionID, update.Entries); ok && t.observe != nil {
+			t.observe(progress)
+		}
 	case "tool_call":
 		t.flushChunk()
 		t.streamedKind = ""
 		if update.ID == "" {
+			return
+		}
+		if isTodoTool(update.Title, update.ToolKind) {
+			// 写待办只是记账，不作为执行步骤：整份清单（DeepSeek）直接变成待办进度；
+			// 只改状态的局部更新（Grok）由随后的计划更新给出整份清单。不登记这次调用，它的结果也就不再显示。
+			if progress, ok := todoWriteProgress(t.response.SessionID, update.RawInput); ok && t.observe != nil {
+				t.observe(progress)
+			}
 			return
 		}
 		tool := t.tool(update.Title, update.ToolKind)
@@ -814,6 +829,15 @@ func (t *acpTurn) serverRequest(ctx context.Context, message acpRPC) error {
 			outcome = map[string]any{"outcome": "selected", "optionId": optionID}
 		}
 		_ = send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"outcome": outcome}})
+	}
+	if allow != "" && isMiloToolName(call.title+" "+params.ToolCall.Title, t.request.Progress != nil, t.request.MiloTools) && !t.closing {
+		// Milo 自己的工具（进度只改这个任务的清单，记忆只改这个用户自己的记忆），不用问用户。
+		cancel()
+		t.mu.Lock()
+		delete(t.pending, key)
+		t.mu.Unlock()
+		answer(allow)
+		return nil
 	}
 	if t.approve == nil || t.closing {
 		cancel()

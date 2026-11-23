@@ -65,8 +65,11 @@ type AutonomousEvent struct {
 	Session          string                `json:"session,omitempty"`
 	Progress         *runner.AgentProgress `json:"progress,omitempty"`
 	Proposal         *RunProposal          `json:"proposal,omitempty"`
-	// NodeID 是早期版本标记的成果（代码变更归属、Milo 调度的成果轮次），只为读旧记录保留。
+	// NodeID 是早期版本标记的成果（代码变更归属、Milo 调度的成果轮次），只为读旧记录保留；
+	// item_started 事件用它记下哪一项刚开始做（进度图据此算这一项的用时）。
 	NodeID string `json:"node_id,omitempty"`
+	// Todos 是 todos 事件里运行时自带待办的整份清单（见 runner/todos.go），进度图据此画清单项的子进度。
+	Todos []runner.TodoItem `json:"todos,omitempty"`
 	// Origin 标记自动化等非用户亲手发出的消息；CostUSD 记在每轮的结束事件上（运行器报告时）。
 	Origin  *EventOrigin `json:"origin,omitempty"`
 	CostUSD float64      `json:"cost_usd,omitempty"`

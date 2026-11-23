@@ -52,8 +52,8 @@ export function conversationText(text: string) {
     if (marker) { if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = ''; return line }
     if (fence || /^(?:\s|\{|\[|>)/.test(line)) return line
     // 只接受完整的肯定回执句；不按关键词猜测，避免吞掉失败、否定及恢复建议。
-    // 分隔符保留在原句中，未命中的正文逐字保留（包括英文句间空格）。
-    return line.split(/(?<=[。！？])/).filter(sentence => !/^(?:已将(?:状态|进度|计划|证据)保存到 `?task\.json`?。|已按测试环境、参考日韩推进，并把查询证据及后续计划保存到 task\.json。)$/.test(sentence)).join('')
+    // 分隔符保留在原句中，未命中的正文逐字保留（包括英文句间空格）。按句切分不用后行断言（旧 WebKit 解析不了）。
+    return (line.match(/[^。！？]*[。！？]|[^。！？]+$/g) ?? []).filter(sentence => !/^(?:已将(?:状态|进度|计划|证据)保存到 `?task\.json`?。|已按测试环境、参考日韩推进，并把查询证据及后续计划保存到 task\.json。)$/.test(sentence)).join('')
   }).join('\n')
 }
 

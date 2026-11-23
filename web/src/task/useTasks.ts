@@ -43,6 +43,7 @@ export function withLive(snapshot: TaskSnapshot | undefined, live: { id: string;
   const extra = pending.map(item => ({ seq: item.base + 1, time: item.time, kind: 'progress', progress: { Kind: item.kind === 'thinking_delta' ? 'thinking_delta' : 'text_delta', Tool: '', ToolUseID: '', Summary: item.text, Detail: '', IsError: false } }))
   return { ...snapshot, task: { ...snapshot.task, events: [...events, ...extra] } }
 }
+export const TASK_SNAPSHOT_EVENT = 'milo:task-snapshot'
 export function useTasks(locale: string) {
   const [tasks, setTasks] = useState<Task[]>([]), [id, setId] = useState(() => localStorage.getItem(selectedKey) || '')
   // error 是用户操作的失败，保留到下一次操作；pollError 是后台刷新的失败，下一次刷新成功即清除。
@@ -250,5 +251,11 @@ export function useTasks(locale: string) {
   // 别处已拿到最新快照（如回答离线提问）时直接采用；只认当前选中的任务。
   const view = useMemo(() => withLive(snapshot, live), [snapshot, live])
   const applySnapshot = (value: TaskSnapshot) => { if (mounted.current && value?.task?.id === selected.current) accept(value) }
+  // 结果列表里删了版本等就地操作拿到的新快照，经窗口事件交回来（结果列表散在多处，不必层层传回调）。
+  const applyLatest = useRef(applySnapshot); applyLatest.current = applySnapshot
+  useEffect(() => {
+    const onSnapshot = (event: Event) => applyLatest.current((event as CustomEvent<TaskSnapshot>).detail)
+    window.addEventListener(TASK_SNAPSHOT_EVENT, onSnapshot); return () => window.removeEventListener(TASK_SNAPSHOT_EVENT, onSnapshot)
+  }, [])
   return { applySnapshot, tasks, id, snapshot: view, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setFlow, setPermissionMode, setModel, setEffort, deleteWorkflow, approvePlan, resume, answerGate, skipStep, setCheck, dismissNewTask, startNewTask, saveAsFlow, draftFlow }
 }

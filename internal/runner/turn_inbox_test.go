@@ -134,7 +134,7 @@ func TestCodexSteersTheRunningTurnAndReportsUnreadMessages(t *testing.T) {
 			t.Fatalf("turn completion = %v", err)
 		}
 	}
-	response, _, err := invokeCodexPermission(context.Background(), scriptedDuplex{script: script, t: t}, "codex", t.TempDir(), "", "写周报", "", "", "", "", false, nil, nil, allowAll, inbox, nil)
+	response, _, err := invokeCodexPermission(context.Background(), scriptedDuplex{script: script, t: t}, "codex", t.TempDir(), "", "写周报", "", "", "", "", false, nil, nil, allowAll, inbox, nil, nil)
 	// m2 被拒、由调用方另行处理；m3 送进去了但这一轮没读到。
 	if err != nil || len(response.Unconsumed) != 1 || response.Unconsumed[0] != "m3" {
 		t.Fatalf("response = %+v, %v", response, err)

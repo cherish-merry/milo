@@ -24,6 +24,12 @@ func useCodexConfig(t *testing.T, config string, login map[string]string) {
 	}
 	t.Setenv("CODEX_HOME", home)
 	t.Setenv(testProviderKey, "")
+	stubLoginShell(t, login)
+}
+
+// stubLoginShell 替换登录 shell 的读取结果，并清掉前后的缓存。
+func stubLoginShell(t *testing.T, login map[string]string) {
+	t.Helper()
 	previous := loginShellVariable
 	loginShellVariable = func(_ context.Context, name string) (string, bool) {
 		value, ok := login[name]

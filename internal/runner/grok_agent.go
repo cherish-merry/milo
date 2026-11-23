@@ -168,6 +168,8 @@ func (a GrokAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentResp
 	if env := connection.environment(); env != nil {
 		ctx = withProcessEnvironment(ctx, env)
 	}
+	// Milo 任务用 Milo 自己的共享记忆，Grok 自带的跨会话记忆关掉。
+	ctx = withProcessEnvironment(ctx, modelProcessEnvironment{"GROK_MEMORY": "0"})
 	return runACPTurn(ctx, duplex, a.binary(), grokArgs(r.PermissionMode), turn)
 }
 

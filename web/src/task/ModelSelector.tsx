@@ -138,9 +138,10 @@ function LocalRuntimeEntry(props: LocalProps & { value: ModelChoice; lockNote: s
   const { ready, list, name } = useRuntimeModels(props)
   const active = !isServiceModel(value.model) && value.runtime === info.id
   // 第二行统一显示模型数；目录还没读到时显示中性的占位，不可用、读取失败时就地说明原因。
+  // CLI 自身配置改了服务地址时带上主机：一眼看出这个运行时的模型实际走哪家接口（例如 Claude Code 指到 DeepSeek）。
   const reason = locked ? lockNote : !ready ? runtimeReason(info, zh) : list.failed ? (zh ? '无法读取本地模型，进入后可刷新重试' : 'Could not read local models. Open to refresh.') : ''
   const env = !reason && list.missingEnv && list.models.some(model => unavailable(model, list.missingEnv)) ? missingEnvNote(list.missingEnv, zh) : ''
-  const detail = reason || (list.loading || !discovery ? loadingCount(zh) : [modelCount(list.models.length, zh), env].filter(Boolean).join(' · '))
+  const detail = reason || (list.loading || !discovery ? loadingCount(zh) : [modelCount(list.models.length, zh), list.nativeHost, env].filter(Boolean).join(' · '))
   const row = <RuntimeRow id={`${base}-detail`} icon={Monitor} title={`${name} · ${zh ? '本机' : 'local'}`} label={zh ? `${name}（本机）` : `${name} on this computer`} detail={detail} warning={(!locked && !ready) || list.failed || !!env} active={active} onOpen={() => open(info.id)} />
   // 只有 Milo 能替用户做的动作才给按钮：登录、安装、更新、取消、重试；“怎么装”这类说明在就绪卡里。
   const action = locked || ready ? null : runtimeRowAction(info, zh)
@@ -158,8 +159,8 @@ function LocalRuntimeModels(props: LocalProps & { value: ModelChoice; remembered
   const missing = active && !!value.model && !list.loading && !list.models.some(model => localSelected(value, info.id, model, list.defaultModel))
   // 每行都标出用哪条连接（本机配置或 Milo 自定义连接），各运行时一致，避免误以为同一份凭据。
   const custom = list.models.some(model => model.connection === 'custom')
-  // 自定义连接标出主机：同名模型可以在不同地址上各有一条连接。
-  const connectionLabel = (model: DiscoveredModel) => !model.connection ? undefined : model.connection === 'custom' ? [zh ? 'Milo 自定义连接' : 'Milo custom connection', model.connection_host].filter(Boolean).join(' · ') : (zh ? `本机 ${name} 配置` : `${name}'s own config`)
+  // 自定义连接标出主机：同名模型可以在不同地址上各有一条连接。本机配置改了服务地址时也标出主机，说明别名为什么解析成了别家的模型。
+  const connectionLabel = (model: DiscoveredModel) => !model.connection ? undefined : model.connection === 'custom' ? [zh ? 'Milo 自定义连接' : 'Milo custom connection', model.connection_host].filter(Boolean).join(' · ') : [zh ? `本机 ${name} 配置` : `${name}'s own config`, list.nativeHost].filter(Boolean).join(' · ')
   const rowNote = (model: DiscoveredModel) => connectionLabel(model)
   const fix = isWindows ? (zh ? '在系统环境变量里设置后重新打开 Milo' : 'Set it in the system environment variables, then reopen Milo') : (zh ? '把它写进 ~/.zshrc 等 shell 配置后点刷新' : 'Export it in your shell profile, such as ~/.zshrc, then refresh')
   const actions = locked ? undefined : <>

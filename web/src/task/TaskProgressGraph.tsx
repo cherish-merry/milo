@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Milestone, Task, TaskEvent } from './model'
 import { nodeResult, nodeStatus } from './TaskProgress'
-import { TaskOutputList } from './TaskArtifacts'
+import { artifactPreviewOpen, insideArtifactPreview, TaskOutputList } from './TaskArtifacts'
 import { fallbackName } from './ModelSelector'
 import './progress-graph.css'
 
@@ -11,9 +11,41 @@ import './progress-graph.css'
 // 悬停节点的说明写在图下面一行说明栏里，不用浮动提示，免得盖住图或盖到对话上；
 // 点「结果」药丸或「结果」节点，同一个浮层换成交付物清单，两者不会同时出现。
 // 进度由 Milo 从事件推算，不信 Agent 口述；交付物只从「结果」进。
+// Agent 用自带待办随做随勾时（todos 事件），每条开头的「[id]」说明它属于清单哪一项：只属于一项的算成那一项的子步骤，
+// 那一项还没标开始就当它在做，全勾完了显示「做完，待验收」；跨项和没标的只用来写“现在在做什么”。
+// 这一轮在跑却没有哪一项在做时（Agent 没报），按顺序推测第一个能开始的项在做，用灰色画，Agent 一报就换成真的。
 
 type NodeState = 'queued' | 'active' | 'done' | 'wait' | 'dropped'
-type Placed = { m: Milestone; x: number; y: number; state: NodeState }
+// inferred：todo 是从待办推出来的在做，guess 是按顺序推测的在做；review 是它的待办都勾完了、Agent 还没标完成。
+type Item = Milestone & { inferred?: 'todo' | 'guess'; review?: boolean }
+type Placed = { m: Item; x: number; y: number; state: NodeState }
+type Todo = { text: string; status: string; items: string[] }
+
+// 「[id]」「[a,b]」「【id】」：归属只认清单里有的 id（不分大小写）。像 id 列表的标注一律不显示：
+// Agent 有时先列待办、后写清单，那时还对不上，等清单写出来再按同一份待办算归属。
+const TODO_TAG = /^\s*[[【]([^\]】]{1,80})[\]】]\s*/
+const ID_LIST = /^[\w.-]+(\s*[,，、]\s*[\w.-]+)*$/
+function parseTodo(text: string, status: string, ids: Map<string, string>): Todo {
+  const match = text.match(TODO_TAG)
+  const items = match ? [...new Set(match[1].split(/[,，、\s]+/).map(id => ids.get(id.trim().toLowerCase())).filter((id): id is string => !!id))] : []
+  const hide = match && (items.length || ID_LIST.test(match[1].trim()))
+  return { text: hide ? text.slice(match[0].length) : text, status: status || 'pending', items }
+}
+
+// 这一轮的待办：最新一份，和每一项的待办第一次动起来的时间（那一项没标开始时，用它算用时）。
+function turnTodos(events: TaskEvent[], planIDs: string[]) {
+  const ids = new Map(planIDs.map(id => [id.toLowerCase(), id]))
+  const begin = events.reduce((last, event, index) => event.kind === 'started' ? index : last, -1)
+  let todos: Todo[] = []
+  const movedAt = new Map<string, number>()
+  for (const event of events.slice(begin + 1)) {
+    if (event.kind !== 'todos') continue
+    todos = (event.todos || []).map(todo => parseTodo(todo.text || '', todo.status, ids))
+    const at = timeOf(event)
+    for (const todo of todos) if (todo.items.length === 1 && todo.status !== 'pending' && at && !movedAt.has(todo.items[0])) movedAt.set(todo.items[0], at)
+  }
+  return { todos, movedAt }
+}
 
 const COL = 150, ROW = 64, X0 = 30, R = 12, RING = 18, LABEL_MAX = 12
 // 标签按 12px 字估宽：中日韩字占满一格，其余约六成。
@@ -41,6 +73,12 @@ const memberLine = (m: Milestone) => m.delegation ? `${m.delegation.name} · ${f
 
 // 按依赖算层：一项的层 = 它依赖的最深那项 + 1；同一层的项上下排开，标签都写在节点正下方。
 // 列距和左右留白按最长的标签算，名字不会被浮层边缘裁掉，也不会和隔壁列的名字挤在一起。
+// 跨好几列的连线（比如第一列的项直连「结果」）在经过的每一列里占一个空位、从空位穿过去，
+// 不再直直压过中间列的节点和名字；每列按连线来处的上下位置排序，少交叉。
+const RESULT = '\u0000result'
+type Point = { x: number; y: number }
+type Edge = { key: string; from: Placed; points: Point[] }
+
 function layout(plan: Milestone[]) {
   const ids = new Set(plan.map(m => m.id))
   const depth = new Map<string, number>()
@@ -56,20 +94,59 @@ function layout(plan: Milestone[]) {
   for (const m of plan) visit(m.id, new Set())
   const layers: Milestone[][] = []
   for (const m of plan) { const d = depth.get(m.id) || 0; (layers[d] ||= []).push(m) }
-  const rows = Math.max(1, ...layers.map(layer => layer.length))
+  const resultColumn = layers.length
+  const columnOf = (id: string) => id === RESULT ? resultColumn : depth.get(id) || 0
+  // 连线：依赖关系 + 没人依赖的项连到「结果」。
+  const links = [
+    ...plan.flatMap(m => [...new Set(m.depends_on || [])].filter(dep => ids.has(dep)).map(dep => ({ from: dep, to: m.id }))),
+    ...plan.filter(m => !plan.some(other => (other.depends_on || []).includes(m.id))).map(m => ({ from: m.id, to: RESULT })),
+  ]
+  // 每列的位置：真节点和跨列连线经过的空位。
+  const columns: string[][] = layers.map(layer => layer.map(m => m.id))
+  const preds = new Map<string, string[]>()
+  const chains = links.map((link, index) => {
+    const chain = [link.from]
+    for (let column = columnOf(link.from) + 1; column < columnOf(link.to); column++) {
+      const slot = `\u0000${index}:${column}`
+      columns[column].push(slot)
+      chain.push(slot)
+    }
+    chain.push(link.to)
+    for (let k = 1; k < chain.length; k++) { if (!preds.has(chain[k])) preds.set(chain[k], []); preds.get(chain[k])!.push(chain[k - 1]) }
+    return { link, chain }
+  })
+  // 从左往右排：每列按来处的平均高度排，没有来处的保持原顺序。
+  const offset = new Map<string, number>()
+  columns.forEach((column, c) => {
+    if (c > 0) {
+      const weight = (id: string, original: number) => {
+        const known = (preds.get(id) || []).filter(p => offset.has(p)).map(p => offset.get(p)!)
+        return known.length ? known.reduce((a, b) => a + b, 0) / known.length : original - (column.length - 1) / 2
+      }
+      const keyed = column.map((id, i) => ({ id, i, w: weight(id, i) }))
+      keyed.sort((a, b) => a.w - b.w || a.i - b.i)
+      columns[c] = column = keyed.map(item => item.id)
+    }
+    column.forEach((id, row) => offset.set(id, row - (column.length - 1) / 2))
+  })
+  const rows = Math.max(1, ...columns.map(column => column.length))
   // 上面只留节点和进度环的位置，下面多留一行标签；有派给成员的项再多留一行写谁在做。
   const height = 30 + (rows - 1) * ROW + 46 + (plan.some(m => m.delegation) ? 14 : 0)
   const mid = (height - (plan.some(m => m.delegation) ? 14 : 0)) / 2
   const widest = (layer: Milestone[] = []) => Math.max(RING * 2, ...layer.map(m => Math.max(labelWidth(shorten(nodeName(m), LABEL_MAX)), labelWidth(memberLine(m)) * 0.88)))
   const col = Math.max(COL, ...layers.map(layer => widest(layer) + 24))
   const x0 = Math.max(X0, widest(layers[0]) / 2 + 4)
+  const resultX = x0 + resultColumn * col
+  const point = (id: string): Point => id === RESULT ? { x: resultX, y: mid } : { x: x0 + columnOf(id) * col, y: mid + (offset.get(id) || 0) * ROW }
+  const slotPoint = (id: string, column: number): Point => ({ x: x0 + column * col, y: mid + (offset.get(id) || 0) * ROW })
   const placed = new Map<string, Placed>()
-  layers.forEach((layer, column) => layer.forEach((m, row) => {
-    const offset = row - (layer.length - 1) / 2
-    placed.set(m.id, { m, x: x0 + column * col, y: mid + offset * ROW, state: nodeState(m) })
+  for (const m of plan) placed.set(m.id, { m, ...point(m.id), state: nodeState(m) })
+  const edges: Edge[] = chains.map(({ link, chain }) => ({
+    key: `${link.from}->${link.to === RESULT ? 'result' : link.to}`,
+    from: placed.get(link.from)!,
+    points: chain.slice(1).map((id, k) => k < chain.length - 2 ? slotPoint(id, columnOf(link.from) + k + 1) : point(id)),
   }))
-  const resultX = x0 + layers.length * col
-  return { placed, layers, height, mid, resultX, width: resultX + X0 + 10 }
+  return { placed, edges, layers, height, mid, resultX, width: resultX + X0 + 10 }
 }
 
 function timeOf(event?: TaskEvent) { const value = event ? Date.parse(event.time) : NaN; return Number.isFinite(value) ? value : undefined }
@@ -83,9 +160,10 @@ function lastProgress(events: TaskEvent[]) {
   return undefined
 }
 
-// 某一项开始做的时间：Agent 把它标成 in_progress 时 Milo 记的 step 事件；没有就不显示用时。
+// 某一项开始做的时间：Agent 把它标成 in_progress 时 Milo 记的 item_started 事件（旧记录里是 step）；没有就不显示用时。
+const isStart = (event: TaskEvent) => (event.kind === 'item_started' || event.kind === 'step') && !!event.node_id
 function startedAt(events: TaskEvent[], nodeID: string) {
-  return timeOf([...events].reverse().find(event => event.kind === 'step' && event.node_id === nodeID))
+  return timeOf([...events].reverse().find(event => isStart(event) && event.node_id === nodeID))
 }
 
 function durationText(ms: number, zh: boolean) {
@@ -107,8 +185,31 @@ function agoText(ms: number, zh: boolean) {
 const terminal = ['completed', 'failed', 'stopped', 'cancelled', 'paused', 'blocked', 'interrupted']
 
 export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; active: boolean; zh: boolean; openTask?: (id: string) => void }) {
-  // 派给成员的项：子步骤取成员子任务自己的清单，节点下面写是谁在做。
-  const plan = useMemo(() => (task.plan || []).map(m => m.delegation?.steps && !m.steps ? { ...m, steps: m.delegation.steps } : m), [task.plan])
+  // 派给成员的项：子步骤取成员子任务自己的清单，节点下面写是谁在做。自己做的项：子步骤取标了它的待办。
+  const { plan, todos, movedAt } = useMemo(() => {
+    const base: Item[] = (task.plan || []).map(m => m.delegation?.steps && !m.steps ? { ...m, steps: m.delegation.steps } : m)
+    const { todos, movedAt } = turnTodos(task.events, base.map(m => m.id))
+    let items: Item[] = base.map(m => {
+      const own = todos.filter(todo => todo.items.length === 1 && todo.items[0] === m.id)
+      const status = nodeStatus(m)
+      if (!own.length || m.delegation || (status !== 'pending' && status !== 'in_progress')) return m
+      // 有标了这一项的待办就以待办为准：Agent 在 task.json 里写的 steps 常常只写一次、之后不更新（实测 Codex 一直停在 0/3）。
+      const done = own.filter(todo => todo.status === 'completed').length
+      const next: Item = { ...m, steps: { total: own.length, done } }
+      if (status === 'pending' && own.some(todo => todo.status !== 'pending')) { next.status = 'in_progress'; next.inferred = 'todo' }
+      if (nodeStatus(next) === 'in_progress' && done === own.length) next.review = true
+      return next
+    })
+    // Agent 没报：这一轮在跑、清单已定、没有哪一项在做也没有在等人，就推测第一个依赖都做完的项在做。
+    const busy = items.some(m => nodeStatus(m) === 'in_progress' || nodeStatus(m) === 'blocked' || memberRunning(m) || memberWaiting(m))
+    if (active && task.plan_state !== 'proposed' && !busy) {
+      const ids = new Set(items.map(m => m.id))
+      const finished = new Set(items.filter(m => ['completed', 'not_applicable'].includes(nodeStatus(m))).map(m => m.id))
+      const index = items.findIndex(m => nodeStatus(m) === 'pending' && !m.delegation && (m.depends_on || []).every(dep => finished.has(dep) || !ids.has(dep)))
+      if (index >= 0) items = items.map((m, i) => i === index ? { ...m, status: 'in_progress', inferred: 'guess' } : m)
+    }
+    return { plan: items, todos, movedAt }
+  }, [task.plan, task.events, task.plan_state, active])
   const graph = useMemo(() => layout(plan), [plan])
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -128,7 +229,7 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
   // 鼠标移出后留 200ms 宽限再收起，经过边缘时不会闪一下。
   const leaveTimer = useRef<number | undefined>(undefined)
   const enter = () => { window.clearTimeout(leaveTimer.current); setHovered(true) }
-  const leave = () => { window.clearTimeout(leaveTimer.current); leaveTimer.current = window.setTimeout(() => { setHovered(false); setTip(undefined) }, 200) }
+  const leave = () => { window.clearTimeout(leaveTimer.current); leaveTimer.current = window.setTimeout(() => { if (artifactPreviewOpen()) return; setHovered(false); setTip(undefined) }, 200) }
   const collapse = () => { window.clearTimeout(leaveTimer.current); setPinned(false); setHovered(false); setTip(undefined) }
   useEffect(() => () => window.clearTimeout(leaveTimer.current), [])
   const open = pinned || hovered
@@ -137,7 +238,7 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
   // 展开着的时候：点外面或按 Esc 收起；Esc 顺带把焦点从岛上拿走，不留焦点框。
   useEffect(() => {
     if (!open) return
-    const close = (event: MouseEvent) => { if (!card.current?.contains(event.target as Node)) collapse() }
+    const close = (event: MouseEvent) => { if (!card.current?.contains(event.target as Node) && !insideArtifactPreview(event.target)) collapse() }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { collapse(); (document.activeElement as HTMLElement | null)?.blur?.() } }
     document.addEventListener('mousedown', close)
     document.addEventListener('keydown', escape)
@@ -161,19 +262,25 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
   const quiet = active && progressAt ? now - progressAt : 0
   // 预计一项要多久：本任务里已完成项从开始到下一项开始的平均间隔；没有可参考的按 5 分钟，最少 1 分钟。
   const expected = (() => {
-    const steps = task.events.filter(event => event.kind === 'step' && event.node_id).map(event => ({ id: event.node_id!, at: Date.parse(event.time) })).filter(step => Number.isFinite(step.at))
+    const steps = task.events.filter(isStart).map(event => ({ id: event.node_id!, at: Date.parse(event.time) })).filter(step => Number.isFinite(step.at))
     const spans = steps.map((step, index) => ({ id: step.id, span: (steps[index + 1]?.at ?? lastTerminal ?? NaN) - step.at })).filter(item => Number.isFinite(item.span) && item.span > 0 && nodeState(plan.find(m => m.id === item.id) || plan[0]) === 'done')
     const average = spans.length ? spans.reduce((sum, item) => sum + item.span, 0) / spans.length : 5 * 60000
     return Math.max(60000, average)
   })()
   // 在做的那一项的进度环：有子步骤按子步骤，没有就按用时估算，1 倍预计用时走到 63%，2 倍到 86%，封顶 92%。
+  // 一项开始的时间：Agent 标开始时 Milo 记的，没有就取它的待办第一次动起来的时间。
+  const begunAt = (id: string) => startedAt(task.events, id) ?? movedAt.get(id)
   const timeRing = (node: Placed) => {
-    const begun = (node.m.delegation ? Date.parse(node.m.delegation.started_at) || undefined : undefined) ?? startedAt(task.events, node.m.id) ?? started
+    const begun = (node.m.delegation ? Date.parse(node.m.delegation.started_at) || undefined : undefined) ?? begunAt(node.m.id) ?? started
     const spent = Math.max(0, now - (begun || now))
     return Math.min(0.92, 1 - Math.exp(-spent / expected))
   }
   const text = (cn: string, en: string) => zh ? cn : en
   const fraction = (m: Milestone) => m.steps && m.steps.total > 0 ? `${m.steps.done}/${m.steps.total}` : ''
+  // 现在在做的那条待办（不管标了哪项）：头部写它，让人知道具体在干什么。
+  const doing = active ? todos.find(todo => todo.status === 'in_progress') : undefined
+  const doingFor = (id: string) => todos.find(todo => todo.status === 'in_progress' && todo.items.length === 1 && todo.items[0] === id)
+  const todoDone = todos.filter(todo => todo.status === 'completed').length
 
   // 还没有清单（成员刚接活、清单还没写）：岛也要在，写在做 · 第几步 · 多久没动，不能让人以为没进度。
   const lastStart = task.events.reduce((last, event, index) => event.kind === 'started' ? index : last, -1)
@@ -185,15 +292,18 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
   if (!nodes.length) {
     // 没清单的任务只按状态说：在做 / 等你回答 / 停了 / 这一轮做完了 / 还没开始；步数是这一轮用了几次工具。
     title = active ? text('在做', 'Working') : (task.pending_questions || 0) > 0 ? text('等你回答', 'Waiting for your answer') : emptyStopped ? text('停了', 'Stopped') : steps ? text('做完了', 'Done') : text('还没开始', 'Not started')
-    meta = [active ? (steps ? text(`第 ${steps} 步`, `step ${steps}`) : text('还没列清单', 'no list yet')) : steps ? text(`共 ${steps} 步`, `${steps} steps`) : '', active && progressAt ? agoText(quiet, zh) : ''].filter(Boolean).join(' · ')
+    // 清单还没写，但 Agent 列了自己的待办：按待办报进度，写正在做的那条。
+    const progress = active && todos.length ? [`${todoDone}/${todos.length}`, doing ? shorten(doing.text, 28) : ''] : [active ? (steps ? text(`第 ${steps} 步`, `step ${steps}`) : text('还没列清单', 'no list yet')) : steps ? text(`共 ${steps} 步`, `${steps} steps`) : '']
+    meta = [...progress, active && progressAt ? agoText(quiet, zh) : ''].filter(Boolean).join(' · ')
     stale = active && quiet >= 60000
   }
   else if (task.plan_state === 'proposed') { title = text('等你确认清单', 'Waiting for you to confirm the list'); meta = text('在下面的输入框里点开始', 'Confirm in the composer below') }
   else if ((task.pending_questions || 0) > 0 || (task.pending_permissions || 0) > 0) { title = text('等你回答', 'Waiting for your answer'); meta = text('在下面的输入框里', 'In the composer below') }
   else if (running.length && (active || running.some(node => memberRunning(node.m)))) {
-    // 群主自己在做，或者成员在做：都算在做。成员做的那项写“谁 到 3/5”。
-    title = text(`在做：${running.map(node => nodeName(node.m)).join('、')}`, `Working on: ${running.map(node => nodeName(node.m)).join(', ')}`)
-    const parts = [running.length > 1 ? text(`${running.length} 项同时做`, `${running.length} in parallel`) : '', ...running.map(node => fraction(node.m) ? (running.length > 1 || node.m.delegation ? `${node.m.delegation ? node.m.delegation.name : shorten(nodeName(node.m), 6)} ${text('到', 'at')} ${fraction(node.m)}` : text(`${fraction(node.m)} 子步骤`, `${fraction(node.m)} steps`)) : ''), active && progressAt ? agoText(quiet, zh) : '']
+    // 群主自己在做，或者成员在做：都算在做。成员做的那项写“谁 到 3/5”。只是推测的（Agent 还没报）写“推测在做”。
+    const names = running.map(node => nodeName(node.m))
+    title = running.every(node => node.m.inferred === 'guess') ? text(`推测在做：${names.join('、')}`, `Probably working on: ${names.join(', ')}`) : text(`在做：${names.join('、')}`, `Working on: ${names.join(', ')}`)
+    const parts = [running.length > 1 ? text(`${running.length} 项同时做`, `${running.length} in parallel`) : '', ...running.map(node => node.m.review ? text('做完，待验收', 'done, checking') : fraction(node.m) ? (running.length > 1 || node.m.delegation ? `${node.m.delegation ? node.m.delegation.name : shorten(nodeName(node.m), 6)} ${text('到', 'at')} ${fraction(node.m)}` : text(`${fraction(node.m)} 子步骤`, `${fraction(node.m)} steps`)) : ''), doing ? shorten(doing.text, 28) : '', active && progressAt ? agoText(quiet, zh) : '']
     meta = parts.filter(Boolean).join(' · ')
     stale = active && quiet >= 60000
   } else if (active) { title = allDone ? text('收尾中', 'Wrapping up') : text('正在开始', 'Starting'); meta = progressAt ? agoText(quiet, zh) : ''; stale = quiet >= 60000 }
@@ -210,23 +320,30 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
   const tone = active || running.some(node => memberRunning(node.m)) ? 'active' : waiting.length || task.plan_state === 'proposed' || (task.pending_questions || 0) > 0 ? 'wait' : (nodes.length && allDone) || emptyDone ? 'done' : 'idle'
   const describe = (node: Placed) => {
     const name = nodeName(node.m), result = nodeResult(node.m.result), member = node.m.delegation
-    const begun = member ? (timeOf({ time: member.started_at } as TaskEvent) ?? startedAt(task.events, node.m.id)) : startedAt(task.events, node.m.id)
+    const begun = member ? (timeOf({ time: member.started_at } as TaskEvent) ?? begunAt(node.m.id)) : begunAt(node.m.id)
     const who = member ? [member.name] : []
-    if (node.state === 'active') return [name, ...who, fraction(node.m) ? text(`${fraction(node.m)} 子步骤`, `${fraction(node.m)} steps`) : '', member?.state === 'finished' ? text('做完了，等群主验收', 'done, awaiting the owner') : begun ? text(`在做 ${durationText(now - begun, zh)}`, `working ${durationText(now - begun, zh)}`) : text('在做', 'working'), member ? text('点开看它的过程', 'click to open its work') : ''].filter(Boolean).join(' · ')
+    if (node.state === 'active' && node.m.inferred === 'guess') return [name, text('Agent 还没标，按顺序推测在做这一项', 'not marked yet; inferred from the order')].join(' · ')
+    if (node.state === 'active') return [name, ...who, fraction(node.m) ? text(`${fraction(node.m)} 子步骤`, `${fraction(node.m)} steps`) : '', node.m.review ? text('做完了，待验收', 'done, being checked') : member?.state === 'finished' ? text('做完了，等群主验收', 'done, awaiting the owner') : begun ? text(`在做 ${durationText(now - begun, zh)}`, `working ${durationText(now - begun, zh)}`) : text('在做', 'working'), doingFor(node.m.id) ? shorten(doingFor(node.m.id)!.text, 40) : '', member ? text('点开看它的过程', 'click to open its work') : ''].filter(Boolean).join(' · ')
     if (node.state === 'done') return [name, ...who, result.delivered ? shorten(result.delivered, 60) : text('做好了', 'done')].join(' · ')
     if (node.state === 'wait') return [name, ...who, member && member.state !== 'waiting_user' ? text(`停了${member.reason ? `：${shorten(member.reason, 40)}` : ''}`, `stopped${member.reason ? `: ${shorten(member.reason, 40)}` : ''}`) : result.needsYou ? shorten(result.needsYou, 60) : text('等你', 'waiting for you'), member ? text('点开看它的过程', 'click to open its work') : ''].filter(Boolean).join(' · ')
     if (node.state === 'dropped') return `${name} · ${text('不做了', 'dropped')}`
     return `${name} · ${text('排队', 'queued')}${node.m.outcome ? ` · ${shorten(node.m.outcome, 60)}` : ''}`
   }
-  const edge = (from: Placed, x2: number, y2: number, key: string) => {
-    const x1 = from.x + (from.state === 'active' ? RING + 2 : R), xEnd = x2 - R, bend = Math.min(56, (xEnd - x1) / 2)
-    return <path key={key} className={`edge${from.state === 'done' ? ' is-done' : ''}`} d={`M${x1} ${from.y} C${x1 + bend} ${from.y} ${xEnd - bend} ${y2} ${xEnd} ${y2}`} />
+  // 连线逐段画平滑 S 形：起点在节点（或进度环）右边，经过空位时水平穿过，终点在目标节点左边。
+  const edge = ({ key, from, points }: { key: string; from: Placed; points: { x: number; y: number }[] }) => {
+    let x = from.x + (from.state === 'active' ? RING + 2 : R), y = from.y, d = `M${x} ${y}`
+    points.forEach((p, k) => {
+      const xEnd = k === points.length - 1 ? p.x - R : p.x, bend = Math.min(56, (xEnd - x) / 2)
+      d += ` C${x + bend} ${y} ${xEnd - bend} ${p.y} ${xEnd} ${p.y}`
+      x = xEnd; y = p.y
+    })
+    return <path key={key} className={`edge${from.state === 'done' ? ' is-done' : ''}`} d={d} />
   }
-  const sinks = nodes.filter(node => !nodes.some(other => (other.m.depends_on || []).includes(node.m.id)))
   const circumference = 2 * Math.PI * RING
   const resultTip = resultDone ? text(`结果 · ${outputs.length} 个交付物`, `Results · ${outputs.length} deliverables`) : text('结果 · 全部做完后点亮', 'Results · lights up when everything is done')
   // 没悬停时说明栏写当前最要紧的那一项，悬停哪个节点就换成哪个。
-  const caption = tip ?? (!nodes.length ? text('清单还没写出来，过程在下面', 'No list yet; the work is below') : running.length ? describe(running[0]) : waiting.length ? describe(waiting[0]) : allDone ? resultTip : nodes.find(node => node.state === 'queued') ? describe(nodes.find(node => node.state === 'queued')!) : '')
+  const caption = tip ?? (!nodes.length ? (todos.length ? text('清单还没写出来，这是 Agent 自己列的步骤', 'No list yet; these are the agent’s own steps') : text('清单还没写出来，过程在下面', 'No list yet; the work is below')) : running.length ? describe(running[0]) : waiting.length ? describe(waiting[0]) : allDone ? resultTip : nodes.find(node => node.state === 'queued') ? describe(nodes.find(node => node.state === 'queued')!) : '')
+  const todoList = !nodes.length && todos.length > 0
   const showingResults = view === 'results' && outputs.length > 0
   const openResults = () => { if (outputs.length) { setView('results'); setPinned(true) } }
   const toggle = () => { if (pinned) collapse(); else setPinned(true) }
@@ -248,15 +365,19 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
       </span>
     </div>
     <div className="progress-graph-body"><div className={showingResults ? 'is-results' : undefined}>
-    {showingResults ? <TaskOutputList task={task} outputs={outputs} zh={zh} /> : <>
+    {showingResults ? <TaskOutputList task={task} outputs={outputs} zh={zh} /> : todoList ? <>
+    <ol className="progress-graph-todos" aria-label={text('Agent 列的步骤', 'Agent’s steps')}>
+      {todos.map((todo, index) => <li key={index} className={`is-${todo.status}`}>{todo.text}</li>)}
+    </ol>
+    <p className="progress-graph-caption" aria-live="polite">{caption}</p>
+    </> : <>
     <svg viewBox={`0 0 ${graph.width} ${graph.height}`} style={{ '--graph-w': graph.width } as CSSProperties} preserveAspectRatio="xMidYMid meet" role="img" aria-label={text(`${done} / ${nodes.length} 项完成`, `${done} of ${nodes.length} done`)} onMouseLeave={() => setTip(undefined)}>
-      {nodes.flatMap(node => (node.m.depends_on || []).map(dep => graph.placed.get(dep)).filter((from): from is Placed => !!from).map(from => edge(from, node.x, node.y, `${from.m.id}->${node.m.id}`)))}
-      {sinks.map(node => edge(node, graph.resultX, graph.mid, `${node.m.id}->result`))}
+      {graph.edges.map(edge)}
       {nodes.map(node => {
         const steps = node.m.steps, counted = steps && steps.total > 0
         const ring = counted ? Math.max(0, Math.min(1, steps.done / steps.total)) : node.state === 'active' ? timeRing(node) : 0
         const member = node.m.delegation, child = member?.task_id && openTask ? member.task_id : ''
-        return <g key={node.m.id} className={`pnode is-${node.state}${child ? ' is-clickable' : ''}`} transform={`translate(${node.x} ${node.y})`} onMouseEnter={() => setTip(describe(node))} onMouseLeave={() => setTip(undefined)} onClick={child ? () => openTask!(child) : undefined} role={child ? 'link' : undefined} aria-label={child ? text(`打开 ${member!.name} 做「${nodeName(node.m)}」的过程`, `Open ${member!.name}'s work on “${nodeName(node.m)}”`) : undefined}>
+        return <g key={node.m.id} className={`pnode is-${node.state}${node.m.inferred === 'guess' ? ' is-guess' : ''}${node.m.review ? ' is-review' : ''}${child ? ' is-clickable' : ''}`} transform={`translate(${node.x} ${node.y})`} onMouseEnter={() => setTip(describe(node))} onMouseLeave={() => setTip(undefined)} onClick={child ? () => openTask!(child) : undefined} role={child ? 'link' : undefined} aria-label={child ? text(`打开 ${member!.name} 做「${nodeName(node.m)}」的过程`, `Open ${member!.name}'s work on “${nodeName(node.m)}”`) : undefined}>
           {node.state === 'active' && <circle className="halo" r={R} />}
           {node.state === 'active' && <><circle className="track" r={RING} /><circle className="arc" r={RING} strokeDasharray={`${circumference * Math.max(0.04, ring)} ${circumference}`} transform="rotate(-90)" /></>}
           <circle className={`node is-${node.state}`} r={R} />

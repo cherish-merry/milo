@@ -13,12 +13,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/milo-dev/milo/internal/executor"
 	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/memory"
 	"github.com/milo-dev/milo/internal/prompt"
 	"github.com/milo-dev/milo/internal/remoteturn"
 	"github.com/milo-dev/milo/internal/runner"
@@ -72,6 +74,8 @@ type Service struct {
 	DiscoverRuntimes func(context.Context) task.TaskProviders
 	modelSettings    *runner.ModelSettingsStore
 	DataDir          string
+	// Memory 是 Milo 自己的长期记忆（数据目录下 memory/），本机运行的四个运行时共用。
+	Memory *memory.Store
 	// features 是功能开关（见 feature_settings.go）。
 	features *featureStore
 	// BaseDir 是默认数据目录，自定义目录的指向记在这里（见 internal/datadir）；为空时与 DataDir 相同。
@@ -154,6 +158,7 @@ func NewWithAgent(dataDir, projectRoot string, agent runner.Agent) *Service {
 	agent = runner.WithAgentModelSettings(agent, settings)
 	service := &Service{modelSettings: settings, DataDir: dataDir, ProjectRoot: projectRoot, Agent: agent, Store: task.NewStore(dataDir), Now: time.Now, NewID: newUUID, active: map[string]bool{}, turns: &turnRegistry{jobs: map[string]context.CancelCauseFunc{}}, permissions: newPermissionRegistry(), auth: newAuthRegistry(), larkAuthCommand: runLarkAuthCommand}
 	service.changes = &changeHub{}
+	service.Memory = &memory.Store{Dir: filepath.Join(dataDir, "memory")}
 	service.Store.Changed = service.taskChanged
 	service.features = newFeatureStore(dataDir)
 	service.onboarding = newOnboardingStore(dataDir)
@@ -223,6 +228,7 @@ func (s *Service) Handler() http.Handler {
 	s.registerFlowTransfer(mux)
 	s.registerMiloHub(mux)
 	s.registerSkills(mux)
+	s.registerMemory(mux)
 	s.registerDataDirSettings(mux)
 	s.registerFeatureSettings(mux)
 	s.registerOnboardingSettings(mux)

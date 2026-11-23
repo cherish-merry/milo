@@ -283,7 +283,7 @@ func codexQuestionTurn(t *testing.T, ask ProviderQuestionHandler, body func(feed
 		_ = feed(`{"id":3,"result":{"turn":{"id":"tu"}}}`)
 		body(feed, next, idle)
 	}
-	response, _, err := invokeCodexPermission(context.Background(), questionDuplex{script: script, t: t}, "codex", t.TempDir(), "", "写周报", "", "", "", "", false, nil, nil, allowAll, &TurnInbox{}, ask)
+	response, _, err := invokeCodexPermission(context.Background(), questionDuplex{script: script, t: t}, "codex", t.TempDir(), "", "写周报", "", "", "", "", false, nil, nil, allowAll, &TurnInbox{}, ask, nil)
 	return response, err
 }
 

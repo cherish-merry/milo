@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -154,20 +156,26 @@ func runServer(opts serverOptions, out io.Writer) error {
 		return err
 	}
 	// 同一数据目录只允许一个后端：多个进程会互相覆盖任务快照，且只看得到本进程的活动回合。
-	release, running, err := claimInstance(dataDir)
+	release, owner, err := claimInstance(dataDir)
 	if err != nil {
 		return err
 	}
 	if release == nil {
 		if !opts.singleInstance {
-			return fmt.Errorf("data directory %s is already used by another Milo backend (port %d); stop it or choose a different -data", dataDir, running)
+			return fmt.Errorf("data directory %s is already used by another Milo backend (port %d); stop it or choose a different -data", dataDir, owner.Port)
 		}
-		// Another instance owns the data directory; show its window instead.
-		fmt.Fprintf(out, "Milo is already running on http://127.0.0.1:%d\n", running)
-		if opts.openBrowser && running > 0 {
-			openInterface(running)
+		// 另一个实例占着数据目录。它带界面就把窗口交给它；探测不到它时也照旧交过去，
+		// 不因为一次探测失败拒绝启动。
+		if served, probeErr := owner.servesInterface(); probeErr != nil || served {
+			fmt.Fprintf(out, "Milo is already running on http://127.0.0.1:%d\n", owner.Port)
+			if opts.openBrowser && owner.Port > 0 {
+				openInterface(owner.Port)
+			}
+			return nil
 		}
-		return nil
+		// 占着目录的是没编入前端的后端（开发用的 milo serve）。交过去只会得到一个 404 页，
+		// 所以改为复用它：界面由本进程自带的前端提供，接口原样转发，任务和设置都还是它的。
+		return runInterfaceFront(opts, dataDir, owner, out)
 	}
 	defer release()
 	service := server.New(dataDir, projectRoot)
@@ -239,9 +247,6 @@ func runServer(opts serverOptions, out io.Writer) error {
 	if opts.openBrowser {
 		openInterface(port)
 	}
-	signals := make(chan os.Signal, 2)
-	signal.Notify(signals, platform.TermSignals()...)
-	defer signal.Stop(signals)
 	// 先停掉进行中的回合（结束其进程组并记录停止），再关 HTTP；否则 Agent 子进程会脱离后端继续运行。
 	stop := func() error {
 		if left := service.StopActiveTurns(10 * time.Second); left > 0 {
@@ -253,6 +258,16 @@ func runServer(opts serverOptions, out io.Writer) error {
 		defer cancel()
 		return server.Shutdown(ctx)
 	}
+	return serveUntilStopped(serverDone, nil, stop, service.ActiveTaskCount, out)
+}
+
+// serveUntilStopped 等服务自行结束、收到进程内的退出请求或终止信号，然后用 stop 收尾。
+// activeTasks 不为 nil 时，有活动任务期间忽略 SIGTERM（Ctrl+C 不受影响）；
+// until 不为 nil 时，它关闭也触发收尾（界面入口所转发的后端退出了）。
+func serveUntilStopped(serverDone <-chan error, until <-chan struct{}, stop func() error, activeTasks func() int, out io.Writer) error {
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, platform.TermSignals()...)
+	defer signal.Stop(signals)
 	for {
 		select {
 		case err := <-serverDone:
@@ -260,21 +275,99 @@ func runServer(opts serverOptions, out io.Writer) error {
 				return nil
 			}
 			return err
+		case <-until:
+			until = nil
+			if err := stop(); err != nil {
+				return err
+			}
 		case <-shutdownRequests:
 			if err := stop(); err != nil {
 				return err
 			}
 		case received := <-signals:
-			activeTasks := service.ActiveTaskCount()
-			if ignoreTermination(received, activeTasks) {
-				fmt.Fprintf(out, "Ignored SIGTERM while %d task(s) are active; stop them first or use Ctrl+C.\n", activeTasks)
-				continue
+			if activeTasks != nil {
+				if active := activeTasks(); ignoreTermination(received, active) {
+					fmt.Fprintf(out, "Ignored SIGTERM while %d task(s) are active; stop them first or use Ctrl+C.\n", active)
+					continue
+				}
 			}
 			if err := stop(); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+// runInterfaceFront 让没有界面的后端也能在桌面窗口里用：本进程不接管数据目录，只在自己的端口上
+// 用自带的前端出界面，接口转发给占着目录的那个后端。它退出后这里跟着结束，窗口回到加载页说明原因。
+func runInterfaceFront(opts serverOptions, dataDir string, owner instance, out io.Writer) error {
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", opts.port))
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
+	// 外壳从这一行取第一个地址作为窗口地址，所以本进程的端口在前。
+	fmt.Fprintf(out, "Milo interface listening on http://127.0.0.1:%d, forwarding requests to the backend on http://127.0.0.1:%d (pid %d)\n", port, owner.Port, owner.PID)
+	server := &http.Server{Handler: interfaceFront(owner), ReadHeaderTimeout: 10 * time.Second}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(listener) }()
+	if opts.openBrowser {
+		openInterface(port)
+	}
+	gone := watchInstance(dataDir, owner, func() {
+		// 这一行会出现在窗口的「本地服务已停止」页上，说明为什么要重新打开。
+		fmt.Fprintf(out, "Milo: 正在使用的后端 http://127.0.0.1:%d（进程 %d）已退出，这个窗口没有后端可用了；重新打开 Milo 即可\n", owner.Port, owner.PID)
+	})
+	stop := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return server.Shutdown(ctx)
+	}
+	return serveUntilStopped(serverDone, gone, stop, nil, out)
+}
+
+// interfaceFront 把接口转发给 owner，其余路径交给自带的前端，和 rootHandler 的划分一致。
+func interfaceFront(owner instance) http.Handler {
+	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", owner.Port)}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target)
+			// 后端按 Host 校验同源、拒绝带转发头的请求（见 server.localWorkspaceRequest）：
+			// 保留浏览器发来的 Host，并且不调用 SetXForwarded。
+			r.Out.Host = r.In.Host
+		},
+		// 任务事件是 SSE，逐条刷给浏览器。
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			http.Error(w, "backend unavailable: "+err.Error(), http.StatusBadGateway)
+		},
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/api/", proxy)
+	mux.Handle("/healthz", proxy)
+	mux.Handle("/", webui.Handler())
+	return mux
+}
+
+// instanceWatchInterval 是界面入口确认所转发的后端还在的间隔。
+var instanceWatchInterval = time.Second
+
+// watchInstance 定期确认 owner 还占着数据目录（进程存活且 client.json 仍指向它）；不在了就调用
+// gone 并关闭返回的通道。后端重启会换进程号，也算一次退出，由下一次打开 Milo 重新接上。
+func watchInstance(dataDir string, owner instance, gone func()) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			time.Sleep(instanceWatchInterval)
+			if current := readInstance(dataDir); current.PID != owner.PID || current.Port != owner.Port {
+				gone()
+				return
+			}
+		}
+	}()
+	return done
 }
 
 // rootHandler keeps the API on its own prefixes and lets the bundled interface

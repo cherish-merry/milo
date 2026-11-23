@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -224,17 +225,23 @@ func appleScriptString(text string) string {
 func instanceLockPath(dataDir string) string  { return filepath.Join(dataDir, "client.lock") }
 func instanceStatePath(dataDir string) string { return filepath.Join(dataDir, "client.json") }
 
+// instance is what the owner of a data directory publishes in client.json.
+type instance struct {
+	PID  int `json:"pid"`
+	Port int `json:"port"`
+}
+
 // claimInstance returns a release function when this process may own the data
-// directory, or the port of the instance that already owns it.
-func claimInstance(dataDir string) (func(), int, error) {
+// directory, or the instance that already owns it.
+func claimInstance(dataDir string) (func(), instance, error) {
 	file, err := platform.OpenLockFile(instanceLockPath(dataDir), 0o600)
 	if err != nil {
-		return nil, 0, err
+		return nil, instance{}, err
 	}
 	if err := platform.Lock(file, true, false); err != nil {
 		file.Close()
-		port, err := waitForInstancePort(dataDir)
-		return nil, port, err
+		owner, err := waitForInstance(dataDir)
+		return nil, owner, err
 	}
 	// An owner killed before cleaning up leaves its old port behind; drop it so
 	// a second launch waits for this instance's port instead of a dead one.
@@ -242,47 +249,68 @@ func claimInstance(dataDir string) (func(), int, error) {
 	return func() {
 		platform.Unlock(file)
 		file.Close()
-	}, 0, nil
+	}, instance{}, nil
 }
 
 func publishInstance(dataDir string, port int) error {
-	body, err := json.Marshal(map[string]int{"pid": os.Getpid(), "port": port})
+	body, err := json.Marshal(instance{PID: os.Getpid(), Port: port})
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(instanceStatePath(dataDir), body, 0o600)
 }
 
-// waitForInstancePort gives an owner that holds the lock but is still starting
-// a moment to publish its port, instead of reporting port 0 to the caller.
-func waitForInstancePort(dataDir string) (int, error) {
+// waitForInstance gives an owner that holds the lock but is still starting a
+// moment to publish its port, instead of reporting port 0 to the caller.
+func waitForInstance(dataDir string) (instance, error) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		if port := readInstancePort(dataDir); port > 0 {
-			return port, nil
+		if owner := readInstance(dataDir); owner.Port > 0 {
+			return owner, nil
 		}
 		if time.Now().After(deadline) {
-			return 0, fmt.Errorf("another Milo instance holds %s but has not reported its port; wait for it to finish starting or quit it, then try again", dataDir)
+			return instance{}, fmt.Errorf("another Milo instance holds %s but has not reported its port; wait for it to finish starting or quit it, then try again", dataDir)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
-func readInstancePort(dataDir string) int {
+func readInstance(dataDir string) instance {
 	body, err := os.ReadFile(instanceStatePath(dataDir))
 	if err != nil {
-		return 0
+		return instance{}
 	}
-	var state struct {
-		PID  int `json:"pid"`
-		Port int `json:"port"`
-	}
-	if err := json.Unmarshal(body, &state); err != nil {
-		return 0
+	var owner instance
+	if err := json.Unmarshal(body, &owner); err != nil {
+		return instance{}
 	}
 	// A state file whose writer is gone describes a server that no longer exists.
-	if state.PID > 0 && !platform.ProcessAlive(state.PID) {
-		return 0
+	if owner.PID > 0 && !platform.ProcessAlive(owner.PID) {
+		return instance{}
 	}
-	return state.Port
+	return owner
+}
+
+// servesInterface 探测占着数据目录的实例在 "/" 上是否给出内置界面：带界面的后端回 200 的 HTML，
+// 没编入前端的开发后端（milo serve）回 404。探测不到对方（没在监听、超时）时返回错误，
+// 调用方照旧把窗口交给它，不因为一次探测失败就拒绝启动。
+func (owner instance) servesInterface() (bool, error) {
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", owner.Port), nil)
+	if err != nil {
+		return false, err
+	}
+	request.Header.Set("Accept", "text/html")
+	response, err := client.Do(request)
+	if err != nil {
+		return false, err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	return response.StatusCode == http.StatusOK && strings.HasPrefix(response.Header.Get("Content-Type"), "text/html"), nil
 }

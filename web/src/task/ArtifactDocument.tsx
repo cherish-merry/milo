@@ -1,5 +1,5 @@
 import Markdown, { type Components } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import remarkGfm from '../remarkGfmSafe'
 import { externalLink } from '../externalLink'
 
 // 产物正文由 agent 生成：不加载远程图片（只显示替代文本），链接仅放行绝对 http(s) 地址并在新标签页打开。

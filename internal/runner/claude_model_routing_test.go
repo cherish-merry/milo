@@ -121,3 +121,61 @@ func TestClaudeDiscoveryKeepsCustomModelWhenNativeFails(t *testing.T) {
 		t.Fatalf("native failure error = %v", err)
 	}
 }
+
+// 第三方地址下 Claude Code 把几个别名都解析成同一个覆盖模型（Windows 实机：opus、sonnet 和 ANTHROPIC_MODEL 都是 deepseek-flash[1m]），
+// 目录里同一个实际模型只列先出现的那一项；默认项保留。
+func TestClaudeDiscoveryListsEachResolvedModelOnce(t *testing.T) {
+	const response = `{"type":"control_response","response":{"request_id":"milo-model-discovery","subtype":"success","response":{"models":[` +
+		`{"value":"default","displayName":"Default (recommended)","resolvedModel":"deepseek-flash[1m]"},` +
+		`{"value":"opus","displayName":"deepseek-flash[1m]","resolvedModel":"deepseek-flash[1m]"},` +
+		`{"value":"claude-fable-5-2[1m]","displayName":"Fable","resolvedModel":"claude-fable-5-2"},` +
+		`{"value":"sonnet","displayName":"deepseek-flash[1m]","resolvedModel":"deepseek-flash[1m]"},` +
+		`{"value":"haiku","displayName":"deepseek-flash","resolvedModel":"deepseek-flash"},` +
+		`{"value":"deepseek-flash[1m]","displayName":"deepseek-flash[1m]","resolvedModel":"deepseek-flash[1m]"},` +
+		`{"value":"opus","displayName":"Opus again","resolvedModel":"claude-opus-5-5"}]}}}`
+	models, err := (ClaudeCodeAgent{Runner: effortCatalogRunner{lines: []string{response}}}).DiscoverModels(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []RuntimeModel{
+		{Value: "default", DisplayName: "Default (recommended)", ResolvedModel: "deepseek-flash[1m]", Connection: ConnectionNative},
+		{Value: "opus", DisplayName: "deepseek-flash[1m]", ResolvedModel: "deepseek-flash[1m]", Connection: ConnectionNative},
+		{Value: "claude-fable-5-2[1m]", DisplayName: "Fable", ResolvedModel: "claude-fable-5-2", Connection: ConnectionNative},
+		{Value: "haiku", DisplayName: "deepseek-flash", ResolvedModel: "deepseek-flash", Connection: ConnectionNative},
+	}
+	if !reflect.DeepEqual(models.Models, want) {
+		t.Fatalf("catalog = %+v", models.Models)
+	}
+}
+
+// 本机 Claude Code 配置经 ANTHROPIC_BASE_URL 指到别的接口时，目录带上那个主机；后端环境里没有就看登录 shell；都没有为空。
+func TestClaudeDiscoveryReportsNativeHost(t *testing.T) {
+	base := &claudeCatalogRunner{}
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	stubLoginShell(t, nil)
+	models, err := (ClaudeCodeAgent{Runner: base}).DiscoverModels(context.Background(), t.TempDir())
+	if err != nil || models.NativeHost != "" {
+		t.Fatalf("catalog without base URL = %+v, error = %v", models, err)
+	}
+
+	t.Setenv("ANTHROPIC_BASE_URL", " https://api.deepseek.com/anthropic ")
+	if models, err = (ClaudeCodeAgent{Runner: base}).DiscoverModels(context.Background(), t.TempDir()); err != nil || models.NativeHost != "api.deepseek.com" {
+		t.Fatalf("catalog with base URL = %+v, error = %v", models, err)
+	}
+	// 自定义连接的模型照常并进来，主机仍是本机配置的。
+	if models, err = customClaudeAgent(t, base, "glm-5").DiscoverModels(context.Background(), t.TempDir()); err != nil || models.NativeHost != "api.deepseek.com" || len(models.Models) != 3 {
+		t.Fatalf("catalog with custom connection = %+v, error = %v", models, err)
+	}
+
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	stubLoginShell(t, map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example.com/v1"})
+	if models, err = (ClaudeCodeAgent{Runner: base}).DiscoverModels(context.Background(), t.TempDir()); err != nil || models.NativeHost != "gateway.example.com" {
+		t.Fatalf("catalog with login-shell base URL = %+v, error = %v", models, err)
+	}
+
+	// 本机目录读不到时只剩自定义连接的模型，不标本机主机。
+	t.Setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
+	if models, err = customClaudeAgent(t, &claudeCatalogRunner{fail: true}, "glm-5").DiscoverModels(context.Background(), t.TempDir()); err != nil || models.NativeHost != "" {
+		t.Fatalf("catalog when native fails = %+v, error = %v", models, err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/milo-dev/milo/internal/memory"
 	"github.com/milo-dev/milo/internal/prompt"
 	"github.com/milo-dev/milo/internal/runner"
 )
@@ -42,6 +43,9 @@ type TaskRuntime struct {
 	// ShortMemory 非空且返回策略时，这个任务的会话按短记忆处理（见 ShortMemoryPolicy）：群聊的群主像人在群里一样，
 	// 只记最近几轮，更早的记录落在 history.md 里按需翻。
 	ShortMemory func(t *Task) *ShortMemoryPolicy
+	// Memory 是 Milo 自己的长期记忆（见 internal/memory）：非空时每个会话带上记忆索引，
+	// 并接入 Remember / Recall / Forget 工具；四个运行时共用同一份。
+	Memory *memory.Store
 }
 
 // LiveText 是还没落盘的流式正文或思考：落盘按 300ms 合并成一条事件（避免事件日志膨胀），
