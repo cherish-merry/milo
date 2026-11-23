@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,8 @@ type RuntimeModels struct {
 	DefaultModel string         `json:"default_model"`
 	// MissingEnv 是原生连接要求、但后端环境和登录 shell 里都没有的环境变量；这时走原生连接的模型无法运行。
 	MissingEnv string `json:"missing_env,omitempty"`
+	// NativeHost 是本机 CLI 配置经环境变量指向的服务主机（Claude Code 的 ANTHROPIC_BASE_URL）；没有改地址时为空。
+	NativeHost string `json:"native_host,omitempty"`
 }
 
 var ErrModelDiscovery = errors.New("local model discovery failed")
@@ -110,9 +113,23 @@ func (a ClaudeCodeAgent) DiscoverModels(ctx context.Context, workspace string) (
 	if result.Models == nil && len(custom) == 0 {
 		return RuntimeModels{}, ErrModelDiscovery
 	}
+	if result.Models != nil {
+		result.NativeHost = nativeClaudeHost(ctx)
+	}
 	// 本机目录读不到时，自定义连接的模型仍然能用。
 	mergeCustomModels(&result, custom, claudeDefaultModel)
 	return result, nil
+}
+
+// nativeClaudeHost 是本机 Claude Code 配置实际指向的服务主机：ANTHROPIC_BASE_URL（后端环境或登录 shell）指到第三方
+// 接口（如 DeepSeek 的 Anthropic 兼容接口）时，目录里的别名会解析成那边的模型，界面标出主机才说得清模型为什么在这里。
+// 写在用户级 settings.json 的 env 里时读不到，返回空。
+func nativeClaudeHost(ctx context.Context) string {
+	raw := strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL"))
+	if raw == "" {
+		raw, _ = lookupLoginEnv(ctx, "ANTHROPIC_BASE_URL")
+	}
+	return connectionHost(strings.TrimSpace(raw))
 }
 
 // nativeModels 读本机 Claude Code 初始化响应里的模型目录；读不到时返回 nil。
@@ -162,20 +179,29 @@ func (a ClaudeCodeAgent) nativeModels(ctx context.Context, workspace, model stri
 		if response.RequestID != requestID || response.Subtype != "success" || len(response.Response.Models) == 0 || len(response.Response.Models) > 200 {
 			return ErrModelDiscovery
 		}
-		seen := map[string]bool{}
+		seen, listed := map[string]bool{}, map[string]bool{}
 		for _, item := range response.Response.Models {
-			value, name := strings.TrimSpace(item.Value), strings.TrimSpace(item.DisplayName)
-			if value == "" || !ValidTaskModel(value) || !ValidTaskModel(name) || !ValidTaskModel(item.ResolvedModel) {
+			value, name, resolved := strings.TrimSpace(item.Value), strings.TrimSpace(item.DisplayName), strings.TrimSpace(item.ResolvedModel)
+			if value == "" || !ValidTaskModel(value) || !ValidTaskModel(name) || !ValidTaskModel(resolved) {
 				return ErrModelDiscovery
 			}
 			if seen[value] {
 				continue
 			}
 			seen[value] = true
+			// 配了第三方地址（如 DeepSeek 的 Anthropic 兼容接口）时，Claude Code 把 opus/sonnet/haiku 这些别名都解析成
+			// 环境变量里覆盖的模型，几个别名常指向同一个模型，菜单里就会出现多行同名（界面按解析后的模型名显示）。
+			// 同一个实际模型只列先出现的那一项；默认项用 CLI 自己的名称，照常保留。
+			if resolved != "" && value != claudeDefaultModel {
+				if listed[resolved] {
+					continue
+				}
+				listed[resolved] = true
+			}
 			if name == "" {
 				name = value
 			}
-			model := RuntimeModel{Value: value, DisplayName: name, ResolvedModel: item.ResolvedModel, Connection: ConnectionNative}
+			model := RuntimeModel{Value: value, DisplayName: name, ResolvedModel: resolved, Connection: ConnectionNative}
 			if item.SupportsEffort {
 				model.Efforts = validEfforts(item.SupportedEffortLevels)
 			}

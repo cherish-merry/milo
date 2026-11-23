@@ -632,6 +632,8 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		Decision string  `json:"decision,omitempty"`
 		// Update 随 draft_flow：true 时更新任务挂的参考 Flow，否则另存为新 Flow。
 		Update bool `json:"update,omitempty"`
+		// ArtifactID 随 delete_version：要删的交付物旧版本。
+		ArtifactID string `json:"artifact_id,omitempty"`
 	}
 	if err := decodeChatJSON(r, &input); err != nil {
 		writeError(w, 400, err)
@@ -854,6 +856,23 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"deleted": true})
+		return
+	case "delete_version":
+		removed, err := t.DeleteOutputVersion(input.ArtifactID)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, task.ErrVersionNotFound) {
+				status = http.StatusNotFound
+			}
+			writeError(w, status, err)
+			return
+		}
+		if err = s.Store.SaveTask(t); err != nil {
+			writeError(w, 500, err)
+			return
+		}
+		s.Store.PruneArtifactFiles(t, removed)
+		writeJSON(w, 200, map[string]any{"task": task.TaskProjection(t), "active": false})
 		return
 	case "duplicate":
 		copy, e := s.Store.CreateTaskInWorkspace(t.Goal, t.EffectiveRuntime(), t.Workspace)

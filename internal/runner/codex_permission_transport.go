@@ -23,7 +23,7 @@ type codexRPCMessage struct {
 
 // invokeCodexPermission uses Codex app-server's bidirectional JSON-RPC protocol.
 // Approval answers are one-shot only; imagePaths 由调用方写在工作区外的临时目录。
-func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, binary, workspace, session, prompt, model, effort, outputSchema, permissionMode string, resume bool, imagePaths []string, observe func(AgentProgress), approve ProviderPermissionHandler, inbox *TurnInbox, ask ProviderQuestionHandler) (AgentResponse, []byte, error) {
+func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, binary, workspace, session, prompt, model, effort, outputSchema, permissionMode string, resume bool, imagePaths []string, observe func(AgentProgress), approve ProviderPermissionHandler, inbox *TurnInbox, ask ProviderQuestionHandler, update ProgressHandler, tools ...MiloTool) (AgentResponse, []byte, error) {
 	if approve == nil {
 		return AgentResponse{}, nil, errors.New("permission handler is required")
 	}
@@ -370,6 +370,13 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 			}
 			return nil
 		}
+		if message.Method == "turn/plan/updated" && observe != nil {
+			// Codex 的计划（update_plan）：整份清单，变成待办进度（见 todos.go）。
+			if progress, ok := codexPlanProgress(response.SessionID, message.Params); ok {
+				observe(progress)
+			}
+			return nil
+		}
 		if message.Method == "thread/tokenUsage/updated" && observe != nil {
 			var p struct {
 				TokenUsage struct {
@@ -462,16 +469,18 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 		}
 		return nil
 	}
-	args := []string{"app-server", "--stdio"}
-	if ask != nil {
-		// 除了 Codex 自带的 requestUserInput（只在部分协作模式下可用），再接入 Milo 的 AskUser 工具，平时也能提问。
-		server, err := startAskToolServer(processCtx, session, ask)
+	// Milo 任务用 Milo 自己的共享记忆：Codex 自带的记忆既不读也不生成。
+	args := append(codexNativeMemoryOff(), "app-server", "--stdio")
+	if ask != nil || update != nil || len(tools) > 0 {
+		// 除了 Codex 自带的 requestUserInput（只在部分协作模式下可用），再接入 Milo 的 AskUser 工具，平时也能提问；
+		// 同一个服务里还有更新进度的 UpdateProgress。
+		server, err := startMiloToolServer(processCtx, session, ask, update, tools...)
 		if err != nil {
 			return response, nil, err
 		}
 		defer server.Close()
 		// -c 必须放在 app-server 之前：子命令自己带 -c 时，Codex 会丢掉子命令前的全部 -c（包括 developer_instructions 和自定义连接）。
-		args = append(codexAskToolArgs(server.URL), "app-server", "--stdio")
+		args = append(append(codexNativeMemoryOff(), codexAskToolArgs(server.URL)...), "app-server", "--stdio")
 	}
 	stderr, err := runner.RunDuplex(processCtx, binary, args, workspace, receive)
 	mu.Lock()
@@ -527,4 +536,9 @@ func codexPermissionSettings(mode string) (approvalPolicy, reviewer, sandbox str
 		// blocked by the runtime instead of being silently granted by Milo.
 		return "on-request", "auto_review", "workspace-write"
 	}
+}
+
+// codexNativeMemoryOff 是关掉 Codex 自带记忆的 -c 参数（必须放在子命令之前）。
+func codexNativeMemoryOff() []string {
+	return []string{"-c", "memories.use_memories=false", "-c", "memories.generate_memories=false"}
 }

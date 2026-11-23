@@ -6,6 +6,79 @@
     <meta name="theme-color" content="#f7f7f5" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Milo</title>
+    <script>
+      // 界面兜底：主脚本在旧浏览器内核上解析失败、启动时抛错、或迟迟没有画出内容时，在窗口里说明原因和日志位置，
+      // 不留一片空白。这段必须是最老的浏览器也能解析的写法（var、function、字符串拼接），因为它就是为那种情况准备的。
+      (function () {
+        var shown = false
+        // 主脚本跑起来后置真（src/main.tsx 调用 __miloStarted）：之后零星的错误事件不再触发兜底，只有顶层错误边界明确调用才显示。
+        var started = false
+        var zh = /^zh/i.test(navigator.language || '')
+        function rootEmpty() {
+          var root = document.getElementById('root')
+          return !root || root.childElementCount === 0
+        }
+        function button(label, onClick) {
+          var b = document.createElement('button')
+          b.type = 'button'
+          b.textContent = label
+          b.style.cssText = 'height:36px;padding:0 16px;border:1px solid rgba(16,16,28,.15);border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer'
+          b.onclick = onClick
+          return b
+        }
+        function show(detail) {
+          if (shown || !rootEmpty()) return
+          shown = true
+          var root = document.getElementById('root')
+          var text = (detail || '') + '\n\n' + navigator.userAgent
+          root.innerHTML = ''
+          var box = document.createElement('main')
+          box.setAttribute('role', 'alert')
+          box.style.cssText = 'box-sizing:border-box;max-width:36rem;margin:16vh auto 0;padding:0 24px;font:14px/1.6 -apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",system-ui,sans-serif;color:inherit'
+          var h = document.createElement('h1')
+          h.style.cssText = 'margin:0 0 8px;font-size:17px;font-weight:600'
+          h.textContent = zh ? '界面没能打开' : 'Milo could not open its interface'
+          var p = document.createElement('p')
+          p.style.cssText = 'margin:0 0 16px;opacity:.75'
+          p.textContent = zh
+            ? '本地服务在运行，但界面脚本没有跑起来。多半是系统自带的浏览器内核太旧：请先把系统更新到最新，再重新打开 Milo。下面的信息可以复制后反馈。'
+            : 'The local service is running, but the interface script did not start. This usually means the system’s built-in browser engine is too old: update the system, then reopen Milo. Copy the details below when reporting it.'
+          var pre = document.createElement('pre')
+          pre.style.cssText = 'box-sizing:border-box;max-height:40vh;margin:0;padding:12px;overflow:auto;border-radius:8px;background:rgba(16,16,28,.06);font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all'
+          pre.textContent = text
+          var row = document.createElement('div')
+          row.style.cssText = 'display:flex;gap:8px;margin-top:16px'
+          row.appendChild(button(zh ? '重新加载' : 'Reload', function () { location.reload() }))
+          row.appendChild(button(zh ? '复制详情' : 'Copy details', function () {
+            try { pre.focus(); var range = document.createRange(); range.selectNodeContents(pre); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); document.execCommand('copy') } catch (e) {}
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {})
+          }))
+          var hint = document.createElement('p')
+          hint.style.cssText = 'margin:16px 0 0;font-size:12px;opacity:.6'
+          hint.textContent = zh ? '本地服务的日志在数据目录下的 client.log（默认 ~/.milo，Windows 是 %USERPROFILE%\\.milo）。' : 'The local service log is client.log in the data directory (default ~/.milo; %USERPROFILE%\\.milo on Windows).'
+          box.appendChild(h); box.appendChild(p); box.appendChild(pre); box.appendChild(row); box.appendChild(hint)
+          root.appendChild(box)
+        }
+        function describe(event) {
+          var error = event && event.error
+          if (error && error.stack) return String(error.stack)
+          var where = event && event.filename ? ' (' + event.filename + ':' + event.lineno + ')' : ''
+          return String(event && event.message || error || 'unknown error') + where
+        }
+        window.__miloFatal = show
+        window.__miloStarted = function () { started = true }
+        // 主脚本解析失败、模块求值时抛错都会到这里（这时 started 还是假）；等一拍再看 #root 是不是还空着。
+        window.addEventListener('error', function (event) { if (started) return; var detail = describe(event); setTimeout(function () { show(detail) }, 300) })
+        window.addEventListener('unhandledrejection', function (event) {
+          if (started) return
+          var reason = event && event.reason
+          var detail = reason && reason.stack ? String(reason.stack) : String(reason)
+          setTimeout(function () { show(detail) }, 300)
+        })
+        // 什么错也没报、主脚本也一直没跑起来（被拦下、资源加载失败）：15 秒后同样给出提示。
+        setTimeout(function () { if (!started) show(zh ? '界面脚本在 15 秒内没有完成启动。' : 'The interface script did not start within 15 seconds.') }, 15000)
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

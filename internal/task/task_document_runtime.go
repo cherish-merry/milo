@@ -178,6 +178,14 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 			blocks = append(blocks, instructionBlock{name: name, key: key, text: text})
 		}
 	}
+	var memoryTools []runner.MiloTool
+	if rt.Memory != nil && usesMiloMemory(t) {
+		// 共享记忆：索引作为会话级说明（变了就随下一条消息补发），正文和读写走 Milo 的记忆工具。
+		if block, ok := memoryInstructionBlock(rt.Prompts, rt.Memory); ok {
+			blocks = append(blocks, block)
+		}
+		memoryTools = rt.Memory.Tools(memorySource(t))
+	}
 	texts := make([]string, len(blocks))
 	for i, block := range blocks {
 		texts[i] = block.text
@@ -311,7 +319,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	}()
 	// 提问记成执行步骤：等待回答时进行中，回答后完成（见 runner.ObserveQuestions）。
 	questionHandler, observe := runner.ObserveQuestions(rt.QuestionHandler, observer.observe, runner.ResolveLocale(rt.Locale) != "en")
-	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observe, PermissionHandler: rt.PermissionHandler, QuestionHandler: questionHandler, Tools: proxied, Inbox: turnInbox})
+	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observe, PermissionHandler: rt.PermissionHandler, QuestionHandler: questionHandler, Progress: rt.Store.taskProgressHandler(t), MiloTools: memoryTools, Tools: proxied, Inbox: turnInbox})
 	endDelivery()
 	close(done)
 	<-stopped

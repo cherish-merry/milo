@@ -6,7 +6,8 @@ import { request } from '../api'
 // connection_id、connection_host：自定义连接的模型走哪一条连接（修改时按 id 打开，主机用来区分同名模型）。
 export type DiscoveredModel = { value: string; display_name: string; resolved_model?: string; connection?: 'native' | 'custom'; connection_id?: string; connection_host?: string; efforts?: string[]; default_effort?: string }
 // missing_env：CLI 自身配置要求、但后端环境和登录 shell 里都没有的环境变量，这时走 native 连接的模型无法运行。
-type ModelList = { models: DiscoveredModel[]; default_model: string; missing_env?: string }
+// native_host：CLI 自身配置经环境变量指向的服务主机（如把 Claude Code 指到 DeepSeek 的兼容接口）；没改地址时没有。
+type ModelList = { models: DiscoveredModel[]; default_model: string; missing_env?: string; native_host?: string }
 
 // Claude Code、Codex、DeepSeek（dsh）和 Grok 都从本机 CLI 读取模型目录。
 export const discoversModels = (runtime: string) => runtime === 'claude-code' || runtime === 'codex' || runtime === 'deepseek' || runtime === 'grok'
@@ -97,7 +98,7 @@ export function useDiscoveredModels(runtime: string, target: DiscoveryScope = te
   useEffect(() => { if (active) ensure(key, runtime, { scope: target.scope, taskID, workspaceID }) }, [active, key, runtime, target.scope, taskID, workspaceID, entry])
   const current = active ? entry : undefined
   return {
-    models: current?.data?.models || [], defaultModel: current?.data?.default_model || '', missingEnv: current?.data?.missing_env || '',
+    models: current?.data?.models || [], defaultModel: current?.data?.default_model || '', missingEnv: current?.data?.missing_env || '', nativeHost: current?.data?.native_host || '',
     loading: active && (!current || (current.loading && !current.data)), failed: !!current?.failed && !current.loading,
     // 刷新：这个运行时在所有目录下的缓存都作废（登录、CLI 版本变化影响所有目录），当前目录立即重新读取。
     refresh: () => { invalidateDiscoveredModels(runtime); if (active) load(key, runtime, { scope: target.scope, taskID, workspaceID }) },

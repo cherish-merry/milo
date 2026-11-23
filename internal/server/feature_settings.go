@@ -9,12 +9,16 @@ import (
 	"sync"
 )
 
-// featureSettings 是功能开关（<data>/settings/features.json）。Outcomes 打开时新建任务使用成果模式（Beta）：
-// Agent 拆解成果计划、展示成果与交付检查、可挂参考 Flow；关闭（默认）时新建任务只做基础对话。
+// featureSettings 是功能开关（<data>/settings/features.json）。Outcomes 打开（默认）时新建任务使用成果模式（Beta）：
+// Agent 拆解成果计划、展示成果与交付检查、可挂参考 Flow；用户在设置里关掉后新建任务只做基础对话。
 // 开关只影响之后新建的任务，已有任务保持创建时的模式。
 type featureSettings struct {
 	Outcomes bool `json:"outcomes"`
 }
+
+// defaultFeatures 是没有设置文件、或文件里没写某一项时的取值。成果模式默认打开（2026-11-23）：
+// 从没动过开关的用户随之打开；明确关掉过的，文件里记着 false，保持关闭。
+func defaultFeatures() featureSettings { return featureSettings{Outcomes: true} }
 
 type featureStore struct {
 	mu     sync.Mutex
@@ -27,14 +31,18 @@ func newFeatureStore(dataDir string) *featureStore {
 	return &featureStore{path: filepath.Join(dataDir, "settings", "features.json")}
 }
 
-// Get 返回当前设置；文件不存在或损坏时按默认值（全部关闭）处理。
+// Get 返回当前设置；文件不存在或损坏时按默认值处理，文件里没写的项也取默认值。
 func (f *featureStore) Get() featureSettings {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.loaded {
-		f.value = featureSettings{}
+		f.value = defaultFeatures()
 		if b, err := os.ReadFile(f.path); err == nil {
-			_ = json.Unmarshal(b, &f.value)
+			// 在默认值上解码：没写的字段保持默认，明确写了 false 的才算关闭。
+			value := defaultFeatures()
+			if json.Unmarshal(b, &value) == nil {
+				f.value = value
+			}
 		}
 		f.loaded = true
 	}
@@ -64,7 +72,8 @@ func (s *Service) registerFeatureSettings(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, s.features.Get())
 	})
 	mux.HandleFunc("PUT /api/settings/features", func(w http.ResponseWriter, r *http.Request) {
-		var input featureSettings
+		// 请求里没写的项沿用默认值，不因为少传一个字段就把它关掉。
+		input := defaultFeatures()
 		if err := decodeChatJSON(r, &input); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return

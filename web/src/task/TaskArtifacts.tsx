@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, ExternalLink, FileText, FolderOpen, Link2, LoaderCircle, MonitorPlay, Package, SquareArrowOutUpRight, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ExternalLink, Eye, FileText, FolderOpen, History, Link2, LoaderCircle, MonitorPlay, Package, SquareArrowOutUpRight, Trash2, X } from 'lucide-react'
 import { API_URL, ApiError } from '../api'
 import { externalLink } from '../externalLink'
 import { taskAPI } from './api'
 import { ArtifactDocument, boundedText } from './ArtifactDocument'
 import type { Task, TaskArtifact, TaskOutput } from './model'
+import { TASK_SNAPSHOT_EVENT } from './useTasks'
 
 export function taskArtifactURL(taskID: string, artifactID: string) { return `${API_URL}/api/tasks/${encodeURIComponent(taskID)}/artifacts/${encodeURIComponent(artifactID)}` }
 // 过程里读过的图片：按工作目录内的路径预览，服务端只认位图。
@@ -16,6 +17,9 @@ export function taskArtifactDisplayName(artifact: TaskArtifact, outputs?: TaskOu
   const extension = artifact.name.match(/(\.[^.\/]+)$/)?.[1] || ''
   return extension && !title.toLocaleLowerCase().endsWith(extension.toLocaleLowerCase()) ? `${title}${extension}` : title
 }
+// 预览弹窗挂在 body 上：结果浮层的「点外面收起」「移开收起」「Esc 收起」都要把它当成自己的一部分，否则一点预览浮层就收起、预览跟着被卸掉。
+export function artifactPreviewOpen() { return !!document.querySelector('.task-artifact-modal-backdrop') }
+export function insideArtifactPreview(target: EventTarget | null) { return target instanceof Element && !!target.closest('.task-artifact-modal-backdrop') }
 export type TaskArtifactFormat = 'markdown' | 'pdf' | 'image' | 'text' | 'unsupported'
 export function taskArtifactFormat(name: string): TaskArtifactFormat {
   if (/\.(md|markdown)$/i.test(name)) return 'markdown'
@@ -86,22 +90,80 @@ function PdfPreview({ url, title, zh }: { url: string; title: string; zh: boolea
   return <iframe title={title} src={src} />
 }
 
-function ArtifactPreview({ taskID, artifact, displayName, zh, close, opener }: { taskID: string; artifact: TaskArtifact; displayName: string; zh: boolean; close: () => void; opener: ReturnType<typeof useArtifactOpener> }) {
+function ArtifactBody({ taskID, artifact, zh }: { taskID: string; artifact: TaskArtifact; zh: boolean }) {
   const url = taskArtifactURL(taskID, artifact.id), format = taskArtifactFormat(artifact.name)
+  return <>
+    {format === 'markdown' && <TextPreview key={`${url}:${artifact.sha256}`} url={url} zh={zh} markdown />}
+    {format === 'text' && <TextPreview key={`${url}:${artifact.sha256}`} url={url} zh={zh} />}
+    {format === 'pdf' && <PdfPreview key={`${url}:${artifact.sha256}`} url={url} title={artifact.name} zh={zh} />}
+    {format === 'image' && <img src={url} alt={artifact.name} />}
+    {format === 'unsupported' && <p role="status">{zh ? '此格式无法在这里预览，请用本机默认应用打开。' : 'This format cannot be previewed here. Open it with the default app.'}</p>}
+  </>
+}
+
+function versionTime(value: string, zh: boolean) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(zh ? 'zh-CN' : 'en', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+// 预览弹窗；交付物有多个版本时同一个弹窗里还有版本列表：每版可预览、用默认应用打开，旧版本可删（最新版就是交付物本身，不能删）。
+// versions 从旧到新；view 是正在预览的版本 ID，空表示在看列表。
+function ArtifactPreview({ taskID, artifact, versions, startInList, displayName, zh, close, opener }: { taskID: string; artifact: TaskArtifact; versions?: TaskArtifact[]; startInList?: boolean; displayName: string; zh: boolean; close: () => void; opener: ReturnType<typeof useArtifactOpener> }) {
+  const [view, setView] = useState(startInList ? '' : artifact.id)
+  const [removed, setRemoved] = useState<string[]>([]), [confirming, setConfirming] = useState(''), [deleting, setDeleting] = useState(''), [failure, setFailure] = useState('')
+  const list = (versions || [artifact]).filter(version => !removed.includes(version.id))
+  const latest = list.at(-1)?.id || artifact.id, multiple = list.length > 1
+  const viewing = view ? list.find(version => version.id === view) || artifact : undefined
+  const number = (id: string) => list.findIndex(version => version.id === id) + 1
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
-    document.addEventListener('keydown', onKey); return () => document.removeEventListener('keydown', onKey)
+    // 捕获阶段先拿到 Esc 并截住：只关预览，外面的结果浮层留着。
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }
+    window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true)
   }, [close])
+  async function remove(version: TaskArtifact) {
+    setDeleting(version.id); setFailure('')
+    try {
+      const snapshot = await taskAPI.deleteVersion(taskID, version.id, zh ? 'zh-CN' : 'en')
+      setRemoved(current => [...current, version.id]); setConfirming('')
+      window.dispatchEvent(new CustomEvent(TASK_SNAPSHOT_EVENT, { detail: snapshot }))
+    } catch (e) { setFailure((e as Error).message || (zh ? '没能删除这个版本' : 'Could not delete this version')) }
+    finally { setDeleting('') }
+  }
+  const label = viewing ? `${zh ? '预览' : 'Preview'} · ${displayName}` : `${zh ? '历史版本' : 'Versions'} · ${displayName}`
   return createPortal(<div className="task-artifact-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
-    <section className="task-artifact-modal" role="dialog" aria-modal="true" aria-label={`${zh ? '预览' : 'Preview'} · ${displayName}`}>
-      <header><strong>{displayName}</strong><div><OpenArtifactButtons artifact={artifact} name={displayName} zh={zh} opener={opener} /><button aria-label={`${zh ? '关闭预览' : 'Close preview'} · ${displayName}`} onClick={close}><X size={18} /></button></div></header>
+    <section className="task-artifact-modal" role="dialog" aria-modal="true" aria-label={label}>
+      <header>
+        <div className="task-artifact-modal-title">
+          {viewing && multiple && <button type="button" onClick={() => setView('')} aria-label={zh ? '全部版本' : 'All versions'} title={zh ? '全部版本' : 'All versions'}><ArrowLeft size={16} /></button>}
+          <strong>{displayName}</strong>
+          {viewing && multiple && <small>{viewing.id === latest ? (zh ? `第 ${number(viewing.id)} 版 · 当前` : `v${number(viewing.id)} · current`) : (zh ? `第 ${number(viewing.id)} 版 · 旧版本` : `v${number(viewing.id)} · older`)}</small>}
+          {!viewing && <small>{zh ? `${list.length} 个版本` : `${list.length} versions`}</small>}
+        </div>
+        <div>{viewing && <OpenArtifactButtons artifact={viewing} name={displayName} zh={zh} opener={opener} />}<button aria-label={`${zh ? '关闭预览' : 'Close preview'} · ${displayName}`} onClick={close}><X size={18} /></button></div>
+      </header>
       <div className="task-artifact-modal-body">
-        {opener.errors[artifact.id] && <p role="alert">{opener.errors[artifact.id]}</p>}
-        {format === 'markdown' && <TextPreview key={`${url}:${artifact.sha256}`} url={url} zh={zh} markdown />}
-        {format === 'text' && <TextPreview key={`${url}:${artifact.sha256}`} url={url} zh={zh} />}
-        {format === 'pdf' && <PdfPreview key={`${url}:${artifact.sha256}`} url={url} title={artifact.name} zh={zh} />}
-        {format === 'image' && <img src={url} alt={artifact.name} />}
-        {format === 'unsupported' && <p role="status">{zh ? '此格式无法在这里预览，请用本机默认应用打开。' : 'This format cannot be previewed here. Open it with the default app.'}</p>}
+        {viewing && opener.errors[viewing.id] && <p role="alert">{opener.errors[viewing.id]}</p>}
+        {viewing ? <ArtifactBody taskID={taskID} artifact={viewing} zh={zh} /> : <>
+          {failure && <p role="alert" className="task-version-error">{failure}</p>}
+          <ol className="task-version-list" aria-label={zh ? '历史版本' : 'Versions'}>{[...list].reverse().map(version => {
+            const current = version.id === latest, name = zh ? `第 ${number(version.id)} 版` : `Version ${number(version.id)}`
+            return <li key={version.id} className="task-version">
+              <button type="button" className="task-version-main" onClick={() => setView(version.id)} aria-label={`${zh ? '预览' : 'Preview'} · ${name}`}>
+                <strong>{name}{current && <span className="task-version-tag">{zh ? '当前' : 'Current'}</span>}</strong>
+                <small>{[versionTime(version.created_at, zh), formatSize(version.size), opener.errors[version.id] || ''].filter(Boolean).join(' · ')}</small>
+              </button>
+              {confirming === version.id ? <div className="task-version-confirm" role="group" aria-label={zh ? `确认删除${name}` : `Confirm deleting ${name}`}>
+                <span>{zh ? '删除这个版本？' : 'Delete this version?'}</span>
+                <button type="button" className="is-danger" disabled={deleting === version.id} onClick={() => void remove(version)}>{deleting === version.id ? <LoaderCircle size={14} className="spin" /> : (zh ? '删除' : 'Delete')}</button>
+                <button type="button" disabled={deleting === version.id} onClick={() => setConfirming('')}>{zh ? '取消' : 'Cancel'}</button>
+              </div> : <div className="task-version-actions">
+                <button type="button" className="task-output-action" onClick={() => setView(version.id)} aria-label={`${zh ? '预览' : 'Preview'} · ${name}`} title={zh ? '预览' : 'Preview'}><Eye size={15} /></button>
+                <OpenArtifactButtons className="task-output-action" artifact={version} name={name} zh={zh} opener={opener} />
+                {current ? <span className="task-version-spacer" aria-hidden="true" /> : <button type="button" className="task-output-action is-danger" onClick={() => { setFailure(''); setConfirming(version.id) }} aria-label={`${zh ? '删除' : 'Delete'} · ${name}`} title={zh ? '删除这个版本' : 'Delete this version'}><Trash2 size={15} /></button>}
+              </div>}
+            </li>
+          })}</ol>
+        </>}
       </div>
     </section>
   </div>, document.body)
@@ -124,7 +186,7 @@ function safeURL(value?: string) {
 // 产出列表：文件（含版本）、链接、预览地址按真实状态展示；没能归档的产出直接显示原因。
 // task 只用 id 和归档文件：群聊的验收面板拿的是别的任务的产出，没有整份任务。
 export function TaskOutputList({ task, outputs, zh, empty }: { task: Pick<Task, 'id' | 'artifacts'>; outputs: TaskOutput[]; zh: boolean; empty?: React.ReactNode }) {
-  const [preview, setPreview] = useState<{ artifact: TaskArtifact; name: string }>()
+  const [preview, setPreview] = useState<{ artifact: TaskArtifact; name: string; versions: TaskArtifact[]; list?: boolean }>()
   const opener = useArtifactOpener(task.id, zh)
   if (!outputs.length) return <>{empty ?? null}</>
   const artifacts = new Map((task.artifacts || []).map(artifact => [artifact.id, artifact]))
@@ -135,14 +197,16 @@ export function TaskOutputList({ task, outputs, zh, empty }: { task: Pick<Task, 
     if (output.type === 'file') {
       // 话题里的一条消息只带它那一轮归档的版本：最新版不在这里就找这个产出的别的版本，别显示成“还没归档”。
       const artifact = (output.artifact_id ? artifacts.get(output.artifact_id) : undefined) || [...artifacts.values()].filter(item => item.output_id === output.id || output.versions?.some(version => version.artifact_id === item.id)).at(-1)
+      // 能打开的版本：话题里的消息只带了部分归档文件，没带的版本不列。
+      const versionList = (output.versions || []).map(version => artifacts.get(version.artifact_id)).filter((item): item is TaskArtifact => !!item)
       const versions = output.versions?.length || 0
       const name = artifact ? taskArtifactDisplayName(artifact, outputs) : title
       if (!artifact) return <li key={output.id} className="task-output is-pending"><FileText size={16} aria-hidden="true" /><div><strong>{title}</strong><small>{output.reason || (zh ? '正在归档…' : 'Archiving…')}</small></div></li>
       const previewable = !artifact.linked && taskArtifactFormat(artifact.name) !== 'unsupported'
       return <li key={output.id} className="task-output">
         {artifact.linked ? <Package size={16} aria-hidden="true" /> : <FileText size={16} aria-hidden="true" />}
-        <div><button type="button" className="task-output-title" onClick={() => previewable ? setPreview({ artifact, name }) : void opener.open(artifact)}>{name}</button>
-          <small>{opener.errors[artifact.id] || [formatSize(output.size), versions > 1 ? (zh ? `${versions} 个版本` : `${versions} versions`) : '', artifact.linked && output.path ? output.path : '', output.reason || ''].filter(Boolean).join(' · ')}</small></div>
+        <div><button type="button" className="task-output-title" onClick={() => previewable ? setPreview({ artifact, name, versions: versionList }) : void opener.open(artifact)}>{name}</button>
+          <small>{opener.errors[artifact.id] || <>{[formatSize(output.size), artifact.linked && output.path ? output.path : '', output.reason || ''].filter(Boolean).join(' · ')}{versions > 1 && <>{formatSize(output.size) || output.reason ? ' · ' : ''}{versionList.length > 1 ? <button type="button" className="task-output-versions" onClick={() => setPreview({ artifact, name, versions: versionList, list: true })} aria-label={zh ? `${versions} 个版本 · ${name}` : `${versions} versions · ${name}`}><History size={11} aria-hidden="true" />{zh ? `${versions} 个版本` : `${versions} versions`}</button> : (zh ? `${versions} 个版本` : `${versions} versions`)}</>}</>}</small></div>
         <OpenArtifactButtons className="task-output-action" artifact={artifact} name={name} zh={zh} opener={opener} />
       </li>
     }
@@ -152,7 +216,7 @@ export function TaskOutputList({ task, outputs, zh, empty }: { task: Pick<Task, 
       <a className="task-output-action" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${zh ? '打开' : 'Open'} · ${title}`} title={zh ? '打开' : 'Open'} {...externalLink(url)}><ExternalLink size={15} /></a>
     </li>
     return <li key={output.id} className="task-output"><FileText size={16} aria-hidden="true" /><div><strong>{title}</strong>{output.text && <small>{output.text}</small>}</div></li>
-  })}{preview && <ArtifactPreview taskID={task.id} artifact={preview.artifact} displayName={preview.name} zh={zh} close={() => setPreview(undefined)} opener={opener} />}</ul>
+  })}{preview && <ArtifactPreview taskID={task.id} artifact={preview.artifact} versions={preview.versions} startInList={preview.list} displayName={preview.name} zh={zh} close={() => setPreview(undefined)} opener={opener} />}</ul>
 }
 
 // 旧版本自动捕获、没有登记为产出的文件，按文件名合并成版本后列出。

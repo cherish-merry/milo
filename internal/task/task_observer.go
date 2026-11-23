@@ -46,6 +46,11 @@ type taskStageObserver struct {
 	toolUses int
 	// published 是上一次运行中归档产出的时间：文档没变时最多每隔 midRunPublishInterval 补归档一次还没有版本的产出。
 	published time.Time
+	// todos 是运行时自带待办的当前整份清单；todoText 记着出现过的条目文字，供只带编号的修改（Claude 的 TaskUpdate）找回文字。
+	// 第一次收到待办时从上一份记录接上（Claude 的任务清单跨轮保留），见 applyTodos。
+	todos      []runner.TodoItem
+	todoText   map[string]string
+	todoSeeded bool
 }
 
 // midRunPublishInterval 是运行中补归档的最小间隔：登记了但文件还没写好的产出，过几秒再试一次。
@@ -58,12 +63,117 @@ func (o *taskStageObserver) beginDocumentRead() uint64 {
 }
 
 // adoptDocument 在持锁时采纳编号为 read 的读取结果；已有更新的读取被采纳过时忽略。
+// 清单里有项刚变成进行中时记一条 item_started，进度图从这一刻算这一项的用时。
 func (o *taskStageObserver) adoptDocument(read uint64, data []byte, ok bool) bool {
 	if !ok || read < o.docAdopted {
 		return false
 	}
 	o.docAdopted = read
-	return adoptTaskDocument(o.task, data)
+	before := map[string]string{}
+	for _, item := range o.task.Plan {
+		before[item.ID] = item.Status
+	}
+	changed := adoptTaskDocument(o.task, data)
+	if changed {
+		for _, item := range o.task.Plan {
+			if item.ID != "" && item.Status == "in_progress" && before[item.ID] != "in_progress" {
+				o.record(AutonomousEvent{Kind: "item_started", NodeID: item.ID})
+			}
+		}
+	}
+	return changed
+}
+
+// applyTodos 在持锁时把一次待办变化并进当前清单，有变化就记成一条 todos 事件（整份清单）。
+// 整份发送的（Codex、Grok、DeepSeek）直接替换；按编号合并的（Claude）只改给出的条目，deleted 的删掉，
+// 不认识又没有文字的编号忽略。
+func (o *taskStageObserver) applyTodos(p *runner.AgentProgress) {
+	if !o.todoSeeded {
+		o.todoSeeded, o.todoText = true, map[string]string{}
+		for i := len(o.task.Events) - 1; i >= 0; i-- {
+			if o.task.Events[i].Kind != "todos" {
+				continue
+			}
+			for _, item := range o.task.Events[i].Todos {
+				o.todoText[item.ID] = item.Text
+				// 上一轮没做完的条目接着算；做完的只留文字备查。
+				if item.Status != "completed" {
+					o.todos = append(o.todos, item)
+				}
+			}
+			break
+		}
+	}
+	var next []runner.TodoItem
+	if !p.TodoMerge {
+		for _, item := range p.Todos {
+			text := runner.SafeToolEvidence(strings.TrimSpace(item.Text))
+			if text == "" {
+				continue
+			}
+			status := runner.NormalizeTodoStatus(item.Status)
+			if status == "" || status == "deleted" {
+				status = "pending"
+			}
+			next = append(next, runner.TodoItem{ID: item.ID, Text: text, Status: status})
+		}
+	} else {
+		next = append([]runner.TodoItem(nil), o.todos...)
+		for _, item := range p.Todos {
+			index := -1
+			for i := range next {
+				if next[i].ID == item.ID {
+					index = i
+					break
+				}
+			}
+			status, text := runner.NormalizeTodoStatus(item.Status), runner.SafeToolEvidence(strings.TrimSpace(item.Text))
+			switch {
+			case status == "deleted":
+				if index >= 0 {
+					next = append(next[:index], next[index+1:]...)
+				}
+			case index >= 0:
+				if text != "" {
+					next[index].Text = text
+				}
+				if status != "" {
+					next[index].Status = status
+				}
+			default:
+				if text == "" {
+					text = o.todoText[item.ID]
+				}
+				if text == "" || item.ID == "" {
+					continue
+				}
+				if status == "" {
+					status = "pending"
+				}
+				next = append(next, runner.TodoItem{ID: item.ID, Text: text, Status: status})
+			}
+		}
+	}
+	for _, item := range next {
+		o.todoText[item.ID] = item.Text
+	}
+	if len(next) == len(o.todos) {
+		same := true
+		for i := range next {
+			if next[i] != o.todos[i] {
+				same = false
+				break
+			}
+		}
+		if same && len(next) > 0 {
+			return
+		}
+	}
+	if len(next) == 0 && len(o.todos) == 0 {
+		return
+	}
+	o.todos = next
+	o.record(AutonomousEvent{Kind: "todos", Todos: append([]runner.TodoItem{}, next...)})
 }
 
 // 流式正文合并落盘：逐个增量整份重写 task.json 会拖慢 stdout 读取；界面每秒轮询仍能看到流式文字。
@@ -170,6 +280,11 @@ func (o *taskStageObserver) observeLocked(p *runner.AgentProgress) (uint64, bool
 	}
 	// 其他事件之前先落盘已缓冲的正文，保持事件顺序。
 	if o.flushDelta(); o.err != nil {
+		return 0, false
+	}
+	if p.Kind == "todos" {
+		// 自带待办只是进度信号，不触发文档采纳，也不是执行证据。
+		o.applyTodos(p)
 		return 0, false
 	}
 	if p.Kind == "retry" || p.Kind == "thinking" {

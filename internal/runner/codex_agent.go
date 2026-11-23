@@ -199,7 +199,7 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 		if !ok {
 			return AgentResponse{}, errors.New("codex interactive approval requires a duplex process runner")
 		}
-		response, processStderr, err := invokeCodexPermission(ctx, duplex, binary, r.Workspace, r.SessionID, prompt, r.Model, r.Effort, r.OutputSchema, r.PermissionMode, r.Resume, imagePaths, r.Observe, r.PermissionHandler, r.Inbox, r.QuestionHandler)
+		response, processStderr, err := invokeCodexPermission(ctx, duplex, binary, r.Workspace, r.SessionID, prompt, r.Model, r.Effort, r.OutputSchema, r.PermissionMode, r.Resume, imagePaths, r.Observe, r.PermissionHandler, r.Inbox, r.QuestionHandler, r.Progress, r.MiloTools...)
 		stderr = processStderr
 		if err != nil {
 			var paused *MaxTurnsError
@@ -316,6 +316,8 @@ type codexEvent struct {
 		Result   json.RawMessage `json:"result"`
 		ExitCode *int            `json:"exit_code"`
 		Error    json.RawMessage `json:"error"`
+		// Items 是 todo_list 项的待办条目。
+		Items json.RawMessage `json:"items"`
 	} `json:"item"`
 	Error   json.RawMessage `json:"error"`
 	Message string          `json:"message"`
@@ -357,7 +359,8 @@ func emitCodexProgress(e codexEvent, observe func(AgentProgress)) {
 		observe(AgentProgress{Kind: "session", SessionID: sid, Summary: "Codex session started"})
 		return
 	}
-	if e.Type != "item.started" && e.Type != "item.completed" {
+	// 待办的勾选以 item.updated 送达，其余事件只看开始和完成。
+	if e.Type != "item.started" && e.Type != "item.completed" && (e.Type != "item.updated" || e.Item.Type != "todo_list") {
 		return
 	}
 	if e.Item.Type == "agent_message" {
@@ -373,7 +376,14 @@ func emitCodexProgress(e codexEvent, observe func(AgentProgress)) {
 		}
 		return
 	}
-	// 待办和未知事件均不是执行证据。
+	if e.Item.Type == "todo_list" {
+		// 待办不是执行证据，只变成待办进度（见 todos.go）。
+		if progress, ok := codexTodoListProgress(sid, e.Item.Items); ok {
+			observe(progress)
+		}
+		return
+	}
+	// 未知事件不是执行证据。
 	switch e.Item.Type {
 	case "command_execution", "file_change", "mcp_tool_call", "web_search":
 	default:

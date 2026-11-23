@@ -177,7 +177,7 @@ func TestCodexAppServerGetsTheAskUserToolOnlyWithAQuestionHandler(t *testing.T) 
 			finishCodex(t, feed)
 		}
 		duplex := argsDuplex{questionDuplex{script: script, t: t}, &args}
-		if _, _, err := invokeCodexPermission(context.Background(), duplex, "codex", t.TempDir(), "", "写周报", "", "", "", "", false, nil, nil, allowAll, &TurnInbox{}, ask); err != nil {
+		if _, _, err := invokeCodexPermission(context.Background(), duplex, "codex", t.TempDir(), "", "写周报", "", "", "", "", false, nil, nil, allowAll, &TurnInbox{}, ask, nil); err != nil {
 			t.Fatal(err)
 		}
 		joined := strings.Join(args, " ")

@@ -186,7 +186,7 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 	s.publishTask(id)
 	locale := runner.ResolveLocale(r.Header.Get("Accept-Language"))
 	go func() {
-		runtime := task.TaskRuntime{Prompts: s.runtimePrompts(), Store: s.Store, Providers: providers, Locale: locale, PermissionHandler: s.permissionHandler(id), QuestionHandler: s.turnQuestionHandler(id, event), ConnectorBrief: s.connectorBrief, Tools: s.taskTools, Inbox: inbox, Live: s.publishLive, TeamBlock: s.teamBlock, TeamNote: s.teamNote, ToolUsed: s.teamToolUsed, ShortMemory: s.teamShortMemory}
+		runtime := task.TaskRuntime{Prompts: s.runtimePrompts(), Store: s.Store, Providers: providers, Locale: locale, PermissionHandler: s.permissionHandler(id), QuestionHandler: s.turnQuestionHandler(id, event), ConnectorBrief: s.connectorBrief, Tools: s.taskTools, Inbox: inbox, Live: s.publishLive, TeamBlock: s.teamBlock, TeamNote: s.teamNote, ToolUsed: s.teamToolUsed, ShortMemory: s.teamShortMemory, Memory: s.Memory}
 		var executeErr error
 		release, slotErr := s.runSlotsState().acquire(ctx, workspaceKey, func(reason slotBusy) {
 			s.setTaskRunQueued(id, true)

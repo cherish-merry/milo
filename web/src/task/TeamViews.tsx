@@ -7,7 +7,7 @@ import { ModelSelector, fallbackName, type ModelController } from './ModelSelect
 import type { RuntimeController } from './RuntimeSettings'
 import { WorkspacePicker, type TaskWorkspaceDirectory } from './WorkspacePicker'
 import { effortLabel } from './effort'
-import { TaskOutputList } from './TaskArtifacts'
+import { insideArtifactPreview, TaskOutputList } from './TaskArtifacts'
 import { roleColors, teamAPI, teamError, type Group, type Role, type RoleBinding, type RoleDraft, type TeamController } from './team'
 import { taskStatus, type TaskStatus, type TaskTone } from './taskStatus'
 import { SidebarFold, SidebarHeading } from './Sidebar'
@@ -335,7 +335,7 @@ export function GroupTaskCard({ id, title, tasks, team, zh, open, inTopic, onMai
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!showResults) return
-    const onDown = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) setShowResults(false) }
+    const onDown = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node) && !insideArtifactPreview(event.target)) setShowResults(false) }
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowResults(false) }
     window.addEventListener('mousedown', onDown); window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }

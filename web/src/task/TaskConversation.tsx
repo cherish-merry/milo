@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChatComposer, ComposerArea, type ComposerFlow, type MentionItem } from '../ChatComposer'
 import { ChatImagePreview } from '../ChatImagePreview'
-import { MarkdownContent, MarkdownLinkContext } from '../MarkdownContent'
+import { MarkdownContent, MarkdownLinkContext, RegisteredOutputContext, registeredOutputMatcher } from '../MarkdownContent'
 import { answerText } from '../answerPresentation'
 import type { ChatFile, ChatImage } from '../model'
 import { MessageAttachments } from '../ChatAttachments'
@@ -101,7 +101,8 @@ function CoordinationRow({ event, zh, roles, groupOwner, openTask }: { event: Ta
 // 父任务页上的一行：默认只有头部（谁对谁做了什么），点头部展开正文；preview 为真时头部后面带正文的前一句。
 function FoldRow({ who, label, item, head, className, body, preview, zh, link }: { who?: { name: string; glyph: string; color?: string }; label?: string; item?: string; head?: React.ReactNode; className?: string; body: string; preview?: boolean; zh: boolean; link?: { text: string; go: () => void } }) {
   const [open, setOpen] = useState(false)
-  const first = body.split(/(?<=[。！？!?；;])|\n/)[0]?.trim() || ''
+  // 第一句：到第一个句末标点（含）或第一个换行为止。不用后行断言：macOS 12 / 13 早期的 WebKit 不认，整个脚本会解析失败。
+  const first = body.match(/^[^\n。！？!?；;]*[。！？!?；;]?/)?.[0]?.trim() || ''
   const hint = preview && !open && first ? (first.length > 48 ? `${first.slice(0, 47)}…` : first) : ''
   return <article className={`assistant-message team-message team-fold${open ? ' is-open' : ''}${className ? ` ${className}` : ''}`}><div className="assistant-body">
     <p className="team-speaker team-fold-head" role={body ? 'button' : undefined} tabIndex={body ? 0 : undefined} aria-expanded={body ? open : undefined} onClick={() => body && setOpen(!open)} onKeyDown={event => { if (body && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setOpen(!open) } }}>
@@ -280,7 +281,9 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
     : chat && mentions ? (zh ? `发给${team.owner.name}，@ 成员或话题…` : `Message ${team.owner.name}, or @ a member or topic…`) : (zh ? `发给${team.owner.name}…` : `Message ${team.owner.name}…`)
   // 正文里指向本地文件的链接点了在本机用默认应用打开（对话、过程区、验收面板共用）。
   const openLocal = task ? (path: string) => taskAPI.openPath(task.id, path, zh ? 'zh-CN' : 'en') : null
-  return <MarkdownLinkContext.Provider value={openLocal}><section className="chat task-chat" aria-label={zh ? '任务对话' : 'Task conversation'}>
+  // 已登记的产出只在成果区给入口，对话正文里指向它的链接显示成文字。
+  const registered = task ? registeredOutputMatcher(task.outputs, task.workspace?.path) : null
+  return <MarkdownLinkContext.Provider value={openLocal}><RegisteredOutputContext.Provider value={registered}><section className="chat task-chat" aria-label={zh ? '任务对话' : 'Task conversation'}>
     {task ? <div className="message-list" ref={messages} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120 }}>
       {rows.map((event, index) => {
         if (!Array.isArray(event) && event.kind === 'failed' && permissionBlocked && permissionEvents.some(item => item.seq === event.seq) && /^(工具授权被运行时拒绝|这一步未获运行时许可)/.test(event.text || '')) return null
@@ -331,7 +334,7 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
     </div> : <div className={`welcome-stage${onboarding?.card ? ' has-card' : onboarding?.guide ? ' has-guide' : ''}`}><div className="welcome"><h1>{zh ? '你想完成什么？' : 'What would you like to accomplish?'}</h1><p>{zh ? '直接说目标。小事直接答，大事列成清单逐项交付，每一项都能自己验收。' : 'Start with a goal. Small things get a direct answer; bigger ones become a checklist you can verify, delivered one item at a time.'}</p></div>{onboarding?.card ?? onboarding?.guide}</div>}
     {chat && topics && <MentionJump topics={[...topics.byId.values()]} zh={zh} go={id => setFocus({ id, nonce: Date.now() })} />}
     <ComposerArea error={error || relayError} hideAction={active || busy}>{!task && onboarding?.notice}{task && flowUpdate && <FlowUpdateNotice update={flowUpdate} zh={zh} disabled={active || busy} onSwitch={flow?.refresh} />}<ChatComposer conversationId={`task:${task?.id || 'new'}`} flow={flow} runtimeControl={runtimeControl} modelControl={modelControl} workspaceControl={workspaceControl} permissionControl={permissionControl} connectorControl={connectorControl} contextControl={contextControl} tabs={strip} tabPanel={panel} placeholder={!task && onboarding?.blocked ? (zh ? '接上运行时后就能发消息' : 'Connect a runtime to start messaging') : placeholder} target={target ? { id: `${target.kind}:${target.id}`, label: targetLabel, clear: () => { setTarget(undefined); setRelayError('') } } : undefined} mentions={mentions} send={submit} streaming={(active || busy) && !target} queueWhileStreaming={active && !!task} blocked={!task && !!onboarding?.blocked} stop={stop} /></ComposerArea>
-  </section></MarkdownLinkContext.Provider>
+  </section></RegisteredOutputContext.Provider></MarkdownLinkContext.Provider>
 }
 
 // 参考 Flow 出了新版本时提示；切换只换参考，已完成的成果不动，还没开始的成果按新版本执行。
