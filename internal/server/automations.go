@@ -20,9 +20,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/milo-dev/milo/internal/automation"
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/platform"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -60,7 +60,6 @@ type automationInput struct {
 	Runtime        string                      `json:"runtime"`
 	Model          string                      `json:"model"`
 	PermissionMode string                      `json:"permission_mode"`
-	FlowID         string                      `json:"flow_id"`
 	Enabled        *bool                       `json:"enabled"`
 }
 
@@ -329,7 +328,7 @@ func (s *Service) applyAutomationInput(r *http.Request, a *automation.Automation
 		if err != nil {
 			return errors.New("请选择要绑定的任务")
 		}
-		workspace, runtime, model, permission, in.FlowID = t.Workspace, t.EffectiveRuntime(), t.Model, t.EffectivePermissionMode(), ""
+		workspace, runtime, model, permission = t.Workspace, t.EffectiveRuntime(), t.Model, t.EffectivePermissionMode()
 	}
 	if in.Mode == "agent" {
 		if runtime == "" {
@@ -354,11 +353,6 @@ func (s *Service) applyAutomationInput(r *http.Request, a *automation.Automation
 		if !runner.ValidTaskModel(model) {
 			return errors.New("invalid task model")
 		}
-		if in.FlowID != "" {
-			if _, err := s.Store.TaskFlowReference(in.FlowID); err != nil {
-				return errors.New("参考 Flow 不存在或已删除")
-			}
-		}
 	}
 	// 持续任务换了目录或运行器后，原任务无法沿用（任务的目录和运行器创建后固定），下次运行时新建。
 	switch {
@@ -371,7 +365,7 @@ func (s *Service) applyAutomationInput(r *http.Request, a *automation.Automation
 	a.Title, a.Mode, a.Prompt, a.Script = in.Title, in.Mode, in.Prompt, in.Script
 	a.Trigger, a.Cron, a.Once, a.Session = in.Trigger, in.Cron, in.Once, in.Session
 	a.Quiet, a.Precheck, a.Notify, a.Workspace = in.Quiet, in.Precheck, in.Notify, workspace
-	a.Runtime, a.Model, a.PermissionMode, a.FlowID = runtime, model, permission, in.FlowID
+	a.Runtime, a.Model, a.PermissionMode = runtime, model, permission
 	a.Locale = runner.ResolveLocale(r.Header.Get("Accept-Language"))
 	if in.Enabled != nil {
 		a.Enabled = *in.Enabled
@@ -592,14 +586,14 @@ func (s *Service) executeAutomation(a automation.Automation, run automation.Auto
 	err = s.startTaskRun(automationRequest(taskID, a.Locale), taskID, event, func(t *task.Task) error { seq = len(t.Events) + 1; return nil })
 	if err != nil {
 		if created {
-			if unlock, lockErr := flow.LockRecord(s.Store.Root, "tasks", taskID, true); lockErr == nil {
-				_ = flow.RemoveOwnedRecord(s.Store.Root, "tasks", taskID)
+			if unlock, lockErr := storage.LockRecord(s.Store.Root, "tasks", taskID, true); lockErr == nil {
+				_ = storage.RemoveOwnedRecord(s.Store.Root, "tasks", taskID)
 				unlock()
 			}
 		}
 		s.finishAutomationRun(a, run.ID, func(r *automation.AutomationRun) {
 			r.Status, r.Summary = "failed", "任务没能启动："+runner.SafeToolEvidence(err.Error())
-			if errors.Is(err, flow.ErrBusy) {
+			if errors.Is(err, storage.ErrBusy) {
 				r.Status, r.Summary = "skipped", "绑定的任务正在执行，本次跳过。"
 			}
 		})
@@ -656,10 +650,6 @@ func (s *Service) automationTask(a automation.Automation) (string, bool, error) 
 		}
 		workspace = registered
 	}
-	reference, err := s.Store.TaskFlowReference(a.FlowID)
-	if err != nil {
-		return "", false, errors.New("参考 Flow 不存在或已删除，请编辑自动化重新选择")
-	}
 	runtime := a.Runtime
 	if runtime == "" {
 		runtime = "claude-code"
@@ -668,7 +658,7 @@ func (s *Service) automationTask(a automation.Automation) (string, bool, error) 
 	if err != nil {
 		return "", false, err
 	}
-	t.PermissionMode, t.Model, t.FlowReference = a.PermissionMode, a.Model, reference
+	t.PermissionMode, t.Model = a.PermissionMode, a.Model
 	if !task.ValidTaskPermissionMode(t.PermissionMode) {
 		t.PermissionMode = task.DefaultTaskPermissionMode
 	}
@@ -681,7 +671,7 @@ func (s *Service) automationTask(a automation.Automation) (string, bool, error) 
 		err = s.Store.SaveTask(t)
 	}
 	if err != nil {
-		_ = flow.RemoveOwnedRecord(s.Store.Root, "tasks", t.ID)
+		_ = storage.RemoveOwnedRecord(s.Store.Root, "tasks", t.ID)
 		return "", false, err
 	}
 	if a.Session == "continue" {
@@ -851,7 +841,7 @@ func settleAutomationRunFromTask(run *automation.AutomationRun, t *task.Task, qu
 }
 
 func (s *Service) archiveTask(id string) {
-	unlock, err := flow.LockRecord(s.Store.Root, "tasks", id, true)
+	unlock, err := storage.LockRecord(s.Store.Root, "tasks", id, true)
 	if err != nil {
 		return
 	}

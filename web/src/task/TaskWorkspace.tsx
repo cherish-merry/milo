@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { RUNTIME_SETTINGS_EVENT } from './runtimeStatus'
 import { discoveryScope } from './useDiscoveredModels'
 import { useChatDraftStore } from '../ChatDrafts'
 import { ConnectedConnectors } from './ConnectorLibrary'
@@ -9,7 +10,6 @@ import { useTheme } from '../theme'
 import { RecentMenu } from '../RecentMenu'
 import { TaskFolderList } from './TaskFolders'
 import { SidebarEmpty, SidebarHeading } from './Sidebar'
-import { useConfirmation } from '../Confirmation'
 import { useI18n } from '../i18n'
 import { Avatar, useAccount } from '../Account'
 import { RuntimeSettings, useTaskRuntimes } from './RuntimeSettings'
@@ -22,32 +22,35 @@ import { useGroupAttention, useTaskAttention } from './attention'
 import { TaskConversation } from './TaskConversation'
 import { buildTopics, useInbox } from './Topics'
 import { OnboardingCard, OnboardingNotice, WelcomeSamples, useOnboarding } from './Onboarding'
+import { StartupGuide } from './StartupGuide'
 import { TaskProgressGraph } from './TaskProgressGraph'
 import { PanelBoundary } from './PanelBoundary'
 import { PluginLibrary, PluginTabs, usePluginTab } from './PluginLibrary'
-import type { FlowSummary } from '../model'
 import { PanelResize, savedNumber, savedOpen, savePreference } from './PanelResize'
 import { AutomationPage } from './Automations'
-import { useFeatures } from './features'
 import './tasks.css'
 // 左栏的视觉在 sidebar.css，要排在 tasks.css 之后。
 import './sidebar.css'
 // 成果模式的任务：对话顶部有进度图、输入框顶边有标签页，没有右侧面板。
 export function hasTaskWorkspace(task?: import('./model').Task) {
   if (!task || task.mode === 'chat') return false
-  return !!task.flow_reference || (task.plan?.length || 0) > 0 || !!task.artifacts?.length || !!task.outputs?.length || !!task.schedules?.length
+  return (task.plan?.length || 0) > 0 || !!task.artifacts?.length || !!task.outputs?.length || !!task.schedules?.length
 }
 export function TaskWorkspace() {
   const { locale, t } = useI18n(), zh = locale === 'zh-CN', session = useAccount()
   const controller = useTasks(locale)
   const workspaceDraft = useWorkspaceDraft()
   const permissionDraft = usePermissionModeDraft()
-  const runtimes = useTaskRuntimes(), models = useTaskModels(), [settings, setSettings] = useState(false)
+  const runtimes = useTaskRuntimes(), models = useTaskModels(), [settings, setSettings] = useState<false | 'general' | 'runtimes'>(false)
+  // 对话里的「管理运行时」「去设置处理」：打开设置并停在运行时卡片（不可用的运行时只在那里出现）。
+  useEffect(() => { const open = () => setSettings('runtimes'); window.addEventListener(RUNTIME_SETTINGS_EVENT, open); return () => window.removeEventListener(RUNTIME_SETTINGS_EVENT, open) }, [])
   // 首次启动引导：保证至少接上一个运行时再发第一条消息（见 Onboarding.tsx）。
-  const onboarding = useOnboarding({ runtimes, currentRuntime: runtimes.draft, chooseRuntime: runtimes.choose })
+  // 启动引导只给新用户弹：任务列表读到且一个任务都没有。
+  const onboarding = useOnboarding({ runtimes, currentRuntime: runtimes.draft, chooseRuntime: runtimes.choose, fresh: controller.listed ? controller.tasks.length === 0 : undefined })
+  // 设置页「重新显示引导」打开的是全屏引导：先关掉设置页，引导结束回到工作区。
+  useEffect(() => { if (onboarding.guide) setSettings(false) }, [onboarding.guide])
   const theme = useTheme()
   // 成果模式（Beta）关闭时新任务只做对话；已有任务按创建时的模式展示。
-  const outcomes = useFeatures().outcomes
   const [sidebar, updateSidebar] = useState(() => savedOpen('milo.task.sidebar-open', window.innerWidth > 800))
   function setSidebar(open: boolean) { updateSidebar(open); savePreference('milo.task.sidebar-open', String(open)) }
   const [sidebarWidth, setSidebarWidth] = useState(() => savedNumber('milo.task.sidebar-width', 248, 200, 360))
@@ -65,26 +68,15 @@ export function TaskWorkspace() {
     void leaveLibrary(() => { setLibrary(false); setRolesPage(false); setAutomations(true); setAutomationFocus(id ? { id } : undefined); if (window.innerWidth <= 800) setSidebar(false) })
   }
   const [libraryEpoch, setLibraryEpoch] = useState(0)
-  const [openFlow] = useState<string>()
-  const [savedPluginTab, choosePluginTab] = usePluginTab()
-  const pluginTab = !outcomes && savedPluginTab === 'flows' ? 'skills' : savedPluginTab
-  // 再次点击「插件」回到分区首屏，而不是停在上次打开的 Flow 编辑器或技能详情。
+  const [pluginTab, choosePluginTab] = usePluginTab()
+  // 再次点击「插件」回到分区首屏，而不是停在上次打开的技能详情。
   function openPlugins() {
     void leaveLibrary(() => { if (library) setLibraryEpoch(value => value + 1); setLibrary(true); setRolesPage(false); setAutomations(false); if (window.innerWidth <= 800) setSidebar(false) })
   }
   function switchPluginTab(value: typeof pluginTab) { if (value !== pluginTab) void leaveLibrary(() => choosePluginTab(value)) }
-  const [flowDirty, setFlowDirty] = useState(false)
-  const { confirm, confirmation } = useConfirmation()
-  async function leaveLibrary(action: () => void) {
-    if (flowDirty && !await confirm(zh ? '放弃尚未保存的流程修改？' : 'Discard unsaved flow changes?')) return
-    setFlowDirty(false); action()
-  }
-  const [flow, setFlow] = useState<Pick<FlowSummary, 'id' | 'name'> | undefined>(() => {
-    try { const value = JSON.parse(localStorage.getItem('milo.task.draft.flow') || 'null'); return value && typeof value.id === 'string' && typeof value.name === 'string' ? value : undefined } catch { return undefined }
-  })
-  function chooseFlow(value?: Pick<FlowSummary, 'id' | 'name'>) { setFlow(value); if (value) localStorage.setItem('milo.task.draft.flow', JSON.stringify(value)); else localStorage.removeItem('milo.task.draft.flow') }
+  // 离开插件页没有要确认的未保存内容，直接切换。
+  function leaveLibrary(action: () => void) { action() }
   const task = controller.snapshot?.task
-  const chatOnly = task ? task.mode === 'chat' : !outcomes
   function select(id: string) { void leaveLibrary(() => { setLibrary(false); setRolesPage(false); setAutomations(false); controller.select(id); if (window.innerWidth <= 800) setSidebar(false) }) }
   // 群聊是话题流：收件箱（等你做的事）由话题里 @你 的回复承载；openTopic 回到群聊并在对话里展开那个话题。
   const inbox = useInbox(controller.snapshot?.inbox, zh)
@@ -130,13 +122,13 @@ export function TaskWorkspace() {
   const writeDraft = useChatDraftStore()
   function tryPrompt(text: string) { writeDraft('task:new', text); select('') }
   return <div className={`task-app ${sidebar ? '' : 'task-sidebar-closed'}`}>
-    {confirmation}
-    {settings && <RuntimeSettings controller={runtimes} onboarding={onboarding} zh={zh} close={() => setSettings(false)} />}
-    <div className="task-shell" hidden={settings}>
+    {settings && <RuntimeSettings controller={runtimes} onboarding={onboarding} zh={zh} focus={settings === 'runtimes' ? 'runtimes' : undefined} close={() => setSettings(false)} />}
+    {onboarding.guide && <StartupGuide ob={onboarding} team={team} zh={zh} />}
+    <div className="task-shell" hidden={!!settings}>
     <aside id="task-list-panel" style={{ width: sidebarWidth }} className={`task-sidebar ${sidebar ? 'is-open' : ''}`}><header><button className="icon-button" aria-controls="task-list-panel" aria-label={t('nav.toggle')} aria-expanded={sidebar} onClick={() => setSidebar(false)}><PanelLeftClose size={18} /></button><b>Milo</b></header><div className="task-sidebar-nav"><button className="task-nav-entry" title={zh ? '新建任务' : 'New task'} aria-current={!library && !automations && !rolesPage && !controller.id ? 'page' : undefined} onClick={() => select('')}><CirclePlus size={18} aria-hidden="true" />{zh ? '新建' : 'New'}</button><button className="task-nav-entry" aria-current={automations ? 'page' : undefined} onClick={() => openAutomations()}><CalendarClock size={18} aria-hidden="true" />{zh ? '自动化' : 'Automations'}</button><button className="task-nav-entry" aria-current={library ? 'page' : undefined} onClick={openPlugins}><Plug size={18} aria-hidden="true" />{zh ? '插件' : 'Plugins'}</button><button className="task-nav-entry" aria-current={rolesPage ? 'page' : undefined} onClick={openRoles}><Users size={18} aria-hidden="true" />{zh ? '角色' : 'Roles'}</button></div><div className="task-sidebar-scroll">{!archived && <GroupSection team={team} tasks={controller.tasks} zh={zh} selectedId={library || automations || rolesPage ? undefined : controller.id} open={openWork} openTopic={(chatId, id) => openTopic(chatId, id)} create={() => setGroupDialog(true)} />}<nav className="sidebar-section" aria-label={zh ? '任务列表' : 'Task list'}><SidebarHeading title={archived ? (zh ? '已归档' : 'Archived') : (zh ? '任务' : 'Tasks')} action={{ label: archived ? (zh ? '返回任务' : 'Back to tasks') : (zh ? '查看已归档' : 'View archived tasks'), icon: archived ? <ArrowLeft size={14} /> : <Archive size={14} />, onClick: () => setArchived(!archived) }} />{shown.length ? <TaskFolderList tasks={shown} zh={zh} selectedId={library || automations || rolesPage ? undefined : controller.id} open={item => select(item.id)} actions={item => <><RecentMenu name={item.name || item.goal} maxNameLength={200} pinned={item.pinned} indicator={false} act={(action, name) => controller.manage(item.id, action, name)} />{archived && <button className="task-list-restore" disabled={!!restoring} onClick={() => { setRestoring(item.id); setRestoreError(''); void controller.manage(item.id, 'restore').catch(e => setRestoreError((e as Error).message)).finally(() => setRestoring('')) }}>{zh ? '恢复' : 'Restore'}</button>}</>} /> : <SidebarEmpty>{archived ? (zh ? '没有已归档的任务。' : 'No archived tasks.') : (zh ? '还没有任务。发出的第一条消息就是第一个任务。' : 'No tasks yet. Your first message starts the first task.')}</SidebarEmpty>}{restoreError && <p role="alert" className="task-action-error">{restoreError}</p>}</nav></div><footer className="task-sidebar-footer">{session?.account.signed_in
       // 用 Google 登录了推理服务时左下角是账号：头像和姓名，点开是设置（账号在设置的最上面）。
-      ? <button type="button" className="task-settings-entry task-account-entry" title={`${session.account.account || ''} · ${zh ? '设置' : 'Settings'}`} aria-label={`${session.account.name || session.account.account || ''} · ${zh ? '设置' : 'Settings'}`} onClick={() => setSettings(true)}><Avatar account={session.account} size={24} /><span>{session.account.name || session.account.account}</span></button>
-      : <button type="button" className="task-settings-entry" title={zh ? '设置' : 'Settings'} onClick={() => setSettings(true)}><Settings size={18} aria-hidden="true" /><span>{zh ? '设置' : 'Settings'}</span></button>}<button type="button" className="task-theme-toggle" title={theme.resolved === 'dark' ? (zh ? '切换到浅色' : 'Switch to light') : (zh ? '切换到深色' : 'Switch to dark')} aria-label={theme.resolved === 'dark' ? (zh ? '切换到浅色' : 'Switch to light') : (zh ? '切换到深色' : 'Switch to dark')} onClick={() => theme.setMode(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}</button></footer></aside>
+      ? <button type="button" className="task-settings-entry task-account-entry" title={`${session.account.account || ''} · ${zh ? '设置' : 'Settings'}`} aria-label={`${session.account.name || session.account.account || ''} · ${zh ? '设置' : 'Settings'}`} onClick={() => setSettings('general')}><Avatar account={session.account} size={24} /><span>{session.account.name || session.account.account}</span></button>
+      : <button type="button" className="task-settings-entry" title={zh ? '设置' : 'Settings'} onClick={() => setSettings('general')}><Settings size={18} aria-hidden="true" /><span>{zh ? '设置' : 'Settings'}</span></button>}<button type="button" className="task-theme-toggle" title={theme.resolved === 'dark' ? (zh ? '切换到浅色' : 'Switch to light') : (zh ? '切换到深色' : 'Switch to dark')} aria-label={theme.resolved === 'dark' ? (zh ? '切换到浅色' : 'Switch to light') : (zh ? '切换到深色' : 'Switch to dark')} onClick={() => theme.setMode(theme.resolved === 'dark' ? 'light' : 'dark')}>{theme.resolved === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}</button></footer></aside>
     {sidebar && <PanelResize className="task-sidebar-divider" label={zh ? '调整任务列表宽度' : 'Resize task list'} controls="task-list-panel" value={sidebarWidth} min={200} max={360} change={value => { setSidebarWidth(value); savePreference('milo.task.sidebar-width', value) }} position={x => x - (document.querySelector('.task-app')?.getBoundingClientRect().left || 0)} />}
     {sidebar && <button className="task-backdrop mobile-only" aria-label={zh ? '关闭导航' : 'Close navigation'} onClick={() => setSidebar(false)} />}
     <main className="task-main">
@@ -149,9 +141,9 @@ export function TaskWorkspace() {
       <header className="task-header">
         {!sidebar && <button className="task-panels-toggle" aria-controls="task-list-panel" aria-label={t('nav.toggle')} aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}><PanelLeftOpen size={18} /></button>}
         <div><h1>{zh ? '插件' : 'Plugins'}</h1></div>
-        <PluginTabs tab={pluginTab} choose={switchPluginTab} zh={zh} flows={outcomes} />
+        <PluginTabs tab={pluginTab} choose={switchPluginTab} zh={zh} />
       </header>
-      <PluginLibrary epoch={libraryEpoch} tab={pluginTab} zh={zh} onDirty={setFlowDirty} tryPrompt={tryPrompt} openFlow={openFlow} /></>}
+      <PluginLibrary epoch={libraryEpoch} tab={pluginTab} zh={zh} tryPrompt={tryPrompt} /></>}
 
       <div ref={workspace} className="task-workspace" style={{ display: library || automations || rolesPage ? 'none' : undefined }}><div className="task-conversation-column">      <header className="task-header">
         {!sidebar && <button className="task-panels-toggle" aria-controls="task-list-panel" aria-label={t('nav.toggle')} aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}><PanelLeftOpen size={18} /></button>}
@@ -160,8 +152,8 @@ export function TaskWorkspace() {
           : <div><h1>{task?.name || task?.goal || (controller.id ? (zh ? '正在加载任务…' : 'Loading task…') : (zh ? '新任务' : 'New task'))}</h1></div>}
         {task && task.mode !== 'chat' && (!!task.plan?.length || !!controller.snapshot?.active || task.status === 'running' || task.status === 'queued' || !!task.parent) && <><TaskProgressGraph task={task} active={!!controller.snapshot?.active} zh={zh} openTask={select} /><span className="task-header-spacer" aria-hidden="true" /></>}
         {group && task?.mode !== 'chat' && <GroupMembers group={group} team={team} tasks={controller.tasks} zh={zh} open={select} />}
-      </header>{controller.id && !task ? <section className="task-loading"><p role={controller.error ? 'alert' : 'status'}>{controller.error || (zh ? '正在加载任务…' : 'Loading task…')}</p></section> : <PanelBoundary key={`chat:${controller.id || 'new'}`} zh={zh}><TaskConversation key={controller.id || 'new'} task={task} zh={zh} runtime={task ? task.runtime || 'claude-code' : runtimes.draft} flowUpdate={controller.snapshot?.flow_update} openAutomation={openAutomations} openTask={openWork} team={group && task ? { owner: speakerOf(group, task, team.roles, zh), groupOwner: ownerOf(group, team.roles, zh), card: (id, title, topicCard) => <GroupTaskCard id={id} title={title} tasks={controller.tasks} team={team} zh={zh} open={openWork} inTopic={topicCard?.inTopic} onMain={topicCard?.onMain} expanded={topicCard?.expanded} />, roles: team.roles, mentions: task.mode === 'chat' ? groupMentions(group, controller.tasks, team.roles, zh) : undefined } : undefined} queued={controller.snapshot?.queued} inbox={inbox} topics={chatTopics} focusTopic={topic && task && topic.chat === task.id ? { id: topic.id, nonce: topic.nonce } : undefined} onboarding={task || group ? undefined : { blocked: onboarding.blocked, card: onboarding.showCard ? <OnboardingCard ob={onboarding} zh={zh} /> : undefined, guide: <WelcomeSamples zh={zh} workspaceEmpty={!workspaceDraft.workspace} fill={text => writeDraft('task:new', text)} />, notice: onboarding.stale ? <OnboardingNotice ob={onboarding} zh={zh} /> : undefined }} actions={{ applySnapshot: controller.applySnapshot, approve: () => void controller.approvePlan(), resume: () => void controller.resume(), answerGate: (nodeID, decision) => void controller.answerGate(nodeID, decision), skipStep: nodeID => void controller.skipStep(nodeID), addStep: title => { if (task) void controller.continueTask(task.id, zh ? `请为参考 Flow 的环节「${title}」补上成果，补好后计划仍保持待确认，等我确认。` : `Add an outcome for the reference step “${title}”. Keep the plan proposed for my confirmation.`, zh ? `要求补上环节「${title}」` : `Asked to add step “${title}”`) }, setCheck: (id, status) => void controller.setCheck(id, status), startNewTask: () => void controller.startNewTask(), dismissNewTask: () => void controller.dismissNewTask() }} workspaceControl={group ? undefined : <WorkspacePicker value={task ? task.workspace : workspaceDraft.workspace} choose={workspaceDraft.choose} locked={!!task} disabled={controller.busy} zh={zh} />} permissionControl={group ? undefined : <PermissionModePicker value={task?.permission_mode || permissionDraft.mode} choose={value => task ? void controller.setPermissionMode(value) : permissionDraft.choose(value)} runtime={task?.runtime || runtimes.draft} locked={false} disabled={controller.busy || !!controller.snapshot?.active} zh={zh} />}
- connectorControl={group ? undefined : <ConnectedConnectors zh={zh} />} contextControl={task?.context?.used ? <ContextMeter zh={zh} used={task.context.used} window={task.context.window || 0} /> : undefined} runtimeControl={group ? undefined : <ModelSelector zh={zh} runtimes={runtimes} models={models} value={task ? { runtime: task.runtime || 'claude-code', model: task.model || '' } : { runtime: runtimes.draft, model: models.value(runtimes.draft) }} choose={choice => { if (task) { const switching = choice.runtime !== (task.runtime || 'claude-code'); void controller.setModel(choice.model, switching && choice.effort === undefined ? task.effort || '' : choice.effort, choice.runtime); return } runtimes.choose(choice.runtime); models.choose(choice.runtime, choice.model); if (choice.effort !== undefined) models.chooseEffort(choice.runtime, choice.effort) }} effort={task ? { value: task.effort || '', choose: value => void controller.setEffort(value) } : { value: models.effort(runtimes.draft), choose: value => models.chooseEffort(runtimes.draft, value) }} task={!!task} active={!!controller.snapshot?.active} disabled={controller.busy || (!!task && !!controller.snapshot?.active)} discovery={discoveryScope(task, task ? undefined : workspaceDraft.workspace)} />} flow={chatOnly ? undefined : controller.id ? { selected: task?.flow_reference ? { id: task.flow_reference.flow_id, name: task.flow_reference.name, version: task.flow_reference.version } : undefined, choose: value => void controller.setFlow(value?.id), refresh: task?.flow_reference ? () => void controller.setFlow(task.flow_reference!.flow_id) : undefined } : { selected: flow, choose: chooseFlow }} active={!!controller.snapshot?.active} busy={controller.busy} error={controller.error} continueTask={controller.continueTask} send={async (text, images, files) => { const isNew = !controller.id, selectedFlow = flow; const result = await controller.send(text, images, isNew && !chatOnly ? selectedFlow?.id : undefined, isNew ? runtimes.draft : undefined, isNew ? workspaceDraft.workspace?.id : undefined, isNew ? permissionDraft.mode : undefined, isNew ? models.value(runtimes.draft) : undefined, files); if (result.ok && isNew) { onboarding.complete(); setFlow(current => { if (current?.id === selectedFlow?.id) { localStorage.removeItem('milo.task.draft.flow'); return undefined } return current }); } return result }} stop={() => void controller.stop()} /></PanelBoundary>}</div></div>
+      </header>{controller.id && !task ? <section className="task-loading"><p role={controller.error ? 'alert' : 'status'}>{controller.error || (zh ? '正在加载任务…' : 'Loading task…')}</p></section> : <PanelBoundary key={`chat:${controller.id || 'new'}`} zh={zh}><TaskConversation key={controller.id || 'new'} task={task} zh={zh} runtime={task ? task.runtime || 'claude-code' : runtimes.draft} openAutomation={openAutomations} openTask={openWork} team={group && task ? { owner: speakerOf(group, task, team.roles, zh), groupOwner: ownerOf(group, team.roles, zh), card: (id, title, topicCard) => <GroupTaskCard id={id} title={title} tasks={controller.tasks} team={team} zh={zh} open={openWork} inTopic={topicCard?.inTopic} onMain={topicCard?.onMain} expanded={topicCard?.expanded} />, roles: team.roles, mentions: task.mode === 'chat' ? groupMentions(group, controller.tasks, team.roles, zh) : undefined } : undefined} queued={controller.snapshot?.queued} inbox={inbox} topics={chatTopics} focusTopic={topic && task && topic.chat === task.id ? { id: topic.id, nonce: topic.nonce } : undefined} onboarding={task || group ? undefined : { blocked: onboarding.blocked, card: onboarding.showCard ? <OnboardingCard ob={onboarding} zh={zh} /> : undefined, guide: <WelcomeSamples zh={zh} workspaceEmpty={!workspaceDraft.workspace} fill={text => writeDraft('task:new', text)} />, notice: onboarding.stale ? <OnboardingNotice ob={onboarding} zh={zh} /> : undefined }} actions={{ applySnapshot: controller.applySnapshot, approve: () => void controller.approvePlan(), resume: () => void controller.resume(), setCheck: (id, status) => void controller.setCheck(id, status), startNewTask: () => void controller.startNewTask(), dismissNewTask: () => void controller.dismissNewTask() }} workspaceControl={group ? undefined : <WorkspacePicker value={task ? task.workspace : workspaceDraft.workspace} choose={workspaceDraft.choose} locked={!!task} disabled={controller.busy} zh={zh} />} permissionControl={group ? undefined : <PermissionModePicker value={task?.permission_mode || permissionDraft.mode} choose={value => task ? void controller.setPermissionMode(value) : permissionDraft.choose(value)} runtime={task?.runtime || runtimes.draft} locked={false} disabled={controller.busy || !!controller.snapshot?.active} zh={zh} />}
+ connectorControl={group ? undefined : <ConnectedConnectors zh={zh} />} contextControl={task?.context?.used ? <ContextMeter zh={zh} used={task.context.used} window={task.context.window || 0} /> : undefined} runtimeControl={group ? undefined : <ModelSelector primary zh={zh} runtimes={runtimes} models={models} value={task ? { runtime: task.runtime || 'claude-code', model: task.model || '' } : { runtime: runtimes.draft, model: models.value(runtimes.draft) }} choose={choice => { if (task) { const switching = choice.runtime !== (task.runtime || 'claude-code'); void controller.setModel(choice.model, switching && choice.effort === undefined ? task.effort || '' : choice.effort, choice.runtime); return } runtimes.choose(choice.runtime); models.choose(choice.runtime, choice.model); if (choice.effort !== undefined) models.chooseEffort(choice.runtime, choice.effort) }} effort={task ? { value: task.effort || '', choose: value => void controller.setEffort(value) } : { value: models.effort(runtimes.draft), choose: value => models.chooseEffort(runtimes.draft, value) }} task={!!task} active={!!controller.snapshot?.active} disabled={controller.busy || (!!task && !!controller.snapshot?.active)} discovery={discoveryScope(task, task ? undefined : workspaceDraft.workspace)} />} active={!!controller.snapshot?.active} busy={controller.busy} error={controller.error} continueTask={controller.continueTask} send={async (text, images, files) => { const isNew = !controller.id; const result = await controller.send(text, images, isNew ? runtimes.draft : undefined, isNew ? workspaceDraft.workspace?.id : undefined, isNew ? permissionDraft.mode : undefined, isNew ? models.value(runtimes.draft) : undefined, files); if (result.ok && isNew) onboarding.complete(); return result }} stop={() => void controller.stop()} /></PanelBoundary>}</div></div>
     </main>
     </div>
   </div>

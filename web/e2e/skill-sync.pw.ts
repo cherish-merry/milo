@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 // 插件 → 技能 → 本地：卡片和列表两种视图。连接了推理服务时，列表视图逐行显示同步状态和开关，
-// 项目级技能按工作区列在后面；没连接时只是列表，并提示连接后可以同步。「MiloHub」分区叫「公开」。
+// 项目级技能按工作区列在后面；没连接时只是列表，并提示连接后可以同步。
 const synced = new Date(Date.now() - 27 * 60_000).toISOString()
 const installed = [
   { id: 'feishu-cli', name: 'feishu-cli', description: '通过 lark-cli 操作飞书：消息与群组、云文档、云空间、电子表格。', source: 'agents', sources: ['agents'], path: '/Users/me/.agents/skills/feishu-cli/SKILL.md' },
@@ -31,6 +31,8 @@ async function openLocalSkills(page: Page, width: number, configured: boolean) {
   await page.addInitScript(() => localStorage.setItem('milo.locale', 'zh-CN'))
   await page.route('**/api/**', async route => {
     const { pathname } = new URL(route.request().url()), method = route.request().method()
+    // 已经在用的用户：首启引导完成过（还没有任务的新用户会先看到全屏启动引导，见 startup-guide.pw.ts）。
+    if (pathname === '/api/settings/onboarding') return route.fulfill({ json: { completed_at: '2026-11-20T00:00:00Z', runtime: 'claude-code' } })
     if (pathname === '/api/inference') return route.fulfill({ json: configured ? { url: 'https://milo.example', has_token: true } : { url: '', has_token: false } })
     if (pathname === '/api/skills') return route.fulfill({ json: { skills: installed, roots: [] } })
     if (pathname.startsWith('/api/skills/')) {
@@ -59,9 +61,11 @@ async function openLocalSkills(page: Page, width: number, configured: boolean) {
 for (const width of [1280, 390]) {
   test(`本地技能的列表视图管理同步 ${width}`, async ({ page }) => {
     const { excluded, counts } = await openLocalSkills(page, width, true)
-    // 来源只有「本地」和「公开」，没有单独的推理服务分区。
-    await expect(page.getByRole('button', { name: '公开', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'MiloHub', exact: true })).toHaveCount(0)
+    // 只有本机技能：没有「公开」/MiloHub 分区，也没有发布按钮；导入导出保留。
+    await expect(page.getByRole('button', { name: '公开', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '发布', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '导入技能', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '导出', exact: true }).first()).toBeVisible()
     await expect(page.getByRole('button', { name: '推理服务', exact: true })).toHaveCount(0)
     // 默认是卡片视图；切到列表视图。
     await expect(page.locator('.task-flow-grid')).toBeVisible()

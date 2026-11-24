@@ -1,9 +1,8 @@
 import type { FlowEdge } from '../model'
-import type { Milestone, Task } from './model'
+import type { Milestone } from './model'
 
-// 连线仅来自任务文档声明的实际依赖；参考流程只能补充已绑定节点的名称。
-export function executionGraph(plan: Milestone[], reference: Task['flow_reference'], zh: boolean) {
-  const nodes = reference?.nodes || []
+// 连线仅来自任务文档声明的实际依赖。
+export function executionGraph(plan: Milestone[], zh: boolean) {
   const ids = new Set(plan.map(m => m.id))
   const edges: (FlowEdge & { origin: 'actual' })[] = []
   const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
@@ -17,7 +16,7 @@ export function executionGraph(plan: Milestone[], reference: Task['flow_referenc
     edges.push({ source: from, target: to, type: 'dependency', origin })
   }
   for (const m of plan) for (const d of m.depends_on || []) add(d, m.id, 'actual')
-  const name = (m: Milestone, i: number) => m.name?.trim() || m.title?.trim() || nodes.find(n => n.id === m.reference_node_id)?.title || (m.summary?.trim() && m.summary.trim().length <= 24 && !/[\r\n。；;]/.test(m.summary) ? m.summary.trim() : `${zh ? '步骤' : 'Step'} ${i + 1}`)
+  const name = (m: Milestone, i: number) => m.name?.trim() || m.title?.trim() || (m.summary?.trim() && m.summary.trim().length <= 24 && !/[\r\n。；;]/.test(m.summary) ? m.summary.trim() : `${zh ? '步骤' : 'Step'} ${i + 1}`)
   return { edges, names: new Map(plan.map((m, i) => [m.id, name(m, i)])) }
 }
 

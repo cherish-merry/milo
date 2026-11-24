@@ -9,6 +9,8 @@ async function openGeneral(page: Page, width: number, options: { missing?: boole
   await page.addInitScript(() => localStorage.setItem('milo.locale', 'zh-CN'))
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), method = route.request().method()
+    // 已经在用的用户：首启引导完成过（还没有任务的新用户会先看到全屏启动引导，见 startup-guide.pw.ts）。
+    if (url.pathname === '/api/settings/onboarding') return route.fulfill({ json: { completed_at: '2026-11-20T00:00:00Z', runtime: 'claude-code' } })
     if (url.pathname.startsWith('/api/settings/data-dir') && options.missing) return route.fulfill({ status: 404, body: '404 page not found' })
     if (url.pathname === '/api/settings/data-dir' && method === 'GET') return route.fulfill({ json: state })
     if (url.pathname === '/api/settings/data-dir/pick') return route.fulfill({ json: { path: '/Volumes/Data/Milo' } })
@@ -41,7 +43,7 @@ for (const width of [1280, 390]) {
     await expect(section.locator('.task-data-path')).toHaveText('/Users/me/.milo')
     await expect(section).toContainText('默认')
     await expect(section).toContainText('3 个任务 · 1 个自动化')
-    await expect(section).toContainText('以及模型、连接器、Prompt、Flow 模板和日志都存在这里')
+    await expect(section).toContainText('以及模型、连接器、Prompt 和日志都存在这里')
     await expect(section).not.toContainText('不能更改')
     await expect(section.locator('.task-data-footnote')).toHaveCount(0)
     await section.scrollIntoViewIfNeeded()

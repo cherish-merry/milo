@@ -6,9 +6,13 @@
 #   MILO_SIGN_IDENTITY   Developer ID 签名身份，缺省使用 ad-hoc 签名
 #   MILO_NOTARY_PROFILE  notarytool 钥匙串配置名，设置后提交公证并装订
 #   MILO_OUT_DIR         输出目录，默认 build/
-#   MILO_MILOHUB_URL     内置 MiloHub 地址，MiloHub 上的 Flow 和技能从这里安装；
-#                          不设置时用户需先在设置里填写 MiloHub 地址
 #   MILO_SERVER_URL      默认的团队推理服务地址，用户连接推理服务时预先填好；是否需要登录由服务端决定
+#   自动更新（三项都设置才启用，否则打出的包没有自动更新）：
+#   MILO_UPDATE_URL      更新文件的托管目录（https），客户端从 <目录>/darwin-<arch>.json 查询新版本，
+#                          把 build/update/ 下的文件原样上传到这个目录即可发布
+#   MILO_UPDATER_PUBKEY  更新签名公钥（npx --prefix desktop tauri signer generate 生成的 .pub 内容）
+#   TAURI_SIGNING_PRIVATE_KEY(_PATH)  对应的私钥（内容或路径），有密码时再设 TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+#   MILO_RELEASE_NOTES   可选，更新说明，显示在客户端的“有新版本”提示里
 # 飞书应用的 App ID / App Secret 是用户自己的本地数据，不打进安装包。
 set -euo pipefail
 
@@ -56,11 +60,6 @@ mkdir -p "$binaries" "$out_dir"
 # 构建标识写进 sidecar，client.log 每次启动的标题行会带上它。
 ldflags="-s -w -X main.buildVersion=$version-$revision"
 pkg="github.com/milo-dev/milo/internal/server"
-if [[ -n "${MILO_MILOHUB_URL:-}" ]]; then
-  ldflags+=" -X $pkg.builtinMiloHubURL=$MILO_MILOHUB_URL"
-else
-  echo "警告：未设置 MILO_MILOHUB_URL，用户需先在设置里填写 MiloHub 地址才能安装 MiloHub 技能" >&2
-fi
 if [[ -n "${MILO_SERVER_URL:-}" ]]; then
   ldflags+=" -X $pkg.builtinServerURL=$MILO_SERVER_URL"
 fi
@@ -72,9 +71,30 @@ done
 lipo -create -output "$binaries/milo-server-universal-apple-darwin" \
   "$binaries/milo-server-aarch64-apple-darwin" "$binaries/milo-server-x86_64-apple-darwin"
 
+tauri_config=()
+update_url="${MILO_UPDATE_URL%/}"
+if [[ -n "$update_url" || -n "${MILO_UPDATER_PUBKEY:-}" ]]; then
+  if [[ "$update_url" != https://* || -z "${MILO_UPDATER_PUBKEY:-}" ]]; then
+    echo "自动更新需要同时设置 https 的 MILO_UPDATE_URL 和 MILO_UPDATER_PUBKEY" >&2
+    exit 1
+  fi
+  if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then
+    echo "自动更新需要签名私钥：设置 TAURI_SIGNING_PRIVATE_KEY 或 TAURI_SIGNING_PRIVATE_KEY_PATH" >&2
+    exit 1
+  fi
+  tauri_config=(--config "$(UPDATE_URL="$update_url" node -e '
+    console.log(JSON.stringify({ plugins: { updater: {
+      endpoints: [process.env.UPDATE_URL + "/{{target}}-{{arch}}.json"],
+      pubkey: process.env.MILO_UPDATER_PUBKEY,
+      requireSignedVersion: true,
+    } } }))')")
+else
+  echo "警告：未设置 MILO_UPDATE_URL，这个包没有自动更新，用户只能手动下载新版本" >&2
+fi
+
 echo "==> 构建 Tauri 客户端"
 [[ -d desktop/node_modules ]] || npm --prefix desktop install
-(cd desktop && npx tauri build --target universal-apple-darwin)
+(cd desktop && npx tauri build --target universal-apple-darwin ${tauri_config[@]+"${tauri_config[@]}"})
 
 echo "==> 组装 dmg 内容"
 mkdir -p "$stage"
@@ -90,7 +110,7 @@ Milo 本地测试客户端 $version ($revision)
    Claude Code: https://code.claude.com/docs/en/setup  之后运行 claude auth login
    或 Codex CLI，安装后完成登录。
 4. 连接飞书：在"插件 > 连接器"里点飞书 →"安装并连接"，会从飞书官方下载命令行工具（只需一次），
-   然后用飞书扫码授权自己的账号。技能可以在"插件 > 技能 > MiloHub"里直接安装。
+   然后用飞书扫码授权自己的账号。
 5. 数据与日志目录：~/.milo（可在 设置 → 通用 → 数据目录 里更换，重新打开 Milo 后生效）
    反馈问题时请附上该目录下的 client.log。
 TXT
@@ -116,6 +136,25 @@ if [[ "$identity" != "-" ]]; then
     xcrun notarytool submit "$dmg" --keychain-profile "$MILO_NOTARY_PROFILE" --wait
     xcrun stapler staple "$dmg"
   fi
+fi
+
+if [[ -n "$update_url" ]]; then
+  # 更新包用签名后的 .app 现打，不用 Tauri 在重新签名之前生成的那份；签名绑定版本号，
+  # 旧版本的包不能被冒充成新版本推给用户。
+  echo "==> 生成更新包"
+  update_dir="$out_dir/update"
+  archive="Milo-$version-universal.app.tar.gz"
+  rm -rf "$update_dir" && mkdir -p "$update_dir"
+  COPYFILE_DISABLE=1 tar -czf "$update_dir/$archive" -C "$stage" Milo.app
+  (cd desktop && npx tauri signer sign --app-version "$version" "$update_dir/$archive")
+  for arch in aarch64 x86_64; do
+    ARCHIVE_URL="$update_url/$archive" SIGNATURE="$(cat "$update_dir/$archive.sig")" VERSION="$version" node -e '
+      console.log(JSON.stringify({ version: process.env.VERSION, notes: process.env.MILO_RELEASE_NOTES || "",
+        pub_date: new Date().toISOString(), url: process.env.ARCHIVE_URL, signature: process.env.SIGNATURE }, null, 2))' \
+      > "$update_dir/darwin-$arch.json"
+  done
+  rm "$update_dir/$archive.sig"
+  echo "更新文件: $update_dir（上传到 $update_url/ 即发布）"
 fi
 
 echo

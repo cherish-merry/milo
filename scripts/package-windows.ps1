@@ -5,8 +5,9 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 [-Arch x64|arm64] [-SkipFrontend]
 # 可选环境变量（与 package-mac.sh 相同）：
 #   MILO_OUT_DIR           输出目录，默认 build/
-#   MILO_MILOHUB_URL       内置 MiloHub 地址；不设置时用户需先在设置里填写
 #   MILO_SERVER_URL        默认的团队推理服务地址，连接推理服务时预先填好；是否需要登录由服务端决定
+#   MILO_UPDATE_URL / MILO_UPDATER_PUBKEY / TAURI_SIGNING_PRIVATE_KEY(_PATH) / MILO_RELEASE_NOTES
+#                          自动更新，含义同 package-mac.sh；客户端从 <目录>/windows-<arch>.json 查询新版本
 # 飞书应用的 App ID / App Secret 是用户自己的本地数据，不打进安装包。
 [CmdletBinding()]
 param(
@@ -57,11 +58,6 @@ try {
     # 构建标识写进 sidecar，client.log 每次启动的标题行会带上它。
     $pkg = "github.com/milo-dev/milo/internal/server"
     $ldflags = "-s -w -X main.buildVersion=$version-$revision"
-    if ($env:MILO_MILOHUB_URL) {
-        $ldflags += " -X $pkg.builtinMiloHubURL=$($env:MILO_MILOHUB_URL)"
-    } else {
-        Write-Warning "未设置 MILO_MILOHUB_URL，用户需先在设置里填写 MiloHub 地址才能安装 MiloHub 技能"
-    }
     if ($env:MILO_SERVER_URL) {
         $ldflags += " -X $pkg.builtinServerURL=$($env:MILO_SERVER_URL)"
     }
@@ -81,9 +77,31 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "npm ci (desktop) 失败" }
     }
     rustup target add $triple | Out-Null
+    $tauriConfig = @()
+    $updateUrl = if ($env:MILO_UPDATE_URL) { $env:MILO_UPDATE_URL.TrimEnd("/") } else { "" }
+    if ($updateUrl -or $env:MILO_UPDATER_PUBKEY) {
+        if (-not $updateUrl.StartsWith("https://") -or -not $env:MILO_UPDATER_PUBKEY) {
+            throw "自动更新需要同时设置 https 的 MILO_UPDATE_URL 和 MILO_UPDATER_PUBKEY"
+        }
+        if (-not ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH)) {
+            throw "自动更新需要签名私钥：设置 TAURI_SIGNING_PRIVATE_KEY 或 TAURI_SIGNING_PRIVATE_KEY_PATH"
+        }
+        # 配置写进临时文件再传路径：PowerShell 把带引号的 JSON 传给 npx 时会吃掉引号。
+        # 用 WriteAllText 写无 BOM 的 UTF-8，Windows PowerShell 的 Set-Content 会带 BOM，JSON 解析不认。
+        $configFile = Join-Path ([System.IO.Path]::GetTempPath()) "milo-updater-config.json"
+        @{ plugins = @{ updater = @{
+            endpoints = @("$updateUrl/{{target}}-{{arch}}.json")
+            pubkey = $env:MILO_UPDATER_PUBKEY
+            requireSignedVersion = $true
+            windows = @{ installMode = "passive" }
+        } } } | ConvertTo-Json -Depth 5 | ForEach-Object { [System.IO.File]::WriteAllText($configFile, $_) }
+        $tauriConfig = @("--config", $configFile)
+    } else {
+        Write-Warning "未设置 MILO_UPDATE_URL，这个包没有自动更新，用户只能手动下载新版本"
+    }
     Push-Location desktop
     try {
-        npx tauri build --target $triple
+        npx tauri build --target $triple @tauriConfig
         if ($LASTEXITCODE -ne 0) { throw "tauri build 失败" }
     } finally {
         Pop-Location
@@ -94,6 +112,33 @@ try {
     if (-not $installer) { throw "没有找到 NSIS 安装包：$bundle" }
     $target = Join-Path $outDir "Milo-$version-$Arch-setup.exe"
     Copy-Item $installer.FullName $target -Force
+
+    if ($updateUrl) {
+        # Windows 的更新包就是安装包本身，客户端下载后以 passive 模式静默覆盖安装。
+        Write-Host "==> 生成更新包"
+        $updateDir = Join-Path $outDir "update"
+        New-Item -ItemType Directory -Force $updateDir | Out-Null
+        $archive = "Milo-$version-$Arch-setup.exe"
+        Copy-Item $target (Join-Path $updateDir $archive) -Force
+        Push-Location desktop
+        try {
+            npx tauri signer sign --app-version $version (Join-Path $updateDir $archive)
+            if ($LASTEXITCODE -ne 0) { throw "更新包签名失败" }
+        } finally {
+            Pop-Location
+        }
+        $signatureFile = Join-Path $updateDir "$archive.sig"
+        $updaterArch = if ($Arch -eq "arm64") { "aarch64" } else { "x86_64" }
+        [ordered]@{
+            version = $version
+            notes = if ($env:MILO_RELEASE_NOTES) { $env:MILO_RELEASE_NOTES } else { "" }
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            url = "$updateUrl/$archive"
+            signature = (Get-Content -Raw $signatureFile).Trim()
+        } | ConvertTo-Json | ForEach-Object { [System.IO.File]::WriteAllText((Join-Path $updateDir "windows-$updaterArch.json"), $_) }
+        Remove-Item $signatureFile
+        Write-Host "更新文件: $updateDir（上传到 $updateUrl/ 即发布）"
+    }
 
     @"
 Milo 本地测试客户端 $version ($revision)

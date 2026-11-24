@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -270,7 +270,7 @@ func (q *questionRegistry) persist(taskID string) {
 	}
 	data, err := json.MarshalIndent(q.offline[taskID], "", "  ")
 	if err == nil {
-		_ = flow.SyncWrite(path, data, 0o600)
+		_ = storage.SyncWrite(path, data, 0o600)
 	}
 }
 

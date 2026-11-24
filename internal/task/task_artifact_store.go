@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
 // 产出副本单独存成文件：tasks/<id>/artifacts/<sha256>。以前副本以 base64 内嵌在 task.json 里，
@@ -52,7 +52,7 @@ func (f *Store) externalizeArtifacts(t *Task) error {
 			if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 				return err
 			}
-			if err = flow.SyncWrite(path, artifact.Content, 0600); err != nil {
+			if err = storage.SyncWrite(path, artifact.Content, 0600); err != nil {
 				return err
 			}
 		}
@@ -86,7 +86,7 @@ func (f *Store) MigrateTaskArtifacts() (int, error) {
 	}
 	migrated := 0
 	for _, entry := range dirs {
-		if !entry.IsDir() || !flow.ValidID(entry.Name()) {
+		if !entry.IsDir() || !storage.ValidID(entry.Name()) {
 			continue
 		}
 		done, err := f.migrateTaskArtifacts(entry.Name())
@@ -114,7 +114,7 @@ func (f *Store) migrateTaskArtifacts(id string) (bool, error) {
 	if _, err = os.Stat(filepath.Join(dir, taskEventsFile)); err != nil {
 		return false, nil
 	}
-	unlock, err := flow.LockTaskStorage(f.Root, id)
+	unlock, err := storage.LockTaskStorage(f.Root, id)
 	if err != nil {
 		return false, err
 	}
@@ -126,7 +126,7 @@ func (f *Store) migrateTaskArtifacts(id string) (bool, error) {
 	}
 	backup := path + ".pre-artifacts"
 	if _, statErr := os.Stat(backup); os.IsNotExist(statErr) {
-		if err = flow.SyncWrite(backup, raw, 0600); err != nil {
+		if err = storage.SyncWrite(backup, raw, 0600); err != nil {
 			return false, err
 		}
 	}
@@ -137,7 +137,7 @@ func (f *Store) migrateTaskArtifacts(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err = flow.SyncWrite(path, data, 0600); err != nil {
+	if err = storage.SyncWrite(path, data, 0600); err != nil {
 		return false, err
 	}
 	f.rememberMetadata(id, t, data)

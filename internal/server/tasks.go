@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -194,7 +194,7 @@ func (s *Service) getTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t = interruptedTaskProjection(t, active)
 	w.Header().Set("ETag", task.TaskDocumentRevision(t.Document))
-	writeJSON(w, 200, map[string]any{"task": s.projectDelegations(task.TaskProjection(t)), "active": active, "queued": s.queuedMessages(t.ID), "questions": s.questionList(t.ID), "inbox": s.inbox(t), "topics": s.topics(t), "resolved_reference": s.Store.ResolveTaskReference(t.FlowReference), "flow_update": s.Store.TaskFlowUpdate(t), "events_from": skip, "events_total": total, "plan_revision": revision})
+	writeJSON(w, 200, map[string]any{"task": s.projectDelegations(task.TaskProjection(t)), "active": active, "queued": s.queuedMessages(t.ID), "questions": s.questionList(t.ID), "inbox": s.inbox(t), "topics": s.topics(t), "events_from": skip, "events_total": total, "plan_revision": revision})
 }
 func (s *Service) saveTaskDocument(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Store.LoadTask(r.PathValue("id"))
@@ -219,7 +219,7 @@ func (s *Service) saveTaskDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 与执行入口共享跨实例租约，避免检查 active 后模型开始写入文档。
-	unlock, err := flow.LockRecord(s.Store.Root, "tasks", t.ID, true)
+	unlock, err := storage.LockRecord(s.Store.Root, "tasks", t.ID, true)
 	if err != nil {
 		writeError(w, http.StatusConflict, err)
 		return
@@ -247,7 +247,6 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID    string  `json:"workspace_id,omitempty"`
 		// Device 是执行位置：空值在 Milo 服务所在的机器上执行，否则在该设备上执行（推理仍在服务端）。
 		Device string             `json:"device,omitempty"`
-		FlowID string             `json:"flow_id,omitempty"`
 		Goal   string             `json:"goal"`
 		Images []runner.ChatImage `json:"images,omitempty"`
 		Files  []task.ChatFile    `json:"files,omitempty"`
@@ -288,11 +287,6 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.ValidateChatFiles(input.Files); err != nil {
 		writeError(w, 400, err)
-		return
-	}
-	reference, err := s.Store.TaskFlowReference(input.FlowID)
-	if err != nil {
-		writeLoadError(w, err)
 		return
 	}
 	runtimeID := task.LegacyTaskRuntime
@@ -347,7 +341,6 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 	t.PermissionMode = input.PermissionMode
 	t.Model = strings.TrimSpace(input.Model)
 	t.Effort = input.Effort
-	t.FlowReference = reference
 	if err = s.Store.InitializeTaskChecks(t); err != nil {
 		writeError(w, 500, err)
 		return
@@ -358,8 +351,8 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if err = s.startTaskWithEvent(r, t.ID, input.Goal, input.Images, input.Files, "user", nil); err != nil {
 		// 首轮没能启动就撤销刚建的任务，避免用户重试时留下一串重复的空任务。
-		if unlock, lockErr := flow.LockRecord(s.Store.Root, "tasks", t.ID, true); lockErr == nil {
-			_ = flow.RemoveOwnedRecord(s.Store.Root, "tasks", t.ID)
+		if unlock, lockErr := storage.LockRecord(s.Store.Root, "tasks", t.ID, true); lockErr == nil {
+			_ = storage.RemoveOwnedRecord(s.Store.Root, "tasks", t.ID)
 			unlock()
 		}
 		writeError(w, startErrorStatus(err), err)
@@ -466,7 +459,7 @@ var errWorkspaceRequestNotLocal = errors.New("工作空间任务仅允许本机�
 // startErrorStatus 区分“任务忙”与其他启动失败，避免把任务不存在、来源不合法都报成 409。
 func startErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, flow.ErrBusy):
+	case errors.Is(err, storage.ErrBusy):
 		return http.StatusConflict
 	case errors.Is(err, os.ErrNotExist):
 		return http.StatusNotFound
@@ -617,21 +610,16 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Action         string   `json:"action"`
 		Name           string   `json:"name"`
-		FlowID         string   `json:"flow_id,omitempty"`
 		NodeIDs        []string `json:"node_ids,omitempty"`
 		PermissionMode string   `json:"permission_mode,omitempty"`
 		Model          *string  `json:"model,omitempty"`
 		// Runtime 随 set_model：和任务当前运行时不同时，在两轮之间切换运行时（见 task.Store.SwitchTaskRuntime）。
 		Runtime *string `json:"runtime,omitempty"`
 		// Effort 随 set_effort 设置思考强度，也可以随 set_model 一起改（新模型不支持原来的强度时清空）。
-		Effort   *string `json:"effort,omitempty"`
-		CheckID  string  `json:"check_id,omitempty"`
-		Status   string  `json:"status,omitempty"`
-		Note     string  `json:"note,omitempty"`
-		NodeID   string  `json:"node_id,omitempty"`
-		Decision string  `json:"decision,omitempty"`
-		// Update 随 draft_flow：true 时更新任务挂的参考 Flow，否则另存为新 Flow。
-		Update bool `json:"update,omitempty"`
+		Effort  *string `json:"effort,omitempty"`
+		CheckID string  `json:"check_id,omitempty"`
+		Status  string  `json:"status,omitempty"`
+		Note    string  `json:"note,omitempty"`
 		// ArtifactID 随 delete_version：要删的交付物旧版本。
 		ArtifactID string `json:"artifact_id,omitempty"`
 	}
@@ -655,14 +643,6 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		s.resumeTask(w, r, id)
 		return
 	}
-	if input.Action == "draft_flow" {
-		s.draftTaskFlow(w, r, id, input.Update)
-		return
-	}
-	if input.Action == "answer_gate" {
-		s.answerTaskGate(w, r, id, input.NodeID, input.Decision)
-		return
-	}
 	if input.Action == "rename" {
 		t, err := s.Store.RenameTask(id, input.Name)
 		if err != nil {
@@ -678,7 +658,7 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"task": task.TaskProjection(t), "active": s.taskActive(id)})
 		return
 	}
-	unlock, err := flow.LockRecord(s.Store.Root, "tasks", id, true)
+	unlock, err := storage.LockRecord(s.Store.Root, "tasks", id, true)
 	if err != nil {
 		code, status := "task_unavailable", http.StatusInternalServerError
 		message := "Task is unavailable. Refresh and try again."
@@ -686,7 +666,7 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		if zh {
 			message = "任务暂不可用，请刷新后重试。"
 		}
-		if errors.Is(err, flow.ErrBusy) {
+		if errors.Is(err, storage.ErrBusy) {
 			code, status = "task_busy", http.StatusConflict
 			message = "Task is running or being updated. Wait for it to finish, or stop execution before trying again."
 			if zh {
@@ -723,24 +703,6 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		t.Archived = true
 	case "restore":
 		t.Archived = false
-	case "set_flow":
-		reference, loadErr := s.Store.TaskFlowReference(input.FlowID)
-		if loadErr != nil {
-			writeLoadError(w, loadErr)
-			return
-		}
-		t.FlowReference = reference
-		if reference != nil {
-			if err = s.Store.InitializeTaskChecks(t); err != nil {
-				writeError(w, 500, err)
-				return
-			}
-		}
-	case "skip_step":
-		if err = t.SkipTaskStep(input.NodeID); err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
 	case "set_check":
 		if err = s.Store.SetTaskCheck(t, input.CheckID, input.Status, input.Note); err != nil {
 			status := http.StatusBadRequest
@@ -764,9 +726,6 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		}
 	case "start_new_task":
 		s.startSuggestedTask(w, r, t)
-		return
-	case "save_as_flow":
-		s.saveTaskAsFlow(w, t)
 		return
 	case "delete_workflow":
 		if err = s.Store.RemoveTaskWorkflow(t, input.NodeIDs); err != nil {
@@ -851,7 +810,7 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, errors.New("confirmation name does not match task"))
 			return
 		}
-		if err = flow.RemoveOwnedRecord(s.Store.Root, "tasks", id); err != nil {
+		if err = storage.RemoveOwnedRecord(s.Store.Root, "tasks", id); err != nil {
 			writeError(w, 500, err)
 			return
 		}
@@ -885,7 +844,6 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		// 仅复制参考和对话，不复制运行时会话、待处理批准、工具证据或原任务拥有的产物路径。
 		//
 		copy.Name = t.Name
-		copy.FlowReference = t.FlowReference
 		if err = s.Store.InitializeTaskChecks(copy); err != nil {
 			writeError(w, 500, err)
 			return

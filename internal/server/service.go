@@ -1,4 +1,4 @@
-// Package server 是 Milo 的本地 HTTP 后端：任务、Flow、自动化、连接器和设置的接口都在这里。
+// Package server 是 Milo 的本地 HTTP 后端：任务、自动化、连接器和设置的接口都在这里。
 package server
 
 import (
@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/milo-dev/milo/internal/executor"
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/memory"
 	"github.com/milo-dev/milo/internal/prompt"
 	"github.com/milo-dev/milo/internal/remoteturn"
@@ -29,44 +28,6 @@ import (
 	"github.com/milo-dev/milo/internal/team"
 	"github.com/milo-dev/milo/internal/toolbridge"
 )
-
-type appFlow struct {
-	Presentation *flow.Presentation    `json:"presentation,omitempty"`
-	Transitions  []flow.Transition     `json:"transitions"`
-	ID           string                `json:"id"`
-	Revision     int                   `json:"revision"`
-	Name         string                `json:"name"`
-	Description  string                `json:"description"`
-	Inputs       []flow.RequiredInput  `json:"inputs"`
-	Nodes        []appFlowNode         `json:"nodes"`
-	Edges        []appFlowEdge         `json:"edges"`
-	Source       *flow.FlowSource      `json:"source,omitempty"`
-	Readme       string                `json:"readme,omitempty"`
-	Dependencies flow.FlowDependencies `json:"dependencies,omitempty"`
-	// Flow 只有节点（名称和一篇 Markdown 文档）和连线（推荐顺序）。
-	Objective string `json:"objective"`
-}
-
-type appFlowNode struct {
-	RequiresHumanApproval  bool     `json:"requires_human_approval"`
-	Owner                  string   `json:"owner,omitempty"`
-	DeliverableDescription string   `json:"deliverable_description,omitempty"`
-	ReferenceMaterials     string   `json:"reference_materials,omitempty"`
-	CompletionCriteria     string   `json:"completion_criteria,omitempty"`
-	ID                     string   `json:"id"`
-	Title                  string   `json:"title"`
-	Description            string   `json:"description"`
-	Dependencies           []string `json:"dependencies"`
-	X                      float64  `json:"x,omitempty"`
-	Y                      float64  `json:"y,omitempty"`
-}
-
-type appFlowEdge struct {
-	Source string `json:"source"`
-	Target string `json:"target"`
-	Type   string `json:"type,omitempty"`
-	Label  string `json:"label,omitempty"`
-}
 
 type Service struct {
 	DebugPrompts     bool
@@ -221,21 +182,13 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeJSON(w, 200, prompt.DefaultPromptCatalog())
 	})
-	mux.HandleFunc("GET /api/flows", s.listFlows)
-	mux.HandleFunc("POST /api/flows", s.createFlow)
-	mux.HandleFunc("GET /api/flows/{id}", s.getFlow)
-	mux.HandleFunc("PATCH /api/flows/{id}", s.editFlow)
-	s.registerFlowTransfer(mux)
-	s.registerMiloHub(mux)
 	s.registerSkills(mux)
-	s.registerMemory(mux)
 	s.registerDataDirSettings(mux)
 	s.registerFeatureSettings(mux)
 	s.registerOnboardingSettings(mux)
 	s.registerRuntimeActions(mux)
 	s.registerSkillTransfer(mux)
-	s.registerMiloHubAssets(mux)
-	s.registerFlowHistory(mux)
+	s.registerSkillRuntimes(mux)
 	return localOnly(mux)
 }
 
@@ -263,119 +216,6 @@ func localOnly(next http.Handler) http.Handler {
 
 func (s *Service) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func projectFlow(spec flow.FlowSpec) appFlow {
-	// 界面只认环节：MiloHub 预览、安装、导入等来源的早期模板在这里统一转换。
-	spec = spec.Normalized()
-	nodes := make([]appFlowNode, 0, len(spec.Steps))
-	edges := []appFlowEdge{}
-	seen := map[string]bool{}
-	position := func(id string) flow.NodePosition {
-		if spec.Presentation == nil {
-			return flow.NodePosition{}
-		}
-		return spec.Presentation.NodePositions[id]
-	}
-	link := func(id string, dependsOn []string) {
-		for _, dependency := range dependsOn {
-			seen[dependency+"\x00"+id] = true
-			edges = append(edges, appFlowEdge{Source: dependency, Target: id, Type: "success"})
-		}
-	}
-	for _, step := range spec.Steps {
-		at := position(step.ID)
-		nodes = append(nodes, appFlowNode{RequiresHumanApproval: step.RequiresHumanApproval, Owner: step.Owner, DeliverableDescription: step.DeliverableDescription, ReferenceMaterials: step.ReferenceMaterials, CompletionCriteria: step.CompletionCriteria, ID: step.ID, Title: step.Title, Description: step.Objective, Dependencies: step.DependsOn, X: at.X, Y: at.Y})
-		link(step.ID, step.DependsOn)
-	}
-	for _, transition := range spec.Transitions {
-		if transition.On == "success" && seen[transition.From+"\x00"+transition.To] {
-			continue
-		}
-		edges = append(edges, appFlowEdge{Source: transition.From, Target: transition.To, Type: transition.On, Label: transition.On})
-	}
-	readme := spec.Readme
-	return appFlow{Objective: spec.Objective, Presentation: spec.Presentation, Transitions: spec.Transitions, ID: spec.ID, Revision: spec.Revision, Name: spec.Name, Description: spec.Summary, Inputs: spec.RequiredInputs, Nodes: nodes, Edges: edges, Source: spec.Source, Readme: readme, Dependencies: spec.Dependencies}
-}
-
-func (s *Service) listFlows(w http.ResponseWriter, _ *http.Request) {
-	flows, err := s.Store.ListFlows()
-	if err != nil {
-		writeError(w, 500, err)
-		return
-	}
-	canonical := map[string]flow.FlowSpec{}
-	order := []string{}
-	for _, flow := range flows {
-		key := strings.TrimSpace(flow.Name)
-		if key == "" {
-			key = flow.ID
-		}
-		current, exists := canonical[key]
-		if !exists {
-			order = append(order, key)
-		}
-		if !exists || flow.Revision > current.Revision || flow.Revision == current.Revision && flow.ID < current.ID {
-			canonical[key] = flow
-		}
-	}
-	items := make([]appFlow, 0, len(canonical))
-	for _, key := range order {
-		items = append(items, projectFlow(canonical[key]))
-	}
-	writeJSON(w, 200, map[string]any{"flows": items})
-}
-
-func (s *Service) createFlow(w http.ResponseWriter, r *http.Request) {
-	var spec flow.FlowSpec
-	if err := decodeJSON(r, &spec); err != nil {
-		writeError(w, 400, err)
-		return
-	}
-	if err := s.Store.SaveFlow(spec); err != nil {
-		status := 400
-		if errors.Is(err, flow.ErrFlowRevisionConflict) {
-			status = 409
-		}
-		writeError(w, status, err)
-		return
-	}
-	saved, err := s.Store.LoadFlow(spec.ID, spec.Revision)
-	if err != nil {
-		writeError(w, 500, err)
-		return
-	}
-	writeJSON(w, 201, map[string]any{"flow": projectFlow(saved)})
-}
-
-func (s *Service) getFlow(w http.ResponseWriter, r *http.Request) {
-	spec, err := s.requestedFlow(r)
-	if err != nil {
-		writeLoadError(w, err)
-		return
-	}
-	writeJSON(w, 200, map[string]any{"flow": projectFlow(spec)})
-}
-
-// requestedFlow 读取路径里的 Flow，默认取最新版本，revision 查询参数取指定版本。
-func (s *Service) requestedFlow(r *http.Request) (flow.FlowSpec, error) {
-	if value := strings.TrimSpace(r.URL.Query().Get("revision")); value != "" {
-		var revision int
-		if _, err := fmt.Sscanf(value, "%d", &revision); err != nil || revision < 1 {
-			return flow.FlowSpec{}, errors.New("invalid revision")
-		}
-		return s.Store.LoadFlow(r.PathValue("id"), revision)
-	}
-	flows, err := s.Store.ListFlows()
-	if err != nil {
-		return flow.FlowSpec{}, err
-	}
-	for _, flow := range flows {
-		if flow.ID == r.PathValue("id") {
-			return flow, nil
-		}
-	}
-	return flow.FlowSpec{}, os.ErrNotExist
 }
 
 func decodeChatJSON(r *http.Request, value any) error {

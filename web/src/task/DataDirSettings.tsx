@@ -3,7 +3,7 @@ import { CircleAlert, CircleCheck, FolderOpen, LoaderCircle, RotateCcw, Triangle
 import { ApiError, request } from '../api'
 import './task-data-settings.css'
 
-// 数据目录：任务、上传文件、自动化、工作空间分组和系统配置（模型、连接器、Prompt、Flow 模板、日志）都存在这里，
+// 数据目录：任务、上传文件、自动化、工作空间分组和系统配置（模型、连接器、Prompt、日志）都存在这里，
 // 默认 ~/.milo，可以换到别的文件夹。重新打开 Milo 后生效，不迁移：原来的数据留在原处，切回去仍能看到。
 type Summary = { tasks: number; automations: number }
 // dir 是正在使用的目录；next 是重新打开后要用的目录，没有待生效的更改时为空。
@@ -72,7 +72,7 @@ export function DataDirSettings({ zh }: { zh: boolean }) {
   const spinner = <LoaderCircle size={16} className="spin" aria-hidden="true"/>
   return <section className="task-data-settings" aria-labelledby="task-data-title">
     <h2 id="task-data-title">{zh ? '数据目录' : 'Data directory'}</h2>
-    <p>{zh ? '任务、上传的文件、自动化、工作空间分组，以及模型、连接器、Prompt、Flow 模板和日志都存在这里。换目录后重新打开 Milo 生效，原来的数据不会移动。' : 'Tasks, uploaded files, automations, workspace groups, models, connectors, prompts, Flow templates and logs all live here. A new directory takes effect after you reopen Milo; existing data is not moved.'}</p>
+    <p>{zh ? '任务、上传的文件、自动化、工作空间分组，以及模型、连接器、Prompt 和日志都存在这里。换目录后重新打开 Milo 生效，原来的数据不会移动。' : 'Tasks, uploaded files, automations, workspace groups, models, connectors, prompts and logs all live here. A new directory takes effect after you reopen Milo; existing data is not moved.'}</p>
     <div className="settings-card task-data-card">
       <div className="task-data-main">
         <span className="task-data-icon" aria-hidden="true"><FolderOpen size={20}/></span>

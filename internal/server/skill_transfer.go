@@ -20,8 +20,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// 技能的导入、导出与删除。导入沿用本机约定：通用技能放在 ~/.agents/skills，
-// 再软链到 ~/.claude/skills；Codex 直接读取 ~/.agents/skills。
+// 技能的导入、导出与删除。导入沿用本机约定：所有运行时都能用的技能放在 ~/.agents/skills，
+// 再软链到 ~/.claude/skills；Codex、Grok、DeepSeek 直接读取 ~/.agents/skills（见 skill_runtimes.go）。
 // 删除不直接抹掉文件：实体目录移到数据目录的回收站，软链直接移除。
 
 const (
@@ -63,13 +63,12 @@ func (s *Service) importSkill(w http.ResponseWriter, r *http.Request) {
 	if writeSkillInstallError(w, err, id, zh) {
 		return
 	}
-	// 本地文件覆盖后不再是 MiloHub 上的那个版本。
-	s.setSkillSource(id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"skill": skill})
 }
 
 func validSkillTarget(target string) bool {
-	return target == "agents" || target == "claude-code" || target == "codex"
+	_, ok := skillTargetDirs[target]
+	return ok
 }
 
 // errSkillExists 表示目标位置已有同名技能，需要用户确认覆盖。
@@ -82,7 +81,7 @@ func (s *Service) installSkillFiles(target, id string, files []skillFile, overwr
 	if err != nil {
 		return installedSkill{}, err
 	}
-	root := map[string]string{"agents": filepath.Join(home, ".agents", "skills"), "claude-code": filepath.Join(home, ".claude", "skills"), "codex": filepath.Join(home, ".codex", "skills")}[target]
+	root := filepath.Join(home, skillTargetDirs[target])
 	destination := filepath.Join(root, id)
 	link := ""
 	if target == "agents" {
@@ -296,7 +295,7 @@ func findSkill(id, source string) (installedSkill, bool) {
 	return installedSkill{}, false
 }
 
-// skillArchive 把技能目录打成以技能 ID 为顶层目录的 zip，导出和发布到 MiloHub 共用。
+// skillArchive 把技能目录打成以技能 ID 为顶层目录的 zip，供导出使用。
 func skillArchive(dir, id string) ([]byte, error) {
 	var buffer bytes.Buffer
 	archive := zip.NewWriter(&buffer)
@@ -368,7 +367,6 @@ func (s *Service) deleteSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("skill not installed"))
 		return
 	}
-	s.setSkillSource(id, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"removed": removed, "trash": s.skillTrash()})
 }
 
@@ -397,4 +395,11 @@ func (s *Service) discardSkillPath(item, source, id string) (string, error) {
 		target = fmt.Sprintf("%s-%d", base, n)
 	}
 	return item, os.Rename(item, target)
+}
+
+func text(zh bool, chinese, english string) string {
+	if zh {
+		return chinese
+	}
+	return english
 }

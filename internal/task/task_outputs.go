@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/milo-dev/milo/internal/executor"
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
 // TaskOutput 是 Agent 在任务文档中登记的产出；归档状态、版本和问题由 Milo 投影。
@@ -221,7 +221,7 @@ func (f *Store) publishTaskOutputs(t *Task, workspace string) bool {
 			issues[output.ID] = outputVersionLimitIssue
 			continue
 		}
-		artifact := TaskArtifact{ID: flow.NewUUID(), OutputID: output.ID, Name: filepath.Base(path), SHA256: hash, Size: int(file.Size), EvidenceID: "publish:" + output.ID + ":" + hash, CreatedAt: f.Now().UTC()}
+		artifact := TaskArtifact{ID: storage.NewUUID(), OutputID: output.ID, Name: filepath.Base(path), SHA256: hash, Size: int(file.Size), EvidenceID: "publish:" + output.ID + ":" + hash, CreatedAt: f.Now().UTC()}
 		if file.Size <= taskArtifactLimit && storedArtifactBytes(t)+int(file.Size) <= maxTaskStoredBytes {
 			content, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: workspace, Name: path, Limit: file.Size + 1})
 			if err != nil {

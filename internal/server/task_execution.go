@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -98,9 +98,9 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 	var err error
 	deadline := time.Now().Add(busyRetryWindow)
 	for {
-		unlock, err = flow.LockRecord(s.Store.Root, "tasks", id, true)
+		unlock, err = storage.LockRecord(s.Store.Root, "tasks", id, true)
 		// 上一轮刚结束、尚未释放租约时短暂等待，避免用户看到无意义的“任务忙”。
-		if err == nil || !errors.Is(err, flow.ErrBusy) || s.taskActive(id) && !s.taskClosing(id) || time.Now().After(deadline) {
+		if err == nil || !errors.Is(err, storage.ErrBusy) || s.taskActive(id) && !s.taskClosing(id) || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -379,25 +379,6 @@ func (s *Service) resumeTask(w http.ResponseWriter, r *http.Request, id string) 
 		text = "Continue."
 	}
 	s.relayUserMessage(w, r, id, text, nil)
-}
-
-// answerTaskGate 处理关卡：授权时记下授权（Agent 改不了），再把用户的决定转达给 Agent，成果状态由 Agent 更新。
-func (s *Service) answerTaskGate(w http.ResponseWriter, r *http.Request, id, nodeID, decision string) {
-	t, err := s.Store.LoadTask(id)
-	if err != nil {
-		writeLoadError(w, err)
-		return
-	}
-	zh := runner.ResolveLocale(r.Header.Get("Accept-Language")) != "en"
-	text, err := s.Store.AnswerTaskGate(t, nodeID, decision, zh)
-	if err != nil {
-		writeError(w, http.StatusConflict, err)
-		return
-	}
-	s.relayUserMessage(w, r, id, text, func(current *task.Task) error {
-		_, err := s.Store.AnswerTaskGate(current, nodeID, decision, zh)
-		return err
-	})
 }
 
 func (s *Service) planStateIs(w http.ResponseWriter, id string, mismatch error, states ...string) bool {

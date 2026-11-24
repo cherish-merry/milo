@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -84,7 +84,7 @@ func NewStore(root string, now func() time.Time, newID func() string) *Store {
 		now = time.Now
 	}
 	if newID == nil {
-		newID = flow.NewUUID
+		newID = storage.NewUUID
 	}
 	return &Store{Root: root, Now: now, NewID: newID}
 }
@@ -116,7 +116,7 @@ func (s *Store) writeJSON(name string, value any) error {
 	if err = os.MkdirAll(s.Root, 0700); err != nil {
 		return err
 	}
-	return flow.SyncWrite(filepath.Join(s.Root, name), data, 0600)
+	return storage.SyncWrite(filepath.Join(s.Root, name), data, 0600)
 }
 
 // NormalizeRole 整理并校验一个角色：名字必填，头像缺字时取名字第一个字，颜色不合法时按 c1。

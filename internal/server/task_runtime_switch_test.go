@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -84,7 +84,7 @@ func TestSetModelSwitchesRuntimeBetweenTurns(t *testing.T) {
 		t.Fatalf("claude task should fall back from full access: %+v", view.Task)
 	}
 	// 执行中（拿不到任务锁）不能切换。
-	unlock, err := flow.LockRecord(s.Store.Root, "tasks", created.ID, true)
+	unlock, err := storage.LockRecord(s.Store.Root, "tasks", created.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}

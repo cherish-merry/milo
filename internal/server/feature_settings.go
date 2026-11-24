@@ -10,7 +10,7 @@ import (
 )
 
 // featureSettings 是功能开关（<data>/settings/features.json）。Outcomes 打开（默认）时新建任务使用成果模式（Beta）：
-// Agent 拆解成果计划、展示成果与交付检查、可挂参考 Flow；用户在设置里关掉后新建任务只做基础对话。
+// Agent 拆解成果计划、展示成果与交付检查；用户在设置里关掉后新建任务只做基础对话。
 // 开关只影响之后新建的任务，已有任务保持创建时的模式。
 type featureSettings struct {
 	Outcomes bool `json:"outcomes"`
@@ -86,8 +86,8 @@ func (s *Service) registerFeatureSettings(mux *http.ServeMux) {
 	})
 }
 
-// errChatOnlyTask 是对话模式任务收到计划、成果或 Flow 操作时的错误。
-var errChatOnlyTask = errors.New("这是基础对话任务，不支持成果计划和 Flow；在设置里打开「成果模式（Beta）」后新建任务再使用")
+// errChatOnlyTask 是对话模式任务收到计划或成果操作时的错误。
+var errChatOnlyTask = errors.New("这是基础对话任务，不支持成果计划；在设置里打开「成果模式（Beta）」后新建任务再使用")
 
 // chatOnlyAction 列出只属于成果模式的任务操作。
-var chatOnlyActions = map[string]bool{"approve_plan": true, "draft_flow": true, "answer_gate": true, "set_flow": true, "skip_step": true, "set_check": true, "save_as_flow": true, "delete_workflow": true}
+var chatOnlyActions = map[string]bool{"approve_plan": true, "set_check": true, "delete_workflow": true}

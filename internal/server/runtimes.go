@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 
@@ -47,11 +48,16 @@ type runtimeView struct {
 	Action         *runtimeAction `json:"action,omitempty"`
 	InstallCommand string         `json:"install_command,omitempty"`
 	LoginCommand   string         `json:"login_command,omitempty"`
+	// Binary 是在 PATH 里找的命令名；FoundAt、LinkCommand 见 runtime_path.go（只对本机请求给出）。
+	Binary      string `json:"binary,omitempty"`
+	FoundAt     string `json:"found_at,omitempty"`
+	LinkCommand string `json:"link_command,omitempty"`
 }
 
 func (s *Service) listRuntimes(w http.ResponseWriter, r *http.Request) {
 	// 设置页的「刷新」带 refresh=1：重新探测本地 CLI。
 	providers := s.taskProvidersFresh(r.Context(), r.URL.Query().Get("refresh") == "1")
+	local := localWorkspaceRequest(r)
 	infos := make([]runtimeView, 0, len(providers))
 	for _, p := range providers {
 		view := runtimeView{RuntimeInfo: p.Info, Action: s.runtimeActionView(p.Info.ID)}
@@ -62,12 +68,20 @@ func (s *Service) listRuntimes(w http.ResponseWriter, r *http.Request) {
 			if command, ok := loginCommand(p.Info.ID, binary); ok {
 				view.LoginCommand = command.Display
 			}
+			view.Binary = filepath.Base(binary)
+			if local {
+				s.fillPathHelp(&view)
+			}
 		}
 		infos = append(infos, view)
 	}
 	sort.Slice(infos, func(i, j int) bool { return infos[i].ID < infos[j].ID })
 	w.Header().Set("Cache-Control", "no-store")
 	payload := map[string]any{"default_runtime": task.LegacyTaskRuntime, "runtimes": infos}
+	// Milo 查找命令的目录：引导和设置里说明「PATH 里没有 codex，所以检测不到」时给用户看。
+	if local {
+		payload["search_dirs"] = searchDirs()
+	}
 	// Windows 没有 Git for Windows 也能用，只是 Agent 执行命令会走 PowerShell；引导里提一句。
 	if runtime.GOOS == "windows" {
 		if _, err := exec.LookPath("git"); err != nil {

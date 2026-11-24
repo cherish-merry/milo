@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -39,7 +39,6 @@ type Automation struct {
 	Runtime        string              `json:"runtime,omitempty"`
 	Model          string              `json:"model,omitempty"`
 	PermissionMode string              `json:"permission_mode,omitempty"`
-	FlowID         string              `json:"flow_id,omitempty"`
 	// Locale 是创建或编辑时的界面语言，定时运行时按它回复。
 	Locale string `json:"locale,omitempty"`
 	// StopAfterReport 为 true 时，前置检查通过、真正交给 AI 汇报一次后自动停用（Agent 请求的定时检查用）。
@@ -90,7 +89,7 @@ const (
 var ErrAutomationNotFound = errors.New("自动化不存在或已删除")
 
 func (f *Store) automationPath(id string) (string, error) {
-	if !flow.ValidID(id) {
+	if !storage.ValidID(id) {
 		return "", errors.New("invalid automation ID")
 	}
 	return filepath.Join(f.Root, "automations", id+".json"), nil
@@ -133,7 +132,7 @@ func (f *Store) SaveAutomation(a *Automation) error {
 	if err != nil {
 		return err
 	}
-	return flow.SyncWrite(path, data, 0600)
+	return storage.SyncWrite(path, data, 0600)
 }
 
 func (f *Store) DeleteAutomation(id string) error {

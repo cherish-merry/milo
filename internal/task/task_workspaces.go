@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/milo-dev/milo/internal/executor"
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/platform"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
 // TaskWorkspace 是任务创建时固定的目录快照，不跟随全局选择变化。
@@ -150,7 +150,7 @@ func (f *Store) RegisterTaskWorkspace(device, name, path string, create bool) (*
 	if err != nil {
 		return nil, err
 	}
-	if err = flow.SyncWrite(filepath.Join(f.Root, "task-workspaces.json"), data, 0600); err != nil {
+	if err = storage.SyncWrite(filepath.Join(f.Root, "task-workspaces.json"), data, 0600); err != nil {
 		return nil, err
 	}
 	return &item, nil

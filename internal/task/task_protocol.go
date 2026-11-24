@@ -9,13 +9,12 @@ import (
 )
 
 type MilestoneUpdate struct {
-	ReferenceNodeID string   `json:"reference_node_id,omitempty"`
-	Name            string   `json:"name,omitempty"`
-	Outcome         string   `json:"outcome,omitempty"`
-	Acceptance      TextList `json:"acceptance,omitempty"`
-	Workflow        string   `json:"workflow,omitempty"`
-	Title           string   `json:"title,omitempty"`
-	DependsOn       []string `json:"depends_on"`
+	Name       string   `json:"name,omitempty"`
+	Outcome    string   `json:"outcome,omitempty"`
+	Acceptance TextList `json:"acceptance,omitempty"`
+	Workflow   string   `json:"workflow,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	DependsOn  []string `json:"depends_on"`
 	// Steps 是这一项的子步骤进度，Origin 标记是用户要的（user）还是 Agent 自己加的（agent）；都只用于界面展示。
 	Steps  *StepProgress `json:"steps,omitempty"`
 	Origin string        `json:"origin,omitempty"`
@@ -29,10 +28,6 @@ type MilestoneUpdate struct {
 	Summary             string           `json:"summary"`
 	Result              json.RawMessage  `json:"result,omitempty"`
 	Evidence            []string         `json:"evidence"`
-	// Gate 与 Unapproved 只在投影里按参考 Flow 计算，供界面展示（见 projectGates）：Gate 为 user 表示等用户完成，
-	// approval 表示等用户授权；Unapproved 表示需要授权的成果没等授权就开始或完成了。
-	Gate       string `json:"gate,omitempty"`
-	Unapproved bool   `json:"unapproved,omitempty"`
 }
 
 // StepProgress 是一项成果的子步骤进度：total 总数、done 已完成数。
@@ -52,19 +47,18 @@ type RunProposal struct {
 // retained because it is already part of task.json and changing it provides no
 // user-visible benefit.
 type AutonomousEvent struct {
-	MilestoneIDs     []string              `json:"milestone_ids,omitempty"`
-	ReferenceNodeIDs []string              `json:"reference_node_ids,omitempty"`
-	Images           []runner.ChatImage    `json:"images,omitempty"`
-	Files            []ChatFile            `json:"files,omitempty"`
-	Seq              int                   `json:"seq"`
-	Time             time.Time             `json:"time"`
-	Kind             string                `json:"kind"`
-	Text             string                `json:"text,omitempty"`
-	Diagnostic       string                `json:"diagnostic,omitempty"`
-	Scope            string                `json:"scope,omitempty"`
-	Session          string                `json:"session,omitempty"`
-	Progress         *runner.AgentProgress `json:"progress,omitempty"`
-	Proposal         *RunProposal          `json:"proposal,omitempty"`
+	MilestoneIDs []string              `json:"milestone_ids,omitempty"`
+	Images       []runner.ChatImage    `json:"images,omitempty"`
+	Files        []ChatFile            `json:"files,omitempty"`
+	Seq          int                   `json:"seq"`
+	Time         time.Time             `json:"time"`
+	Kind         string                `json:"kind"`
+	Text         string                `json:"text,omitempty"`
+	Diagnostic   string                `json:"diagnostic,omitempty"`
+	Scope        string                `json:"scope,omitempty"`
+	Session      string                `json:"session,omitempty"`
+	Progress     *runner.AgentProgress `json:"progress,omitempty"`
+	Proposal     *RunProposal          `json:"proposal,omitempty"`
 	// NodeID 是早期版本标记的成果（代码变更归属、Milo 调度的成果轮次），只为读旧记录保留；
 	// item_started 事件用它记下哪一项刚开始做（进度图据此算这一项的用时）。
 	NodeID string `json:"node_id,omitempty"`

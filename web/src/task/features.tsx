@@ -3,7 +3,7 @@ import { request } from '../api'
 import './skill-sync.css'
 
 // 功能开关（后端 /api/settings/features）。outcomes 打开（默认）时新建任务使用成果模式（Beta）：拆解成果计划、
-// 展示成果与交付检查、可挂参考 Flow；用户关掉后只有基础对话。开关只影响之后新建的任务。
+// 展示成果与交付检查；用户关掉后只有基础对话。开关只影响之后新建的任务。
 export type FeatureSettings = { outcomes: boolean }
 
 // 与后端默认一致：读到之前、或后端没明确说 false，都按打开处理，新任务页不会先闪一下对话模式。
@@ -33,5 +33,5 @@ export function BetaSettings({ zh }: { zh: boolean }) {
     catch (e) { setError((e as Error).message || (zh ? '保存失败，请重试。' : 'Could not save. Retry.')) }
     finally { setSaving(false) }
   }
-  return <section><h2>{zh ? 'Beta 功能' : 'Beta features'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '成果模式' : 'Outcome mode'}</strong><p>{zh ? '默认打开。新建任务时由 Agent 拆解成果计划、确认后逐项交付，并展示成果、交付检查和参考 Flow。关闭后只有基础对话。只影响之后新建的任务。' : 'On by default. New tasks get an outcome plan to confirm, step-by-step delivery, results, delivery checks and reference Flows. Off means plain chat. Applies to tasks created afterwards.'}</p>{error && <p role="alert">{error}</p>}</div><button type="button" role="switch" className="skill-sync-switch" aria-checked={features.outcomes} aria-label={zh ? '成果模式' : 'Outcome mode'} disabled={saving} onClick={() => void toggle()} /></div></div></section>
+  return <section><h2>{zh ? 'Beta 功能' : 'Beta features'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '成果模式' : 'Outcome mode'}</strong><p>{zh ? '默认打开。新建任务时由 Agent 拆解成果计划、确认后逐项交付，并展示成果和交付检查。关闭后只有基础对话。只影响之后新建的任务。' : 'On by default. New tasks get an outcome plan to confirm, step-by-step delivery, results and delivery checks. Off means plain chat. Applies to tasks created afterwards.'}</p>{error && <p role="alert">{error}</p>}</div><button type="button" role="switch" className="skill-sync-switch" aria-checked={features.outcomes} aria-label={zh ? '成果模式' : 'Outcome mode'} disabled={saving} onClick={() => void toggle()} /></div></div></section>
 }

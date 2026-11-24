@@ -12,7 +12,7 @@ import (
 	"github.com/milo-dev/milo/internal/datadir"
 )
 
-// 数据目录放着任务、上传文件、自动化、工作空间分组和系统配置（模型、连接器、Prompt、Flow 模板、日志），
+// 数据目录放着任务、上传文件、自动化、工作空间分组和系统配置（模型、连接器、Prompt、日志），
 // 默认 ~/.milo，可以另选。选择记在默认目录的 data-dir.json，重新打开 Milo 后生效，不迁移旧数据。
 
 type dataDirView struct {

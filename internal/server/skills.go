@@ -15,11 +15,14 @@ import (
 
 // 技能由运行器 CLI 自己装载；这里只读取它们既有的安装目录用于展示和依赖检查，
 // 不复制技能、不改写 CLI 配置，也不代表技能已获执行授权。
+// 顺序即展示与查找顺序：共享目录 ~/.agents/skills 在前（它是「所有运行时」技能的规范位置），然后是各运行时自己的目录。
 var skillRoots = []struct{ Source, Dir string }{
+	{"agents", filepath.Join(".agents", "skills")},
 	{"claude-code", filepath.Join(".claude", "skills")},
 	{"codex", filepath.Join(".codex", "skills")},
 	{"codex", filepath.Join(".codex", "skills", ".system")},
-	{"agents", filepath.Join(".agents", "skills")},
+	{"grok", filepath.Join(".grok", "skills")},
+	{"deepseek", filepath.Join(".dsh", "skills")},
 }
 
 const skillDocumentLimit = 512 << 10
@@ -35,8 +38,8 @@ type installedSkill struct {
 	Document    string   `json:"document,omitempty"`
 	// Builtin 表示只有 Codex 自带的 .system 副本，不能删除。
 	Builtin bool `json:"builtin,omitempty"`
-	// MiloHub 是从 MiloHub 安装或发布到 MiloHub 时记录的包来源。
-	MiloHub *skillHubSource `json:"milohub,omitempty"`
+	// Runtimes 是实际会加载这个技能的运行时（按各运行时读取的目录算，见 skillRootRuntimes）。
+	Runtimes []string `json:"runtimes"`
 }
 
 func (s *Service) registerSkills(mux *http.ServeMux) {
@@ -87,11 +90,8 @@ func (s *Service) listSkills(w http.ResponseWriter, r *http.Request) {
 			skills = append(skills, skill)
 		}
 	}
-	sources := s.skillSources()
 	for i := range skills {
-		if source, ok := sources[skills[i].ID]; ok {
-			skills[i].MiloHub = &source
-		}
+		skills[i].Runtimes = skillRuntimes(skills[i].ID)
 	}
 	sort.SliceStable(skills, func(i, j int) bool { return skills[i].ID < skills[j].ID })
 	writeJSON(w, http.StatusOK, map[string]any{"skills": skills, "roots": roots})
@@ -102,9 +102,7 @@ func (s *Service) getSkill(w http.ResponseWriter, r *http.Request) {
 	source := r.URL.Query().Get("source")
 	for _, root := range skillDirectories() {
 		if skill, ok := readSkill(root.Source, root.Dir, id, true); ok && (source == "" || source == skill.Source) {
-			if hub, ok := s.skillSources()[id]; ok {
-				skill.MiloHub = &hub
-			}
+			skill.Runtimes = skillRuntimes(id)
 			writeJSON(w, http.StatusOK, map[string]any{"skill": skill})
 			return
 		}

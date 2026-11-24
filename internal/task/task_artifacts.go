@@ -38,7 +38,6 @@ func TaskProjection(t *Task) Task {
 	projected.Outputs = projectTaskOutputs(t)
 	projected.Runtime = t.EffectiveRuntime()
 	projected.Phase = t.PlanState()
-	projected.UncoveredSteps = t.uncoveredSteps()
 	projected.OutputIssues = nil
 	// 老快照可能丢弃文档中的展示字段；只读投影从原文恢复，不改写任务。
 	if fields, err := taskDocumentObject(t.Document); err == nil {
@@ -62,14 +61,13 @@ func TaskProjection(t *Task) Task {
 		}
 	}
 	projected.Plan = append([]MilestoneUpdate(nil), projected.Plan...)
-	t.projectGates(projected.Plan)
 	// 仅通过明确且经过验证的里程碑证据关联操作。
 	// 工具名称、时间窗口或活跃阶段都不能作为归属声明。
 	// 增量刷新可能没有新记录；保持空数组，界面不必区分 null 与 []。
 	projected.Events = append([]AutonomousEvent{}, t.Events...)
 	for i := range projected.Events {
 		e := &projected.Events[i]
-		e.MilestoneIDs, e.ReferenceNodeIDs = nil, nil
+		e.MilestoneIDs = nil
 		add := func(m MilestoneUpdate) {
 			for _, id := range e.MilestoneIDs {
 				if id == m.ID {
@@ -77,14 +75,6 @@ func TaskProjection(t *Task) Task {
 				}
 			}
 			e.MilestoneIDs = append(e.MilestoneIDs, m.ID)
-			if m.ReferenceNodeID != "" {
-				for _, id := range e.ReferenceNodeIDs {
-					if id == m.ReferenceNodeID {
-						return
-					}
-				}
-				e.ReferenceNodeIDs = append(e.ReferenceNodeIDs, m.ReferenceNodeID)
-			}
 		}
 		if e.Proposal != nil {
 			for _, m := range e.Proposal.Milestones {

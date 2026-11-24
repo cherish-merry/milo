@@ -124,17 +124,17 @@ func TestTurnsCarryRulesOnceAndFactsEveryTurn(t *testing.T) {
 		t.Fatalf("unchanged plan should not be repeated:\n%s", third)
 	}
 
-	// 用户在两轮之间改了计划相关的事实（在界面上授权了第一个成果）：附上状态和摘要。
+	// 用户在两轮之间改了计划相关的事实（第一个成果改成了等待用户）：附上状态和摘要。
 	current, err := h.store.LoadTask(h.id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	current.NodeApprovals = map[string]bool{"a": true}
+	current.Plan[0].Status = NodeBlocked
 	if err = h.store.SaveTask(current); err != nil {
 		t.Fatal(err)
 	}
 	fourth := h.say("进展如何？")
-	if !strings.HasPrefix(fourth, "# 本轮任务状态\n\n") || !strings.Contains(fourth, "- `a` 周报初稿：proposed（用户已授权执行）") || !strings.HasSuffix(fourth, "## 当前请求\n\n进展如何？") {
+	if !strings.HasPrefix(fourth, "# 本轮任务状态\n\n") || !strings.Contains(fourth, "- `a` 周报初稿：blocked") || !strings.HasSuffix(fourth, "## 当前请求\n\n进展如何？") {
 		t.Fatalf("fourth turn should carry the changed plan:\n%s", fourth)
 	}
 
