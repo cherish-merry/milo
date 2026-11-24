@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/platform"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
 // Local 在当前进程所在的机器上执行。Milo 服务端（本地模式）和设备上的 agentd 用的是同一份实现。
@@ -73,7 +73,7 @@ func (Local) ReadFile(_ context.Context, path string, limit int64) ([]byte, erro
 }
 
 func (Local) WriteFile(_ context.Context, path string, data []byte, perm fs.FileMode) error {
-	return flow.SyncWrite(path, data, perm)
+	return storage.SyncWrite(path, data, perm)
 }
 
 func (Local) CreateFile(_ context.Context, path string, data []byte, perm fs.FileMode) error {

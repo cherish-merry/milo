@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
 // TaskScheduleEntry 是调度器每 10 秒扫描时需要的那点任务信息。
@@ -38,7 +38,7 @@ func (f *Store) ListTaskSchedules() ([]TaskScheduleEntry, error) {
 	}
 	entries := make([]TaskScheduleEntry, 0, len(dirs))
 	for _, d := range dirs {
-		if !d.IsDir() || !flow.ValidID(d.Name()) {
+		if !d.IsDir() || !storage.ValidID(d.Name()) {
 			continue
 		}
 		path := filepath.Join(f.Root, "tasks", d.Name(), "task.json")

@@ -7,10 +7,8 @@ export type PromptCatalog = { revision: number; prompts: Record<string, string> 
 // 按下发方式分组：会话级规则整个会话只给一次（系统提示或开发者说明），每轮事实随消息附带；未登记的键归入「其他」。
 const promptUsage: Record<string, { group: PromptGroup; label: string; stage: string }> = {
   session_rules: { group: '会话级规则', label: '会话规则', stage: '每个任务会话开始时给一次（Claude 放进系统提示，Codex 作为开发者说明）：Agent 自己不知道的 Milo 约定——回复、计划与执行、成果、task.json、运行环境（Codex 任务多一段输出约定）' },
-  task_reference: { group: '会话级规则', label: '参考 Flow', stage: '任务关联了 Flow 时与会话规则一起给出；会话中途挂上或更换时在那一轮补发一次' },
   connector_lark: { group: '会话级规则', label: '飞书连接', stage: '已连接飞书时与会话规则一起给出；会话中途连接或账号变化时补发一次' },
   agent_remote_env: { group: '会话级规则', label: '远程执行环境', stage: '任务工作目录在其他设备、经工具桥执行时追加在系统提示末尾' },
-  flow_authoring: { group: '每轮事实', label: '沉淀为 Flow', stage: '用户点「沉淀为 Flow」时附在那条消息前：指导 Agent 从下次使用者的角度回顾本次任务、写环节和使用说明，把草稿写进任务目录的 flow-draft.json' },
   turn_notes: { group: '每轮事实', label: '每轮附注', stage: '随消息附带的事实，各段按需出现：计划有变化时的「本轮任务状态」、自动化运行说明、上传的附件、超出上限没发送的图片' },
 }
 const promptGroups = ['会话级规则', '每轮事实', '其他'] as const

@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 
 	"github.com/milo-dev/milo/internal/executor"
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
 // 文档由用户和 Agent 编辑；运行时快照与执行日志不能反向覆盖文档。
@@ -207,7 +207,6 @@ func (f *Store) PrepareTaskFiles(t *Task) error {
 		return err
 	}
 	defer unlock()
-	dir := filepath.Dir(doc.path)
 	data, err := doc.read(ctx)
 	if errors.Is(err, fs.ErrNotExist) {
 		data, err = json.MarshalIndent(map[string]any{"task_id": t.ID, "goal": t.Goal, "plan": t.Plan, "checks": []any{}, "outputs": []any{}}, "", "  ")
@@ -241,34 +240,7 @@ func (f *Store) PrepareTaskFiles(t *Task) error {
 		}
 		applyTaskDocument(t, data)
 	}
-	// 参考和工具说明是启动时的辅助文件，不是执行合同或权限授予。
-	referenceValue := t.FlowReference
-	if resolved := f.ResolveTaskReference(t.FlowReference); resolved != nil {
-		referenceValue = resolved
-	}
-	if referenceValue != nil {
-		// 画布坐标与执行无关，不交给 Agent；连线（depends_on）保留为建议顺序。
-		flat := *referenceValue
-		flat.NodePositions = nil
-		// 用户确认跳过的环节标出来，Agent 不再安排或询问。
-		if len(t.SkippedSteps) > 0 {
-			skipped := map[string]bool{}
-			for _, id := range t.SkippedSteps {
-				skipped[id] = true
-			}
-			flat.Nodes = append([]TaskReferenceNode(nil), flat.Nodes...)
-			for i := range flat.Nodes {
-				flat.Nodes[i].Skipped = skipped[flat.Nodes[i].ID]
-			}
-		}
-		referenceValue = &flat
-	}
-	reference, err := json.MarshalIndent(referenceValue, "", "  ")
-	if err != nil {
-		return err
-	}
-	// 规则随会话级说明给出，对话压缩后由 CLI 重建，不再另存 tools.json 供恢复。
-	return doc.ex.WriteFile(ctx, filepath.Join(dir, "reference-flow.json"), reference, 0600)
+	return nil
 }
 
 // SaveTaskDocument 直接保存任意 JSON 对象，不执行 Agent，也不要求计划或完成字段。
@@ -300,7 +272,7 @@ func (f *Store) saveTaskDocument(id string, data []byte, revision string) (*Task
 	if owner != "" && owner != id {
 		return nil, errors.New("task_id does not match task")
 	}
-	unlock, err := flow.LockTaskStorage(f.Root, id)
+	unlock, err := storage.LockTaskStorage(f.Root, id)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +319,7 @@ func (f *Store) saveTaskDocument(id string, data []byte, revision string) (*Task
 		return nil, err
 	}
 	dir, _ := f.TaskDir(id)
-	if err = flow.SyncWrite(filepath.Join(dir, "task.json"), snapshot, 0600); err != nil {
+	if err = storage.SyncWrite(filepath.Join(dir, "task.json"), snapshot, 0600); err != nil {
 		return nil, err
 	}
 	f.changed(id)

@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/prompt"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
 // ErrTaskStoppedByUser 仅由用户停止入口传入，不把超时或上游取消误判为主动取消。
@@ -108,7 +108,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		resume = false
 	}
 	if !resume {
-		t.Session = flow.NewUUID()
+		t.Session = storage.NewUUID()
 		t.SessionRuntime = t.EffectiveRuntime()
 	}
 	start := 0
@@ -162,17 +162,13 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	} else if message == "" && !resume {
 		message = t.Goal
 	}
-	reference := t.FlowReference
-	if resolved := rt.Store.ResolveTaskReference(t.FlowReference); resolved != nil {
-		reference = resolved
-	}
-	// 会话级说明：会话规则，以及按任务情况附带的参考 Flow 和已连接平台。新会话时它们随系统提示
+	// 会话级说明：会话规则，以及按任务情况附带的已连接平台。新会话时它们随系统提示
 	// （Claude Code）或开发者说明（Codex）给出，CLI 记录后整个会话沿用；续聊时只补发会话开始之后才出现或变化的部分。
 	connectors := ""
 	if rt.ConnectorBrief != nil {
 		connectors = rt.ConnectorBrief(ctx)
 	}
-	blocks := taskInstructionBlocks(rt.Prompts, t, workspace, reference, connectors, rt.Locale)
+	blocks := taskInstructionBlocks(rt.Prompts, t, workspace, connectors, rt.Locale)
 	if rt.TeamBlock != nil {
 		if name, key, text, ok := rt.TeamBlock(t, taskDirectory(t)); ok && strings.TrimSpace(text) != "" {
 			blocks = append(blocks, instructionBlock{name: name, key: key, text: text})
@@ -181,10 +177,10 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	var memoryTools []runner.MiloTool
 	if rt.Memory != nil && usesMiloMemory(t) {
 		// 共享记忆：索引作为会话级说明（变了就随下一条消息补发），正文和读写走 Milo 的记忆工具。
-		if block, ok := memoryInstructionBlock(rt.Prompts, rt.Memory); ok {
+		if block, ok := memoryInstructionBlock(rt.Prompts, rt.Memory, t); ok {
 			blocks = append(blocks, block)
 		}
-		memoryTools = rt.Memory.Tools(memorySource(t))
+		memoryTools = rt.Memory.Tools(memoryVisible(t), memorySource(t))
 	}
 	texts := make([]string, len(blocks))
 	for i, block := range blocks {
@@ -273,7 +269,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		if note := chatFilesNote(rt.Prompts, event.Files); note != "" {
 			text = strings.TrimSpace(text + "\n\n" + note)
 		}
-		id := flow.NewUUID()
+		id := storage.NewUUID()
 		if err := turnInbox.Send(runner.TurnInput{ID: id, Text: text, Images: event.Images}); err != nil {
 			return err
 		}
@@ -331,8 +327,6 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if observedErr != nil {
 		invokeErr = observedErr
 	}
-	// 用户要求沉淀为 Flow 时，Agent 这一轮写好的草稿在这里校验并存成 Flow，随本轮结束一起保存。
-	rt.Store.CollectFlowDraft(t)
 	if err = rt.acceptTaskSession(t, response.SessionID, resume); err != nil {
 		return finish("failed", err)
 	}

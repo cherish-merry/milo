@@ -9,18 +9,33 @@ import (
 	"github.com/milo-dev/milo/internal/runner"
 )
 
-func TestMemoryInstructionBlockFollowsTheIndex(t *testing.T) {
+func TestMemoryBlockShowsTheTasksLevels(t *testing.T) {
 	mem := &memory.Store{Dir: filepath.Join(t.TempDir(), "memory")}
-	empty, ok := memoryInstructionBlock(nil, mem)
-	if !ok || !strings.Contains(empty.text, "还没有记忆") || !strings.Contains(empty.text, "Remember") {
-		t.Fatalf("empty block = %+v", empty)
+	plain := &Task{Runtime: "grok"}
+	block, ok := memoryInstructionBlock(nil, mem, plain)
+	if !ok || !strings.Contains(block.text, "（还没有）") || strings.Contains(block.text, "## 这个工作目录") || strings.Contains(block.text, "## 这个群") {
+		t.Fatalf("plain task block = %s", block.text)
 	}
-	if _, err := mem.Put(memory.Entry{Name: "prefer-pnpm", Description: "前端用 pnpm", Type: "feedback", Body: "用 pnpm"}); err != nil {
-		t.Fatal(err)
+	inGroup := &Task{Runtime: "codex", GroupID: "g1", Workspace: &TaskWorkspace{Path: "/work/a"}}
+	mem.Put(memory.Dir("", "/work/a"), memory.Entry{Name: "pnpm", Description: "这个项目用 pnpm", Body: "x"})
+	mem.Put(memory.Group("g1"), memory.Entry{Name: "owner", Description: "C 负责网页", Body: "x"})
+	mem.Put(memory.Dir("", "/work/b"), memory.Entry{Name: "other", Description: "别的目录", Body: "x"})
+	block, _ = memoryInstructionBlock(nil, mem, inGroup)
+	for _, want := range []string{"directory：/work/a", "- pnpm — 这个项目用 pnpm", "## 这个群", "- owner — C 负责网页"} {
+		if !strings.Contains(block.text, want) {
+			t.Fatalf("missing %q in\n%s", want, block.text)
+		}
 	}
-	filled, _ := memoryInstructionBlock(nil, mem)
-	if strings.Contains(filled.text, "还没有记忆") || !strings.Contains(filled.text, "- prefer-pnpm（feedback）— 前端用 pnpm") || filled.key == empty.key {
-		t.Fatalf("filled block = %+v", filled)
+	if strings.Contains(block.text, "别的目录") {
+		t.Fatalf("other directories must not leak:\n%s", block.text)
+	}
+	managed := &Task{Workspace: &TaskWorkspace{Path: "/data/tasks/x/workspace", Managed: true}}
+	if memoryVisible(managed).Dir != nil {
+		t.Fatal("a directory Milo created for one task has no directory-level memory")
+	}
+	member := &Task{Parent: &TaskParent{GroupID: "g1"}}
+	if v := memoryVisible(member); v.Group == nil || v.Group.Key != "g1" {
+		t.Fatal("member subtasks see their group's memory")
 	}
 	if usesMiloMemory(&Task{Runtime: runner.ServiceRuntime}) || !usesMiloMemory(&Task{Runtime: "grok"}) {
 		t.Fatal("remote turns keep the server-side memory; local runtimes share Milo memory")

@@ -21,6 +21,8 @@ func (s *Service) registerInference(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/inference/auth", s.inferenceAuth)
 	mux.HandleFunc("GET /api/inference/models", s.inferenceModels)
 	mux.HandleFunc("GET /api/inference/usage", s.inferenceUsage)
+	mux.HandleFunc("GET /api/inference/billing", s.inferenceBilling)
+	mux.HandleFunc("POST /api/inference/billing/topup", s.inferenceTopup)
 	mux.HandleFunc("GET /api/inference/sync", s.skillSyncStatus)
 	mux.HandleFunc("POST /api/inference/sync", s.syncSkillsNow)
 	mux.HandleFunc("PUT /api/inference/sync/excluded", s.excludeSkill)
@@ -177,4 +179,68 @@ func (s *Service) inferenceUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "account": service.Account, "usage": report})
+}
+
+// inferenceBilling 代为读取当前用户在推理服务上的余额、流水和充值订单。
+func (s *Service) inferenceBilling(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	service, err := (runner.ModelSettingsStore{Root: s.DataDir}).LoadInferenceService()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if service.URL == "" || service.Token == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"configured": false})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	billing, err := remoteturn.FetchBilling(ctx, service.URL, service.Token)
+	if errors.Is(err, remoteturn.ErrBillingUnsupported) {
+		writeJSON(w, http.StatusOK, map[string]any{"configured": true, "billing": map[string]any{"enabled": false}})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, serviceError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "billing": billing})
+}
+
+// inferenceTopup 代为创建充值订单，返回收银台链接，由界面用系统浏览器打开。
+func (s *Service) inferenceTopup(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var input struct {
+		Amount string `json:"amount"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || strings.TrimSpace(input.Amount) == "" {
+		writeError(w, http.StatusBadRequest, errors.New("请选择充值金额"))
+		return
+	}
+	service, err := (runner.ModelSettingsStore{Root: s.DataDir}).LoadInferenceService()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if service.URL == "" || service.Token == "" {
+		writeError(w, http.StatusConflict, errors.New("请先连接推理服务并登录"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	order, err := remoteturn.CreateTopup(ctx, service.URL, service.Token, strings.TrimSpace(input.Amount))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, serviceError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, order)
+}
+
+func serviceError(err error) error {
+	if errors.Is(err, remoteturn.ErrTokenRejected) {
+		return errors.New("推理服务拒绝了令牌（登录可能已过期），请重新登录或填写令牌")
+	}
+	return err
 }

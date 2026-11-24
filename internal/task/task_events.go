@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
 // 事件只追加：task.json 保存任务元数据，事件逐行写入 events.jsonl。
@@ -42,7 +42,7 @@ func (f *Store) writeTaskEvents(id string, events []AutonomousEvent) error {
 			return err
 		}
 	}
-	return flow.SyncWrite(path, buffer.Bytes(), 0600)
+	return storage.SyncWrite(path, buffer.Bytes(), 0600)
 }
 
 // syncTaskEvents 保证日志已经存在：日志尚未建立而内存里有事件时先整体写出，之后才允许追加。
@@ -244,7 +244,7 @@ func (f *Store) MigrateTaskEvents() (int, error) {
 }
 
 func (f *Store) migrateTaskEvents(id string) error {
-	unlock, err := flow.LockTaskStorage(f.Root, id)
+	unlock, err := storage.LockTaskStorage(f.Root, id)
 	if err != nil {
 		return err
 	}

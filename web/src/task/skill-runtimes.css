@@ -1,0 +1,13 @@
+/* 技能能被哪些运行时用：四个运行时固定顺序，能用的实心、不能用的淡显；以及「对齐到所有运行时」的提示条。 */
+.skill-runtime-chips { display: flex; flex-wrap: wrap; gap: var(--milo-space-1); margin-top: var(--milo-space-2); }
+.skill-runtime-chips span { padding: 2px var(--milo-space-2); border-radius: var(--milo-r-sm); font-size: var(--milo-fs-xs); line-height: 1.6; white-space: nowrap; }
+.skill-runtime-chips .on { background: var(--milo-accent-soft); color: var(--milo-accent-text); }
+.skill-runtime-chips .off { border: 1px dashed var(--milo-line-strong); color: var(--milo-text-3); text-decoration: line-through; }
+.skill-runtime-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--milo-space-3); margin: 0 0 var(--milo-space-4); }
+.skill-runtime-row > span:first-child { color: var(--milo-text-2); font-size: var(--milo-fs-sm); font-weight: 600; }
+.skill-runtime-row .skill-runtime-chips { margin-top: 0; }
+.skill-runtime-row small { color: var(--milo-text-3); font-size: var(--milo-fs-xs); }
+.skill-align-banner { display: flex; align-items: center; justify-content: space-between; gap: var(--milo-space-3); margin: 0 0 var(--milo-space-4); padding: var(--milo-space-2) var(--milo-space-3); border: 1px solid var(--milo-line); border-radius: var(--milo-r-sm); background: var(--milo-raised); }
+.skill-align-banner p { margin: 0; color: var(--milo-text-2); font-size: var(--milo-fs-sm); }
+.skill-align-banner .flow-card-action { flex: none; }
+.task-skill-library .skill-align-banner p { margin: 0; }

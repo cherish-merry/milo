@@ -9,67 +9,76 @@ import (
 	"testing"
 )
 
-func TestStoreRoundTripAndTools(t *testing.T) {
-	s := &Store{Dir: filepath.Join(t.TempDir(), "memory")}
-	if index, err := s.Index(); err != nil || index != "" {
-		t.Fatalf("empty index = %q %v", index, err)
-	}
-	tools := s.Tools(Source{Task: "t1", Runtime: "codex"})
-	call := func(name string, args any) (string, error) {
-		raw, _ := json.Marshal(args)
-		for _, tool := range tools {
-			if tool.Name() == name {
-				return tool.Handle(context.Background(), raw)
-			}
+
+func run(t *testing.T, s *Store, visible Visible, name string, args any) (string, error) {
+	t.Helper()
+	raw, _ := json.Marshal(args)
+	for _, tool := range s.Tools(visible, Source{Task: "t1", Runtime: "codex"}) {
+		if tool.Name() == name {
+			return tool.Handle(context.Background(), raw)
 		}
-		t.Fatalf("no tool %s", name)
-		return "", nil
 	}
-	if _, err := call(RememberTool, map[string]any{"name": "prefer-pnpm", "description": "前端用 pnpm", "type": "feedback", "body": "用 pnpm。\n\n**Why:** 团队统一"}); err != nil {
+	t.Fatalf("no tool %s", name)
+	return "", nil
+}
+
+func TestScopesKeepTasksApart(t *testing.T) {
+	s := &Store{Dir: filepath.Join(t.TempDir(), "memory")}
+	dirA, dirB, group := Dir("", "/work/a"), Dir("", "/work/b"), Group("g1")
+	inA := Visible{Dir: &dirA}
+	inB := Visible{Dir: &dirB}
+	inGroup := Visible{Dir: &dirA, Group: &group}
+	if _, err := run(t, s, inA, RememberTool, map[string]any{"name": "pnpm", "description": "这个项目用 pnpm", "scope": "directory", "body": "用 pnpm"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := call(RememberTool, map[string]any{"name": "../escape", "description": "x", "type": "user", "body": "x"}); err == nil {
-		t.Fatal("path-like name must be rejected")
-	}
-	entry, err := s.Get("prefer-pnpm")
-	if err != nil || entry.Source.Runtime != "codex" || entry.Source.Task != "t1" || !strings.Contains(entry.Body, "Why") {
-		t.Fatalf("entry = %+v %v", entry, err)
-	}
-	// 另一个运行时更新同一条：保留创建时间，来源换成最后写它的。
-	other := s.Tools(Source{Task: "t2", Runtime: "grok"})
-	raw, _ := json.Marshal(map[string]any{"name": "prefer-pnpm", "description": "前端统一用 pnpm", "type": "feedback", "body": "用 pnpm"})
-	if text, err := other[0].Handle(context.Background(), raw); err != nil || !strings.Contains(text, "已更新") {
-		t.Fatalf("update = %q %v", text, err)
-	}
-	updated, _ := s.Get("prefer-pnpm")
-	if !updated.Created.Equal(entry.Created) || updated.Source.Runtime != "grok" {
-		t.Fatalf("updated = %+v", updated)
-	}
-	index, _ := s.Index()
-	if index != "- prefer-pnpm（feedback）— 前端统一用 pnpm" {
-		t.Fatalf("index = %q", index)
-	}
-	if text, _ := call(RecallTool, map[string]any{"names": []string{"prefer-pnpm", "missing"}}); !strings.Contains(text, "用 pnpm") || !strings.Contains(text, "没有这条记忆") {
-		t.Fatalf("recall = %q", text)
-	}
-	if data, _ := os.ReadFile(filepath.Join(s.Dir, "MEMORY.md")); !strings.Contains(string(data), "prefer-pnpm") {
-		t.Fatalf("MEMORY.md = %s", data)
-	}
-	if _, err := call(ForgetTool, map[string]any{"name": "prefer-pnpm"}); err != nil {
+	if _, err := run(t, s, inGroup, RememberTool, map[string]any{"name": "owner-c", "description": "C 负责网页", "scope": "group", "body": "C 做网页"}); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := s.List(); len(entries) != 0 {
+	if _, err := run(t, s, inB, RememberTool, map[string]any{"name": "chinese", "description": "用中文", "scope": "global", "body": "中文"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, s, inB, RememberTool, map[string]any{"name": "x", "description": "x", "scope": "group", "body": "x"}); err == nil {
+		t.Fatal("a task outside any group cannot write group memory")
+	}
+	if text, _ := run(t, s, inA, RecallTool, map[string]any{"names": []string{"pnpm", "chinese", "owner-c"}}); !strings.Contains(text, "用 pnpm") || !strings.Contains(text, "中文") || strings.Contains(text, "C 做网页") {
+		t.Fatalf("dir A sees its dir + global, not the group: %s", text)
+	}
+	if text, _ := run(t, s, inB, RecallTool, map[string]any{"names": []string{"pnpm"}}); strings.Contains(text, "用 pnpm") {
+		t.Fatalf("dir B must not see dir A: %s", text)
+	}
+	if text, _ := run(t, s, inGroup, RecallTool, map[string]any{"names": []string{"owner-c"}}); !strings.Contains(text, "C 做网页") {
+		t.Fatalf("group task sees group memory: %s", text)
+	}
+	scopes, _ := s.Scopes()
+	if len(scopes) != 3 {
+		t.Fatalf("scopes = %+v", scopes)
+	}
+	all, _ := s.ListAll()
+	if len(all) != 3 || all[0].Scope.Kind != ScopeGlobal {
+		t.Fatalf("all = %+v", all)
+	}
+	if _, err := run(t, s, inA, ForgetTool, map[string]any{"name": "pnpm"}); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := s.List(dirA); len(entries) != 0 {
 		t.Fatalf("after forget = %+v", entries)
 	}
-	trash, _ := filepath.Glob(filepath.Join(s.Dir, ".trash", "prefer-pnpm.*.md"))
-	if len(trash) != 1 {
+	if trash, _ := filepath.Glob(filepath.Join(s.Dir, ".trash", "dir-pnpm.*.md")); len(trash) != 1 {
 		t.Fatalf("forgotten entry must be recoverable: %v", trash)
 	}
 }
 
-func TestParseClaudeMemoryFile(t *testing.T) {
-	entry, err := Parse([]byte("---\nname: x\ndescription: d\nmetadata:\n  type: feedback\n---\n\nbody line\n"))
-	if err != nil || entry.Type != "feedback" || entry.Description != "d" || entry.Body != "body line" {
-		t.Fatalf("entry = %+v %v", entry, err)
+func TestFlatMemoriesMoveToGlobal(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "memory")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "old.md"), []byte("---\nname: old\ndescription: d\ntype: feedback\n---\n\nbody\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte("- old"), 0o600)
+	s := &Store{Dir: dir}
+	entries, err := s.List(Global())
+	if err != nil || len(entries) != 1 || entries[0].Body != "body" || entries[0].Description != "d" {
+		t.Fatalf("entries = %+v %v", entries, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "old.md")); !os.IsNotExist(err) {
+		t.Fatal("flat file must be moved")
 	}
 }

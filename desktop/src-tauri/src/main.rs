@@ -7,9 +7,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use tauri::webview::{DownloadEvent, NewWindowResponse};
-use tauri::{Manager, RunEvent, Runtime, Url, Webview, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Manager, RunEvent, Runtime, State, Url, Webview, WebviewUrl, WebviewWindowBuilder,
+};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent, TerminatedPayload};
 use tauri_plugin_shell::ShellExt;
+use tauri_plugin_updater::UpdaterExt;
 
 /// 退出时留给后端的收尾时间：它要先取消进行中的回合（结束其进程组并记录取消，
 /// 后端自身最多等 10 秒），再关闭 HTTP 服务。必须比后端的等待上限长，否则提前
@@ -410,6 +413,88 @@ impl Backend {
     }
 }
 
+/// 打包时配置了更新地址和公钥（tauri.conf.json 的 plugins.updater）才启用自动更新；
+/// 本地开发和未配置的测试包里更新插件不注册，界面上的入口显示为不可用。
+struct Updates {
+    enabled: bool,
+}
+
+#[derive(serde::Serialize)]
+struct UpdateInfo {
+    enabled: bool,
+    current: String,
+    available: bool,
+    version: Option<String>,
+    notes: Option<String>,
+}
+
+fn updates_configured<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|config| config.get("pubkey"))
+        .and_then(|key| key.as_str())
+        .is_some_and(|key| !key.trim().is_empty())
+}
+
+/// 查询有没有新版本。只读，不下载。
+#[tauri::command]
+async fn app_update_check(
+    app: AppHandle,
+    updates: State<'_, Updates>,
+) -> Result<UpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    if !updates.enabled {
+        return Ok(UpdateInfo { enabled: false, current, available: false, version: None, notes: None });
+    }
+    let update = app
+        .updater()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(UpdateInfo {
+        enabled: true,
+        current,
+        available: update.is_some(),
+        version: update.as_ref().map(|update| update.version.clone()),
+        notes: update.and_then(|update| update.body),
+    })
+}
+
+/// 下载并安装新版本后重启。顺序很重要：先下载并校验签名（失败时什么都没变），再走与退出
+/// 相同的优雅流程停掉后端（取消进行中的回合、释放数据目录锁和端口，Windows 安装器也才能
+/// 覆盖 milo-server.exe），最后安装并重启。安装失败也重启，回到旧版本而不是留一个没有后端的窗口。
+#[tauri::command]
+async fn app_update_install(
+    app: AppHandle,
+    updates: State<'_, Updates>,
+    backend: State<'_, Arc<Backend>>,
+) -> Result<(), String> {
+    if !updates.enabled {
+        return Err("updates are not configured".into());
+    }
+    let update = app
+        .updater()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "already up to date".to_string())?;
+    let bytes = update
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(|error| error.to_string())?;
+    let backend = backend.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || backend.stop()).await;
+    if let Err(error) = update.install(bytes) {
+        eprintln!("Milo: update install failed: {error}");
+    }
+    app.request_restart();
+    Ok(())
+}
+
 fn main() {
     let backend = Arc::new(Backend::default());
     let started = backend.clone();
@@ -422,7 +507,17 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_shell::init())
+        // 界面是本地后端的 http 页面，WebKit/WebView2 里网页通知不可用；插件把 window.Notification
+        // 换成系统原生通知（显示 Milo 名称和图标），capabilities/backend.json 只对本机后端页面放行。
+        .plugin(tauri_plugin_notification::init())
+        .manage(backend.clone())
+        .invoke_handler(tauri::generate_handler![app_update_check, app_update_install])
         .setup(move |app| {
+            let enabled = updates_configured(app.handle());
+            if enabled {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            app.manage(Updates { enabled });
             let downloads = Mutex::new(Vec::new());
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Milo")

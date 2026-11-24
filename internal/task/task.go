@@ -15,49 +15,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 )
-
-type TaskReferenceNode struct {
-	ID                 string   `json:"id"`
-	Title              string   `json:"title"`
-	Objective          string   `json:"objective"`
-	Deliverable        string   `json:"deliverable"`
-	ReferenceMaterials string   `json:"reference_materials,omitempty"`
-	Criteria           string   `json:"criteria"`
-	DependsOn          []string `json:"depends_on,omitempty"`
-	// Owner 为 user 时由用户完成；RequiresApproval 表示执行前要用户授权。两者由 Milo 调度时强制执行。
-	Owner            string `json:"owner,omitempty"`
-	RequiresApproval bool   `json:"requires_approval,omitempty"`
-	// Skipped 只出现在写给 Agent 的参考文件里：用户已确认跳过这个环节，不要再安排或询问。
-	Skipped bool `json:"skipped,omitempty"`
-}
-
-type UncoveredStep struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-}
-type TaskReferenceEdge struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	On   string `json:"on"`
-}
-type TaskFlowReference struct {
-	// 只保留环节（Nodes）；旧快照里的交付物、检查和经验读取时直接忽略。
-	Readme                 string                       `json:"readme,omitempty"`
-	Dependencies           flow.FlowDependencies        `json:"dependencies,omitempty"`
-	DeliverableDescription string                       `json:"deliverable_description,omitempty"`
-	Summary                string                       `json:"summary,omitempty"`
-	Objective              string                       `json:"objective,omitempty"`
-	NodePositions          map[string]flow.NodePosition `json:"node_positions,omitempty"`
-	Nodes                  []TaskReferenceNode          `json:"nodes,omitempty"`
-	Edges                  []TaskReferenceEdge          `json:"edges,omitempty"`
-	FlowID                 string                       `json:"flow_id"`
-	Name                   string                       `json:"name"`
-	Version                string                       `json:"version"`
-	Guidance               string                       `json:"guidance,omitempty"` // 仅旧快照：新快照的环节在 Nodes 中
-}
 
 type TaskSchedule struct {
 	ID          string    `json:"id"`
@@ -73,7 +33,7 @@ type TaskSchedule struct {
 }
 
 type Task struct {
-	// Mode 是任务创建时定下的模式：chat 只做对话；空值是成果模式（拆解计划、展示成果、参考 Flow），
+	// Mode 是任务创建时定下的模式：chat 只做对话；空值是成果模式（拆解计划、展示成果），
 	// 也是开关出现之前所有旧任务的模式。创建后不再随设置变化，避免同一会话中途换规则。
 	Mode       string              `json:"mode,omitempty"`
 	Schedules  []TaskSchedule      `json:"schedules,omitempty"`
@@ -98,8 +58,6 @@ type Task struct {
 	Forward *TaskForwardRequest `json:"forward_request,omitempty"`
 	// AuthRequired 来自任务文档，界面据此显示登录/授权卡片。
 	AuthRequired *TaskAuthRequest `json:"auth_required,omitempty"`
-	// FlowDraft 是用户点「沉淀为 Flow」后的起草进度（见 TaskFlowDraft），由 Milo 记录，不来自任务文档。
-	FlowDraft *TaskFlowDraft `json:"flow_draft,omitempty"`
 	// OutputIssues 记录最近一次发布时每个产出未能归档的原因，界面据此提示而不是静默丢弃。
 	OutputIssues map[string]string `json:"output_issues,omitempty"`
 	// PlanState 只在 API 投影中计算，不持久化。
@@ -112,36 +70,30 @@ type Task struct {
 	Runtime   string            `json:"runtime,omitempty"`
 	Model     string            `json:"model,omitempty"`
 	// Effort 是思考强度（low、high、xhigh 等）；为空时沿用 CLI 自己的设置。
-	Effort         string             `json:"effort,omitempty"`
-	PermissionMode string             `json:"permission_mode,omitempty"`
-	SessionRuntime string             `json:"session_runtime,omitempty"`
-	Name           string             `json:"name,omitempty"`
-	Pinned         bool               `json:"pinned,omitempty"`
-	Archived       bool               `json:"archived,omitempty"`
-	FlowReference  *TaskFlowReference `json:"flow_reference,omitempty"`
-	// NodeApprovals 记录用户在界面上授权过的成果；存在任务记录里而不是任务文档，Agent 改不了。
-	NodeApprovals map[string]bool `json:"node_approvals,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	SessionRuntime string `json:"session_runtime,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Pinned         bool   `json:"pinned,omitempty"`
+	Archived       bool   `json:"archived,omitempty"`
 	// RuntimeSessions 是任务切换运行时后暂存的其他运行时的原生会话（见 SwitchTaskRuntime），不含当前会话。
 	RuntimeSessions map[string]TaskRuntimeSession `json:"runtime_sessions,omitempty"`
 	// runtimeSwitch 只在 SwitchTaskRuntime 保存切换的那一次为真，放行运行时的变更。
 	runtimeSwitch bool
-	// SkippedSteps 是用户确认跳过的参考环节；UncoveredSteps 只在投影里计算，列出还没安排成果也没确认跳过的环节。
-	SkippedSteps   []string          `json:"skipped_steps,omitempty"`
-	UncoveredSteps []UncoveredStep   `json:"uncovered_steps,omitempty"`
-	Artifacts      []TaskArtifact    `json:"artifacts,omitempty"`
-	ID             string            `json:"id"`
-	Goal           string            `json:"goal"`
-	Status         string            `json:"status"`
-	Session        string            `json:"session"`
-	CreatedAt      time.Time         `json:"created_at"`
-	UpdatedAt      time.Time         `json:"updated_at"`
-	Events         []AutonomousEvent `json:"events"`
-	Plan           []MilestoneUpdate `json:"plan"`
+	Artifacts     []TaskArtifact    `json:"artifacts,omitempty"`
+	ID            string            `json:"id"`
+	Goal          string            `json:"goal"`
+	Status        string            `json:"status"`
+	Session       string            `json:"session"`
+	CreatedAt     time.Time         `json:"created_at"`
+	UpdatedAt     time.Time         `json:"updated_at"`
+	Events        []AutonomousEvent `json:"events"`
+	Plan          []MilestoneUpdate `json:"plan"`
 }
 
 const DefaultTaskPermissionMode = "auto"
 
-// TaskModeChat 是基础对话模式：不要求 Agent 维护计划和成果，不挂参考 Flow。
+// TaskModeChat 是基础对话模式：不要求 Agent 维护计划和成果。
 const TaskModeChat = "chat"
 
 // ChatOnly 判断任务是否是基础对话模式。
@@ -236,7 +188,7 @@ func (t *Task) EffectivePermissionMode() string {
 }
 
 func (f *Store) TaskDir(id string) (string, error) {
-	if !flow.ValidID(id) {
+	if !storage.ValidID(id) {
 		return "", errors.New("invalid task ID")
 	}
 	return filepath.Join(f.Root, "tasks", id), nil
@@ -368,7 +320,7 @@ func (f *Store) writeTaskMetadata(t *Task) error {
 	if err != nil {
 		return err
 	}
-	if err = flow.SyncWrite(filepath.Join(dir, "task.json"), data, 0600); err != nil {
+	if err = storage.SyncWrite(filepath.Join(dir, "task.json"), data, 0600); err != nil {
 		return err
 	}
 	f.rememberMetadata(t.ID, t, data)
@@ -377,11 +329,7 @@ func (f *Store) writeTaskMetadata(t *Task) error {
 }
 
 func (f *Store) SaveTask(t *Task) error {
-	// 对话模式的任务不挂参考 Flow：调用方无论从哪里带来参考（复制、自动化、新建时选的 Flow），这里统一去掉。
-	if t.ChatOnly() {
-		t.FlowReference = nil
-	}
-	unlock, err := flow.LockTaskStorage(f.Root, t.ID)
+	unlock, err := storage.LockTaskStorage(f.Root, t.ID)
 	if err != nil {
 		return err
 	}
@@ -518,7 +466,7 @@ func (f *Store) RenameTask(id, name string) (*Task, error) {
 	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > MaxTaskNameLength {
 		return nil, ErrTaskName
 	}
-	unlock, err := flow.LockTaskStorage(f.Root, id)
+	unlock, err := storage.LockTaskStorage(f.Root, id)
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +484,7 @@ func (f *Store) RenameTask(id, name string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = flow.SyncWrite(filepath.Join(dir, "task-name.json"), data, 0600); err != nil {
+	if err = storage.SyncWrite(filepath.Join(dir, "task-name.json"), data, 0600); err != nil {
 		return nil, err
 	}
 	task.Name = name
@@ -598,7 +546,7 @@ func (f *Store) taskEventObserved(t *Task, e AutonomousEvent) error {
 func (f *Store) taskEvent(t *Task, e AutonomousEvent, refreshDocument bool) error {
 	e.Seq = len(t.Events) + 1
 	e.Time = f.Now().UTC()
-	unlock, err := flow.LockTaskStorage(f.Root, t.ID)
+	unlock, err := storage.LockTaskStorage(f.Root, t.ID)
 	if err != nil {
 		return err
 	}

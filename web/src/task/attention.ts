@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Task } from './model'
+import { inDesktopShell } from '../api'
 
 // 任务要人看的提醒：一轮结束（完成、出错、需要处理）时，
 // 在侧栏任务行亮一个点、在页面标题上计数；等你批准由任务行直接按待批准数显示。依据是轮询到的任务列表，
@@ -111,10 +112,42 @@ export function useTaskAttention(tasks: Task[], selectedId: string) {
 
 // ---- 群：有事等你时发系统通知 ----
 
-// 要通知权限：第一次在群里说话时问（要在用户的点击里问，浏览器才弹窗）。
-export function requestNotifications() {
-  if (typeof Notification === 'undefined' || Notification.permission !== 'default') return
-  try { void Notification.requestPermission() } catch { /* 不支持就算了 */ }
+// 系统通知权限。客户端里由外壳的通知插件接管 window.Notification、走系统原生通知，不用向浏览器要权限；
+// 网页版不直接弹浏览器的授权框（只显示一串地址、不说为什么），先在群聊里用提示条说明用途，用户点「开启」才请求。
+export type NoticeState = 'granted' | 'default' | 'denied' | 'unsupported'
+const promptKey = 'milo.notify.prompt.dismissed'
+const noticeListeners = new Set<() => void>()
+function noticeChanged() { noticeListeners.forEach(listener => listener()) }
+function subscribeNotice(listener: () => void) { noticeListeners.add(listener); return () => { noticeListeners.delete(listener) } }
+
+function noticeState(): NoticeState {
+  if (inDesktopShell()) return 'granted'
+  if (typeof Notification === 'undefined') return 'unsupported'
+  return Notification.permission as NoticeState
+}
+
+function promptDismissed() { try { return localStorage.getItem(promptKey) === '1' } catch { return false } }
+
+// 群聊里要不要显示「开启系统通知」提示条：网页版、还没问过、用户没点过「暂不」。
+export function useNotificationPrompt() {
+  const state = useSyncExternalStore(subscribeNotice, noticeState)
+  const dismissed = useSyncExternalStore(subscribeNotice, promptDismissed)
+  return {
+    show: state === 'default' && !dismissed,
+    // 必须在用户的点击里调用，浏览器才会弹授权框。
+    enable: async () => { try { await Notification.requestPermission() } catch { /* 不支持就算了 */ } noticeChanged() },
+    dismiss: () => { try { localStorage.setItem(promptKey, '1') } catch { /* 存不下时只在本页有效 */ } noticeChanged() },
+  }
+}
+
+// 发一条系统通知。客户端里插件的通知没有点击回调，点通知会把 Milo 切到前台。
+function showNotice(title: string, body: string, tag: string, onClick: () => void) {
+  if (noticeState() !== 'granted') return
+  try {
+    if (inDesktopShell()) { new Notification(title, { body }); return }
+    const notice = new Notification(title, { body, tag })
+    notice.onclick = () => { window.focus(); onClick(); notice.close() }
+  } catch { /* 不支持就算了 */ }
 }
 
 type GroupLike = { id: string; name: string; chat_task?: string }
@@ -147,11 +180,8 @@ export function useGroupAttention(tasks: GroupTask[], groups: GroupLike[], zh: b
           next.add(signal.key)
           if (!seen.current || seen.current.has(signal.key)) continue
           const watching = group.chat_task === current.current && isWindowActive()
-          if (watching || typeof Notification === 'undefined' || Notification.permission !== 'granted') continue
-          try {
-            const notice = new Notification(`${group.name} · ${signal.title}`, { body: signal.body, tag: signal.key })
-            notice.onclick = () => { window.focus(); if (group.chat_task) opener.current(group.chat_task, task.id); notice.close() }
-          } catch { /* 不支持就算了 */ }
+          if (watching) continue
+          showNotice(`${group.name} · ${signal.title}`, signal.body, signal.key, () => { if (group.chat_task) opener.current(group.chat_task, task.id) })
         }
       }
     }

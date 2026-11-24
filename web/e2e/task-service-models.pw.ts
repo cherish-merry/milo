@@ -12,6 +12,8 @@ for (const width of [1440, 390]) {
   const created: unknown[] = []
   await page.route('**/api/**', async route => {
    const path = new URL(route.request().url()).pathname
+   // 已经在用的用户：首启引导完成过（还没有任务的新用户会先看到全屏启动引导，见 startup-guide.pw.ts）。
+   if (path === '/api/settings/onboarding') return route.fulfill({ json: { completed_at: '2026-11-20T00:00:00Z', runtime: 'claude-code' } })
    if (route.request().method() === 'POST' && path === '/api/tasks') {
     const body = route.request().postDataJSON()
     created.push(body)

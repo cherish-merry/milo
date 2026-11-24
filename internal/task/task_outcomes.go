@@ -372,5 +372,5 @@ func (f *Store) ClearTaskAuthRequest(t *Task) error {
 	return f.EditTaskDocument(t, func(fields map[string]json.RawMessage) error { delete(fields, "auth_required"); return nil })
 }
 
-// InitializeTaskChecks 保留调用点：Flow 只有环节，不再给任务下发交付检查。
+// InitializeTaskChecks 保留调用点：目前不给任务下发交付检查。
 func (f *Store) InitializeTaskChecks(t *Task) error { return nil }

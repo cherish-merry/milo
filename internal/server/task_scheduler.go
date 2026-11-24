@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 )
 
@@ -69,7 +69,7 @@ func (s *Service) reconcileTaskSchedules() {
 				return fmt.Sprintf("定时执行节点“%s”（第 %d 次）：只执行该节点本次巡检并记录真实结果，不重复其他已完成节点。", current.NodeTitle, current.RunCount), nil
 			})
 			// 租约被占说明任务正在执行，下个 tick 再试；其他启动失败要让用户看见，并顺延到下一个周期避免每 10 秒重试。
-			if err != nil && !errors.Is(err, flow.ErrBusy) && !errors.Is(err, errScheduleNotDue) {
+			if err != nil && !errors.Is(err, storage.ErrBusy) && !errors.Is(err, errScheduleNotDue) {
 				s.updateSchedule(t.ID, id, func(t *task.Task, current *task.TaskSchedule) error {
 					current.NextRunAt = now.Add(time.Duration(current.IntervalMin) * time.Minute)
 					return s.Store.TaskEvent(t, task.AutonomousEvent{Kind: "schedule_failed", Text: fmt.Sprintf("定时执行节点“%s”未能启动：%s", current.NodeTitle, runner.SafeToolEvidence(err.Error()))})
@@ -97,7 +97,7 @@ func findSchedule(t *task.Task, id string) *task.TaskSchedule {
 // updateSchedule 在非阻塞执行租约内重新读取任务后修改一个计划；任务忙时跳过，留给下个 tick。
 // 计划已到期时同时标记为 completed。change 自行保存时（例如写事件）返回其错误，否则在这里保存。
 func (s *Service) updateSchedule(taskID, scheduleID string, change func(*task.Task, *task.TaskSchedule) error) {
-	unlock, err := flow.LockRecord(s.Store.Root, "tasks", taskID, true)
+	unlock, err := storage.LockRecord(s.Store.Root, "tasks", taskID, true)
 	if err != nil {
 		return
 	}

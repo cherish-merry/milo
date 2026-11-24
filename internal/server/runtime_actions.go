@@ -382,6 +382,7 @@ func (s *Service) registerRuntimeActions(mux *http.ServeMux) {
 		}
 	}
 	mux.HandleFunc("POST /api/runtimes/{id}/install", start(runtimeActionInstall))
+	mux.HandleFunc("POST /api/runtimes/{id}/link", s.linkRuntime)
 	mux.HandleFunc("POST /api/runtimes/{id}/login", start(runtimeActionLogin))
 	mux.HandleFunc("DELETE /api/runtimes/{id}/action", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

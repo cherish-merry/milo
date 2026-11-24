@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatFile, ChatImage } from '../model'
 import { ApiError } from '../api'
-import { taskAPI, type GateDecision } from './api'
+import { taskAPI } from './api'
 import { subscribeTaskStream, taskStreamConnected, type LiveText } from './taskStream'
 import type { Task, TaskSnapshot } from './model'
 import type { TaskPermissionMode } from './PermissionModePicker'
@@ -46,6 +46,8 @@ export function withLive(snapshot: TaskSnapshot | undefined, live: { id: string;
 export const TASK_SNAPSHOT_EVENT = 'milo:task-snapshot'
 export function useTasks(locale: string) {
   const [tasks, setTasks] = useState<Task[]>([]), [id, setId] = useState(() => localStorage.getItem(selectedKey) || '')
+  // listed：任务列表至少读到过一次（启动引导只给还没有任务的新用户弹出）。
+  const [listed, setListed] = useState(false)
   // error 是用户操作的失败，保留到下一次操作；pollError 是后台刷新的失败，下一次刷新成功即清除。
   const [snapshot, setSnapshot] = useState<TaskSnapshot>(), [error, setError] = useState(''), [pollError, setPollError] = useState(''), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true)
   const generation = useRef(0), selected = useRef(id), operation = useRef(false), mounted = useRef(true), running = useRef(false)
@@ -76,7 +78,7 @@ export function useTasks(locale: string) {
       if (withList) {
         lastList = Date.now()
         const clock = timed(abort.signal)
-        requests.push(taskAPI.list(locale, clock.signal).then(list => { if (current() && !operation.current) setTasks(list) }, e => failed(e, clock)).finally(clock.done))
+        requests.push(taskAPI.list(locale, clock.signal).then(list => { if (current() && !operation.current) { setTasks(list); setListed(true) } }, e => failed(e, clock)).finally(clock.done))
       }
       if (withTask && id && !document.hidden) {
         // 只取新增记录：计划版本变化或服务端判定不可续取时，后端会自动退回整份下发。
@@ -121,7 +123,7 @@ export function useTasks(locale: string) {
     })
     void poll(); return () => { abort.abort(); clearTimeout(timer); clearTimeout(listTimer); unsubscribe() }
   }, [id, locale])
-  async function send(message: string, images: ChatImage[] = [], flowId?: string, runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string) {
+  async function send(message: string, images: ChatImage[] = [], runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string) {
     if (!id && !message.trim() && images.length && !files.length) { setError(locale === 'zh-CN' ? '新任务需要先写一句目标描述，图片可以一起发送。' : 'Describe the goal in a sentence to start a new task; images can be sent with it.'); return { ok: false, restoreDraft: true } }
     // 执行中也可以发：服务端把消息送进正在执行的这一轮，送不进去时排队到这一轮结束。
     if (operation.current || (!id && !message.trim() && !files.length)) return { ok: false, restoreDraft: true }
@@ -140,8 +142,8 @@ export function useTasks(locale: string) {
         let effort: string | undefined
         if (runtime) { try { effort = localStorage.getItem(`milo.task.draft.effort.${runtime}`) || undefined } catch { /* Storage may be unavailable. */ } }
         const value = model === undefined
-          ? await taskAPI.create(message, images, locale, flowId, runtime, workspaceId, permissionMode, undefined, files, device, effort)
-          : await taskAPI.create(message, images, locale, flowId, runtime, workspaceId, permissionMode, model, files, device, effort)
+          ? await taskAPI.create(message, images, locale, runtime, workspaceId, permissionMode, undefined, files, device, effort)
+          : await taskAPI.create(message, images, locale, runtime, workspaceId, permissionMode, model, files, device, effort)
         accepted = true
         if (mounted.current && revision === generation.current) { select(value.task.id); accept(value) }
       }
@@ -179,15 +181,6 @@ export function useTasks(locale: string) {
         else if (selected.current === target) setSnapshot(result)
       }
     } finally { ++generation.current; operation.current = false; if (mounted.current) setBusy(false) }
-  }
-  async function setFlow(flowId?: string) {
-    if (!id || operation.current || snapshot?.active) return
-    operation.current = true; const revision = ++generation.current; setBusy(true); setError('')
-    try {
-      const value = await taskAPI.setFlow(id, flowId, locale)
-      if (mounted.current && revision === generation.current) accept(value)
-    } catch (e) { if (mounted.current && revision === generation.current) setError((e as Error).message) }
-    finally { operation.current = false; if (mounted.current) setBusy(false) }
   }
   async function deleteWorkflow(nodeIDs: string[]) {
     if (!id || operation.current || snapshot?.active || !nodeIDs.length) return
@@ -229,23 +222,13 @@ export function useTasks(locale: string) {
   }
   const approvePlan = () => act(target => taskAPI.approvePlan(target, locale))
   const resume = () => act(target => taskAPI.resume(target, locale))
-  const skipStep = (nodeID: string) => act(target => taskAPI.skipStep(target, nodeID, locale))
-  const answerGate = (nodeID: string, decision: GateDecision) => act(target => taskAPI.answerGate(target, nodeID, decision, locale))
   const setCheck = (checkID: string, status: string, note = '') => act(target => taskAPI.setCheck(target, checkID, status, note, locale))
   const dismissNewTask = () => act(target => taskAPI.dismissNewTask(target, locale))
-  const draftFlow = (update: boolean) => act(target => taskAPI.draftFlow(target, update, locale))
   async function startNewTask() {
     if (!id || operation.current) return
     operation.current = true; ++generation.current; setBusy(true); setError('')
     try { const value = await taskAPI.startNewTask(id, locale); if (mounted.current) { select(value.task.id); accept(value) } }
     catch (e) { if (mounted.current) setError((e as Error).message) }
-    finally { operation.current = false; if (mounted.current) setBusy(false) }
-  }
-  async function saveAsFlow() {
-    if (!id || operation.current) return undefined
-    operation.current = true; setBusy(true); setError('')
-    try { return (await taskAPI.saveAsFlow(id, locale)).flow }
-    catch (e) { if (mounted.current) setError((e as Error).message); return undefined }
     finally { operation.current = false; if (mounted.current) setBusy(false) }
   }
   // 别处已拿到最新快照（如回答离线提问）时直接采用；只认当前选中的任务。
@@ -257,5 +240,5 @@ export function useTasks(locale: string) {
     const onSnapshot = (event: Event) => applyLatest.current((event as CustomEvent<TaskSnapshot>).detail)
     window.addEventListener(TASK_SNAPSHOT_EVENT, onSnapshot); return () => window.removeEventListener(TASK_SNAPSHOT_EVENT, onSnapshot)
   }, [])
-  return { applySnapshot, tasks, id, snapshot: view, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setFlow, setPermissionMode, setModel, setEffort, deleteWorkflow, approvePlan, resume, answerGate, skipStep, setCheck, dismissNewTask, startNewTask, saveAsFlow, draftFlow }
+  return { applySnapshot, tasks, listed, id, snapshot: view, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setPermissionMode, setModel, setEffort, deleteWorkflow, approvePlan, resume, setCheck, dismissNewTask, startNewTask }
 }

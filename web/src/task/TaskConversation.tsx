@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChatComposer, ComposerArea, type ComposerFlow, type MentionItem } from '../ChatComposer'
+import { ChatComposer, ComposerArea, type MentionItem } from '../ChatComposer'
 import { ChatImagePreview } from '../ChatImagePreview'
 import { MarkdownContent, MarkdownLinkContext, RegisteredOutputContext, registeredOutputMatcher } from '../MarkdownContent'
 import { answerText } from '../answerPresentation'
@@ -10,18 +10,17 @@ import { TaskAuthBridge, needsLarkAuth } from './TaskAuthBridge'
 import { permissionInstance, useTaskPermissions } from './TaskPermissions'
 import { QuestionCard, useTaskQuestions } from './TaskQuestions'
 import { TabRow, useComposerTabs, type ComposerTab } from './ComposerTabs'
-import type { FlowUpdate, QueuedMessage, Task, TaskEvent, TaskSnapshot } from './model'
+import type { QueuedMessage, Task, TaskEvent, TaskSnapshot } from './model'
 import { MentionJump, MessageText, TopicThread, type InboxController, type Topics } from './Topics'
 import { describePermission } from './permissionText'
-import { taskAPI, type GateDecision, type PermissionDecision } from './api'
+import { taskAPI, type PermissionDecision } from './api'
 import { fallbackName } from './ModelSelector'
 import { permissionConversation } from './permissionConversation'
-import { GateButtons, gatedNode, gateTitle, nodeResult, UncoveredSteps } from './TaskProgress'
-import { ArrowRight, CalendarClock, ChevronRight, Info, ListChecks, RefreshCw } from 'lucide-react'
+import { ArrowRight, Bell, CalendarClock, ChevronRight, Info, ListChecks } from 'lucide-react'
 import { RoleAvatar, Speaker } from './TeamViews'
-import { requestNotifications } from './attention'
+import { useNotificationPrompt } from './attention'
 
-export type ConversationActions = { approve?: () => void; resume?: () => void; skipStep?: (nodeID: string) => void; addStep?: (title: string) => void; answerGate?: (nodeID: string, decision: GateDecision) => void; setCheck?: (id: string, status: string) => void; startNewTask?: () => void; dismissNewTask?: () => void; applySnapshot?: (snapshot: TaskSnapshot) => void }
+export type ConversationActions = { approve?: () => void; resume?: () => void; setCheck?: (id: string, status: string) => void; startNewTask?: () => void; dismissNewTask?: () => void; applySnapshot?: (snapshot: TaskSnapshot) => void }
 
 // 群里的对话多带的东西：替任务说话的是谁、任务卡怎么画、角色表、打 @ 的候选。
 export type ConversationTeam = { owner: { name: string; glyph: string; color?: string }; groupOwner?: { name: string; glyph: string; color?: string }; card: (id: string, title: string, topic?: { inTopic: boolean; onMain: () => void; expanded: boolean }) => React.ReactNode; roles: import('./team').Role[]; mentions?: MentionItem[] }
@@ -178,9 +177,7 @@ function useTaskTabs({ task, active, busy, zh, actions, resumeAuth, inbox, topic
   }
   if (task && !active) {
     const later = Number.MAX_SAFE_INTEGER
-    const gate = gatedNode(task)
-    if (gate && actions.answerGate) tabs.push({ id: `gate:${gate.id}`, at: later, tone: 'amber', title: gateTitle(gate, zh), body: <TabRow text={nodeResult(gate.result).needsYou}><div className="composer-tab-actions" style={{ marginTop: 8 }}><GateButtons m={gate} zh={zh} busy={busy} answer={actions.answerGate} /></div></TabRow> })
-    if (task.plan_state === 'proposed' && actions.approve) tabs.push({ id: 'plan', at: later, tone: 'amber', title: text(`要开始做这 ${plan.length} 项吗？`, `Start these ${plan.length} items?`), body: <TabRow text={text('开始后按上面的图逐项做；要改直接在下面说。', 'Items run in the order shown above; ask for changes below.')} actions={[{ label: text('开始', 'Start'), primary: true, disabled: busy, onClick: actions.approve }]}><UncoveredSteps task={task} zh={zh} busy={busy} skip={actions.skipStep} add={actions.addStep} /></TabRow> })
+    if (task.plan_state === 'proposed' && actions.approve) tabs.push({ id: 'plan', at: later, tone: 'amber', title: text(`要开始做这 ${plan.length} 项吗？`, `Start these ${plan.length} items?`), body: <TabRow text={text('开始后按上面的图逐项做；要改直接在下面说。', 'Items run in the order shown above; ask for changes below.')} actions={[{ label: text('开始', 'Start'), primary: true, disabled: busy, onClick: actions.approve }]} /> })
     const last = [...task.events].reverse().find(event => ['user', 'proposal', 'paused', 'blocked', 'failed', 'step'].includes(event.kind))
     const remaining = plan.filter(node => ['pending', 'in_progress', 'running'].includes(node.status)).length
     // 成员还在做的时候群主这一轮结束是正常的，不问“继续吗”。
@@ -203,7 +200,7 @@ function useTaskTabs({ task, active, busy, zh, actions, resumeAuth, inbox, topic
 // onboarding：新任务页的首次启动引导（见 Onboarding.tsx）。card 挂在欢迎语下面，没有卡片时那个位置放 guide（示例与功能提示）；
 // notice 放在输入框上方；blocked 时输入框可以打草稿，发送不可用并说明原因。
 export type ConversationOnboarding = { card?: React.ReactNode; guide?: React.ReactNode; notice?: React.ReactNode; blocked: boolean }
-export function TaskConversation({ task, active, busy, error, send, continueTask, stop, zh, flow, runtime, flowUpdate, runtimeControl, modelControl, workspaceControl, permissionControl, connectorControl, contextControl, actions = {}, queued, openAutomation, openTask, team, inbox, topics, focusTopic, onboarding }: { onboarding?: ConversationOnboarding; inbox: InboxController; topics?: Topics; focusTopic?: { id: string; nonce: number }; openTask?: (id: string) => void; team?: ConversationTeam; panelOpen?: boolean; contextControl?: React.ReactNode;  runtime?: string; flowUpdate?: FlowUpdate; openAutomation?: (id: string) => void; actions?: ConversationActions; queued?: QueuedMessage[]; continueTask?: (target: string, message: string, notice?: string) => Promise<boolean>; workspaceControl?: React.ReactNode; permissionControl?: React.ReactNode; connectorControl?: React.ReactNode; modelControl?: React.ReactNode; runtimeControl?: React.ReactNode; flow?: ComposerFlow; task?: Task; active: boolean; busy: boolean; error: string; send: (text: string, images: ChatImage[], files: ChatFile[]) => Promise<{ ok: boolean; restoreDraft?: boolean }>; stop: () => void; zh: boolean }) {
+export function TaskConversation({ task, active, busy, error, send, continueTask, stop, zh, runtime, runtimeControl, modelControl, workspaceControl, permissionControl, connectorControl, contextControl, actions = {}, queued, openAutomation, openTask, team, inbox, topics, focusTopic, onboarding }: { onboarding?: ConversationOnboarding; inbox: InboxController; topics?: Topics; focusTopic?: { id: string; nonce: number }; openTask?: (id: string) => void; team?: ConversationTeam; panelOpen?: boolean; contextControl?: React.ReactNode;  runtime?: string; openAutomation?: (id: string) => void; actions?: ConversationActions; queued?: QueuedMessage[]; continueTask?: (target: string, message: string, notice?: string) => Promise<boolean>; workspaceControl?: React.ReactNode; permissionControl?: React.ReactNode; connectorControl?: React.ReactNode; modelControl?: React.ReactNode; runtimeControl?: React.ReactNode; task?: Task; active: boolean; busy: boolean; error: string; send: (text: string, images: ChatImage[], files: ChatFile[]) => Promise<{ ok: boolean; restoreDraft?: boolean }>; stop: () => void; zh: boolean }) {
   void runtime
   const messages = useRef<HTMLDivElement>(null), stick = useRef(true)
   useEffect(() => { if (stick.current && messages.current) messages.current.scrollTop = messages.current.scrollHeight }, [task])
@@ -265,7 +262,6 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
     return () => clearTimeout(timer)
   }, [focus?.nonce, focus?.id, focused]) // eslint-disable-line react-hooks/exhaustive-deps
   async function submit(text: string, images: ChatImage[], files: ChatFile[]) {
-    if (team) requestNotifications()
     if (!target || !task) return send(text, images, files)
     if (images.length || files.length) { setRelayError(zh ? '回复任务或成员时只能发文字；图片和附件请去那个任务里发。' : 'Replies to a task or member are text only; send images and files inside that task.'); return { ok: false, restoreDraft: true } }
     setRelayError('')
@@ -333,16 +329,19 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
       {active && !liveActivity && !topicBusy && <div className="thinking" role="status"><span>{hideProcess && team ? <ChatBusyLine task={task} owner={team.owner.name} zh={zh} /> : (zh ? '正在开始' : 'Starting')}</span><i /><i /><i /></div>}
     </div> : <div className={`welcome-stage${onboarding?.card ? ' has-card' : onboarding?.guide ? ' has-guide' : ''}`}><div className="welcome"><h1>{zh ? '你想完成什么？' : 'What would you like to accomplish?'}</h1><p>{zh ? '直接说目标。小事直接答，大事列成清单逐项交付，每一项都能自己验收。' : 'Start with a goal. Small things get a direct answer; bigger ones become a checklist you can verify, delivered one item at a time.'}</p></div>{onboarding?.card ?? onboarding?.guide}</div>}
     {chat && topics && <MentionJump topics={[...topics.byId.values()]} zh={zh} go={id => setFocus({ id, nonce: Date.now() })} />}
-    <ComposerArea error={error || relayError} hideAction={active || busy}>{!task && onboarding?.notice}{task && flowUpdate && <FlowUpdateNotice update={flowUpdate} zh={zh} disabled={active || busy} onSwitch={flow?.refresh} />}<ChatComposer conversationId={`task:${task?.id || 'new'}`} flow={flow} runtimeControl={runtimeControl} modelControl={modelControl} workspaceControl={workspaceControl} permissionControl={permissionControl} connectorControl={connectorControl} contextControl={contextControl} tabs={strip} tabPanel={panel} placeholder={!task && onboarding?.blocked ? (zh ? '接上运行时后就能发消息' : 'Connect a runtime to start messaging') : placeholder} target={target ? { id: `${target.kind}:${target.id}`, label: targetLabel, clear: () => { setTarget(undefined); setRelayError('') } } : undefined} mentions={mentions} send={submit} streaming={(active || busy) && !target} queueWhileStreaming={active && !!task} blocked={!task && !!onboarding?.blocked} stop={stop} /></ComposerArea>
+    <ComposerArea error={error || relayError} hideAction={active || busy}>{!task && onboarding?.notice}{team && <NotificationPrompt zh={zh} />}<ChatComposer conversationId={`task:${task?.id || 'new'}`} runtimeControl={runtimeControl} modelControl={modelControl} workspaceControl={workspaceControl} permissionControl={permissionControl} connectorControl={connectorControl} contextControl={contextControl} tabs={strip} tabPanel={panel} placeholder={!task && onboarding?.blocked ? (zh ? '接上运行时后就能发消息' : 'Connect a runtime to start messaging') : placeholder} target={target ? { id: `${target.kind}:${target.id}`, label: targetLabel, clear: () => { setTarget(undefined); setRelayError('') } } : undefined} mentions={mentions} send={submit} streaming={(active || busy) && !target} queueWhileStreaming={active && !!task} blocked={!task && !!onboarding?.blocked} stop={stop} /></ComposerArea>
   </section></RegisteredOutputContext.Provider></MarkdownLinkContext.Provider>
 }
 
-// 参考 Flow 出了新版本时提示；切换只换参考，已完成的成果不动，还没开始的成果按新版本执行。
-function FlowUpdateNotice({ update, zh, disabled, onSwitch }: { update: FlowUpdate; zh: boolean; disabled: boolean; onSwitch?: () => void }) {
-  return <section className="flow-update-notice" aria-label={zh ? '参考 Flow 有新版本' : 'Reference Flow updated'}>
-    <RefreshCw size={14} aria-hidden="true" />
-    <div><b>{zh ? `「${update.name}」有新版本（第 ${update.latest} 版）` : `“${update.name}” has a new version (v${update.latest})`}</b><span>{disabled ? (zh ? `当前按第 ${update.current} 版执行，这一轮结束后可以切换。` : `Running on v${update.current}; switch after this turn.`) : (zh ? `当前按第 ${update.current} 版执行。切换后只影响还没开始的成果，已完成的保留；不切换就照旧进行。` : `Running on v${update.current}. Switching only affects outcomes not started yet; finished ones stay. Otherwise nothing changes.`)}</span></div>
-    {onSwitch && <button type="button" disabled={disabled} onClick={onSwitch}>{zh ? '切换到新版本' : 'Switch to new version'}</button>}
+// 群聊里的系统通知说明条：先讲清楚用途，点「开启」才让浏览器弹授权框。
+function NotificationPrompt({ zh }: { zh: boolean }) {
+  const prompt = useNotificationPrompt()
+  if (!prompt.show) return null
+  return <section className="flow-update-notice notification-prompt" aria-label={zh ? '开启系统通知' : 'Turn on notifications'}>
+    <Bell size={14} aria-hidden="true" />
+    <div><b>{zh ? '开启系统通知？' : 'Turn on notifications?'}</b><span>{zh ? '群里有人等你决定、任务停了或做好了时提醒你，切到别的窗口也能看到。' : 'Get a heads-up when someone in the group needs you or a task stops or finishes, even in another window.'}</span></div>
+    <button type="button" className="notification-prompt-later" onClick={prompt.dismiss}>{zh ? '暂不' : 'Not now'}</button>
+    <button type="button" onClick={() => void prompt.enable()}>{zh ? '开启' : 'Turn on'}</button>
   </section>
 }
 

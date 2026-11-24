@@ -61,7 +61,7 @@ export function RecentMenu({ name, pinned, indicator = true, maxNameLength, act 
         <p id={descriptionId}>{confirmation === 'rename'
           ? zh ? `为「${name}」输入新名称。` : `Enter a new name for “${name}”.`
           : confirmation === 'delete'
-            ? zh ? `「${name}」在 Milo 中保存的记录、消息、执行历史和文件将永久删除，无法恢复。共享 Flow 和外部仓库、桌面文件不受影响。` : `“${name}” and its Milo-stored records, messages, execution history and files will be permanently deleted. This cannot be undone. Shared Flows and external repository or Desktop files are not affected.`
+            ? zh ? `「${name}」在 Milo 中保存的记录、消息、执行历史和文件将永久删除，无法恢复。外部仓库和桌面文件不受影响。` : `“${name}” and its Milo-stored records, messages, execution history and files will be permanently deleted. This cannot be undone. External repository and Desktop files are not affected.`
             : zh ? `「${name}」将从最近列表隐藏。记录和文件保留，可恢复。` : `“${name}” will be hidden from recents. Records and files are preserved and can be restored.`}</p>
         {confirmation === 'rename' && <div className="confirmation-field">
           <label htmlFor={inputId}>{zh ? '名称' : 'Name'}</label>

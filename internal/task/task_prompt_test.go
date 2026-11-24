@@ -34,67 +34,19 @@ func TestResumeBriefOnlyWhenPlanChanged(t *testing.T) {
 	if got := taskResumeBrief(nil, task); got != "" {
 		t.Fatalf("unchanged plan should send nothing:\n%s", got)
 	}
-	task.NodeApprovals = map[string]bool{"a": true}
-	if got := taskResumeBrief(nil, task); !strings.HasSuffix(got, "- `a` 导出报表：blocked（用户已授权执行）") {
-		t.Fatalf("an approval changes the plan the agent should know about:\n%s", got)
-	}
 	if got := taskResumeBrief(nil, &Task{Session: "s1"}); got != "" {
 		t.Fatalf("no plan should send nothing:\n%s", got)
 	}
 }
 
-func TestGatesAreObservedNotEnforced(t *testing.T) {
-	store := NewStore(t.TempDir())
-	task := &Task{
-		FlowReference: &TaskFlowReference{FlowID: "f", Version: "1", Nodes: []TaskReferenceNode{{ID: "write", Title: "写稿"}, {ID: "send", Title: "群发", RequiresApproval: true}, {ID: "sign", Title: "签字", Owner: "user"}}},
-		Plan: []MilestoneUpdate{
-			{ID: "write", ReferenceNodeID: "write", Name: "稿子写好", Status: NodeCompleted},
-			{ID: "send", ReferenceNodeID: "send", Name: "群发出去", Status: NodeBlocked, Gate: "stale"},
-			{ID: "sign", ReferenceNodeID: "sign", Name: "领导签字", Status: NodeBlocked},
-		},
-	}
-	gates := func() map[string]MilestoneUpdate {
-		nodes := map[string]MilestoneUpdate{}
-		for _, node := range TaskProjection(task).Plan {
-			nodes[node.ID] = node
-		}
-		return nodes
-	}
-	// Agent 停在关卡前：界面按参考 Flow 给出处理按钮，不采信文档里写的 gate。
-	if got := gates(); got["write"].Gate != "" || got["send"].Gate != GateApproval || got["sign"].Gate != GateUser {
-		t.Fatalf("gates = %+v", got)
-	}
-	if _, err := store.AnswerTaskGate(task, "send", GateDone, true); err != ErrNoGate {
-		t.Fatalf("an approval gate is not completed by the user: %v", err)
-	}
-	if _, err := store.AnswerTaskGate(task, "write", GateApprove, true); err != ErrNoGate {
-		t.Fatalf("finished outcomes have no gate: %v", err)
-	}
-	// 用户的决定只记下授权并转达给 Agent，成果状态由 Agent 自己改。
-	text, err := store.AnswerTaskGate(task, "send", GateApprove, true)
-	if err != nil || text != "我授权执行「群发出去」。" || !task.NodeApprovals["send"] || task.Plan[1].Status != NodeBlocked {
-		t.Fatalf("approve = %q, %v, %+v", text, err, task.Plan[1])
-	}
-	if text, _ = store.AnswerTaskGate(task, "sign", GateDone, false); text != "I have completed \u201c领导签字\u201d myself." {
-		t.Fatalf("done = %q", text)
-	}
-	// 没等授权就开始的成果只标出来，不拦。
-	task.NodeApprovals = nil
-	task.Plan[1].Status = NodeInProgress
-	if got := gates(); !got["send"].Unapproved || got["send"].Gate != "" || got["write"].Unapproved {
-		t.Fatalf("unapproved = %+v", got)
-	}
-}
-
 func TestInstructionBlocks(t *testing.T) {
 	task := &Task{ID: "11111111-1111-4111-8111-111111111111", Workspace: &TaskWorkspace{Path: "/repo"}}
-	reference := &TaskFlowReference{FlowID: "f", Version: "1", Name: "需求", Nodes: []TaskReferenceNode{{ID: "a", Title: "评审"}}}
-	blocks := taskInstructionBlocks(nil, task, "/repo", reference, "# 已连接的平台\n\n- 飞书", "zh-CN")
+	blocks := taskInstructionBlocks(nil, task, "/repo", "# 已连接的平台\n\n- 飞书", "zh-CN")
 	names := []string{}
 	for _, block := range blocks {
 		names = append(names, block.name)
 	}
-	if strings.Join(names, ",") != "contract,reference,connectors" {
+	if strings.Join(names, ",") != "contract,connectors" {
 		t.Fatalf("blocks = %v", names)
 	}
 	rules := blocks[0].text
@@ -108,38 +60,21 @@ func TestInstructionBlocks(t *testing.T) {
 	if !strings.Contains(rules, "子 Agent 不碰 `.milo`") || strings.Contains(rules, "{{") || strings.Contains(rules, "codex-file-citation") {
 		t.Fatal("session rules left placeholders or carry the Codex section")
 	}
-	if !strings.Contains(blocks[1].text, "`"+namespace+"reference-flow.json`") {
-		t.Fatal("reference block should point at this task's directory")
-	}
-	plain := taskInstructionBlocks(nil, &Task{ID: task.ID}, "/w", nil, "", "en")
+	plain := taskInstructionBlocks(nil, &Task{ID: task.ID}, "/w", "", "en")
 	if len(plain) != 1 || !strings.Contains(plain[0].text, "`.milo/task.json`") || !strings.Contains(plain[0].text, "「[NO UPDATE]」") {
 		t.Fatalf("plain task blocks = %+v", plain)
 	}
-	codex := taskInstructionBlocks(nil, &Task{ID: task.ID, Runtime: "codex"}, "/w", nil, "", "")
+	codex := taskInstructionBlocks(nil, &Task{ID: task.ID, Runtime: "codex"}, "/w", "", "")
 	if len(codex) != 1 || !strings.Contains(codex[0].text, ":codex-file-citation") || !strings.Contains(codex[0].text, "交付目录") || strings.Contains(codex[0].text, "应用语言是") {
 		t.Fatalf("codex rules = %s", codex[0].text)
 	}
 }
 
-func TestTaskReferenceBrief(t *testing.T) {
-	reference := &TaskFlowReference{FlowID: "f", Version: "1", Name: "需求", Summary: "交付需求", Nodes: []TaskReferenceNode{{ID: "a", Title: "评审"}, {ID: "b", Title: "编码", DependsOn: []string{"a"}}}}
-	brief := TaskReferenceBrief(nil, reference, ".milo/")
-	if !strings.HasPrefix(brief, "## 参考 Flow\n\n名称：需求\n流程目标：交付需求\n\n环节（") || !strings.Contains(brief, "- `b` 编码；建议在「评审」之后") || !strings.Contains(brief, "不合并环节") {
-		t.Fatalf("reference:\n%s", brief)
-	}
-	changed := *reference
-	changed.Nodes = append(append([]TaskReferenceNode(nil), reference.Nodes...), TaskReferenceNode{ID: "c", Title: "部署"})
-	if taskReferenceKey(reference) == taskReferenceKey(&changed) {
-		t.Fatal("a changed reference needs a new key")
-	}
-}
-
 func TestChatModeInstructionBlocks(t *testing.T) {
 	task := &Task{ID: "11111111-1111-4111-8111-111111111111", Mode: TaskModeChat}
-	reference := &TaskFlowReference{FlowID: "f", Version: "1", Name: "需求", Nodes: []TaskReferenceNode{{ID: "a", Title: "评审"}}}
-	blocks := taskInstructionBlocks(nil, task, "/repo", reference, "", "zh-CN")
+	blocks := taskInstructionBlocks(nil, task, "/repo", "", "zh-CN")
 	if len(blocks) != 1 {
-		t.Fatalf("chat task should not receive the reference Flow, got %d blocks", len(blocks))
+		t.Fatalf("chat task should only receive the rules, got %d blocks", len(blocks))
 	}
 	rules := blocks[0].text
 	for _, want := range []string{"## 回复", "## 工作方式", "「【无更新】」", "auth_required", "## 运行环境"} {
@@ -165,12 +100,11 @@ func TestCreateTaskModeFollowsOutcomesSwitch(t *testing.T) {
 	if !chat.ChatOnly() {
 		t.Fatalf("mode = %q, want chat while the switch is off", chat.Mode)
 	}
-	chat.FlowReference = &TaskFlowReference{FlowID: "f", Version: "1", Name: "需求"}
 	if err = store.SaveTask(chat); err != nil {
 		t.Fatal(err)
 	}
-	if loaded, _ := store.LoadTask(chat.ID); loaded.FlowReference != nil || !loaded.ChatOnly() {
-		t.Fatalf("chat task kept a Flow reference or lost its mode: %+v", loaded)
+	if loaded, _ := store.LoadTask(chat.ID); !loaded.ChatOnly() {
+		t.Fatalf("chat task lost its mode: %+v", loaded)
 	}
 	outcomes = true
 	full, err := store.CreateTaskInWorkspace("拆一下", "claude-code", nil)

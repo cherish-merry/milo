@@ -76,7 +76,9 @@ async function mockBackend(page: Page, state: State) {
       return route.fulfill({ status: 201, json: { task, active: false } })
     }
     if (path === '/api/tasks/first') return route.fulfill({ json: { task: { id: 'first', goal: 'x', runtime: 'claude-code', status: 'paused', session: 'mock', created_at: '', updated_at: '', plan: [], events: [] }, active: false } })
-    if (path === '/api/tasks') return route.fulfill({ json: [] })
+    // 这些用例测的是新任务页里的就绪卡。还没有任务的新用户现在先看到全屏启动引导（e2e/startup-guide.pw.ts，同一套行），
+    // 就绪卡留给已经有任务的老用户和在引导里点了「先看看界面」的人；这里给一条旧任务，走老用户这条路。
+    if (path === '/api/tasks') return route.fulfill({ json: [{ id: 'old', goal: '以前的任务', name: '以前的任务', runtime: 'codex', status: 'completed', session: '', created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', plan: [], events: [] }] })
     return route.fulfill({ json: [] })
   })
 }
@@ -250,18 +252,21 @@ test('之后的启动：当前运行时失效只出一条提示；设置页里�
   await expect(notice.getByRole('button', { name: '重新登录' })).toBeVisible()
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '选择模型', exact: true })).toContainText('Claude Code · 未登录')
-  // 模型选择器第一级的行末直接给“登录”。
+  // 模型菜单只列可用的运行时（用户 11-23）：不可用的 Claude Code 不出现在对话里，底部只有一个「管理运行时」。
   await page.getByRole('button', { name: '选择模型', exact: true }).click()
-  await page.getByRole('button', { name: '返回运行时列表' }).click()
-  await expect(page.getByRole('button', { name: 'Claude Code · 登录' })).toBeVisible()
+  const menu = page.locator('.model-catalog')
+  await expect(menu).toContainText('还没有可用的运行时')
+  await expect(menu.getByRole('button', { name: 'Claude Code（本机）' })).toHaveCount(0)
+  await expect(menu.getByRole('button', { name: 'Claude Code · 登录' })).toHaveCount(0)
   await page.keyboard.press('Escape')
-  // “换一个”展开卡片。
+  await expect(menu).toHaveCount(0)
+  // “换一个”打开输入框上的模型菜单，不在对话里展开整张就绪卡。
   await notice.getByRole('button', { name: '换一个' }).click()
-  await expect(card(page)).toBeVisible()
-  await expect(notice).toHaveCount(0)
-  // 设置 → 通用 → 运行时：同一份检测结果，底部重新检测、重新显示引导。
-  await page.getByRole('button', { name: '设置', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '运行时' })).toBeVisible()
+  await expect(menu).toBeVisible()
+  await expect(card(page)).toHaveCount(0)
+  // “管理运行时”：打开设置并停在运行时卡片；同一份检测结果，底部重新检测、重新显示引导。
+  await menu.getByRole('button', { name: '管理运行时' }).click()
+  await expect(page.getByRole('heading', { name: '运行时' })).toBeInViewport()
   const settings = page.locator('.onboarding-settings')
   await expect(settings.locator('.onboarding-row')).toHaveCount(5)
   await expect(settings).toContainText('首次引导')

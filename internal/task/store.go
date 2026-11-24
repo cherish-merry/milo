@@ -5,14 +5,18 @@ import (
 	"time"
 
 	"github.com/milo-dev/milo/internal/executor"
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/prompt"
+	"github.com/milo-dev/milo/internal/storage"
 )
 
-// Store 在 Flow 存储之上保存任务、事件、上传文件和工作目录；Flow 相关的方法由内嵌的 flow.Store 提供。
+// Store 保存任务、事件、上传文件和工作目录。
 // 任务记录始终在服务端数据目录；任务工作目录里的文件只通过 Exec 访问，它可能在用户的设备上。
 type Store struct {
-	*flow.Store
+	// Root 是服务端数据目录。
+	Root string
+	// Now 和 NewID 可在测试里替换。
+	Now   func() time.Time
+	NewID func() string
 	// Exec 按任务工作目录所在的设备取执行器；本地模式只有本机。
 	Exec executor.Resolver
 	// Prompts 是 Debug 模式下的 Prompt 覆盖；为空时使用内置 Prompt。
@@ -35,7 +39,7 @@ func (f *Store) changed(id string) {
 }
 
 func NewStore(root string) *Store {
-	return &Store{Store: flow.NewStore(root), Exec: executor.Static{Local: executor.Local{DataDir: root}}}
+	return &Store{Root: root, Now: time.Now, NewID: storage.NewUUID, Exec: executor.Static{Local: executor.Local{DataDir: root}}}
 }
 
 // workspaceTimeout 限制单次工作目录访问；设备断线由心跳发现，这里只防止调用无限挂起。

@@ -10,13 +10,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/prompt"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 	"github.com/milo-dev/milo/internal/team"
 )
@@ -62,11 +63,16 @@ type roleWorking struct {
 	Status   string `json:"status"`
 }
 
-// bindingProblem 说明一个绑定为什么现在用不了；能用时返回空串。
+// bindingProblem 说明一个绑定为什么现在用不了（给人看的一句，带运行时名字）；能用时返回空串。
 func (s *Service) bindingProblem(r *http.Request, binding team.Binding) string {
 	runtimeID := runner.TaskRuntimeFor(binding.Runtime, binding.Model)
-	if _, err := s.taskProviders(r.Context()).Resolve(runtimeID); err != nil {
-		return err.Error()
+	providers := s.taskProviders(r.Context())
+	if _, err := providers.Resolve(runtimeID); err != nil {
+		provider, ok := providers[runtimeID]
+		if !ok {
+			return fmt.Sprintf("没有「%s」这个运行时", runtimeID)
+		}
+		return provider.Info.Name + " " + runtimeProblemText(provider.Info, filepath.Base(s.runtimeBinary(runtimeID)))
 	}
 	if err := runner.CheckRuntimeModel(runtimeID, binding.Model); err != nil {
 		return err.Error()
@@ -79,15 +85,35 @@ func (s *Service) defaultOwnerRole(r *http.Request) {
 	if _, err := os.Stat(filepath.Join(s.DataDir, "roles.json")); !os.IsNotExist(err) {
 		return
 	}
-	runtimeID := task.LegacyTaskRuntime
-	for _, candidate := range []string{task.LegacyTaskRuntime, "codex"} {
-		if _, err := s.taskProviders(r.Context()).Resolve(candidate); err == nil {
-			runtimeID = candidate
-			break
-		}
-	}
+	runtimeID := s.defaultOwnerRuntime(r)
 	role := &team.Role{Name: "主助手", Enabled: true, Avatar: team.Avatar{Glyph: "主", Color: "c1"}, Job: "接你的话、拆任务、派给成员、验收结果", Binding: team.Binding{Runtime: runtimeID}}
 	_ = s.team().SaveRole(role)
+}
+
+// defaultOwnerRuntime 是自动建的群主用哪个运行时：先用用户在引导里选的（能用时）；没选过或用不了，
+// 就在四个本机运行时里按名称顺序（Claude Code、Codex、DeepSeek、Grok）取第一个能用的，不偏向哪一家；
+// 都用不了时沿用用户选的，再不然才是 Claude Code（之后在引导或角色页换）。
+func (s *Service) defaultOwnerRuntime(r *http.Request) string {
+	providers := s.taskProviders(r.Context())
+	local := []string{task.LegacyTaskRuntime, "codex", runner.DeepSeekRuntime, runner.GrokRuntime}
+	chosen := ""
+	if s.onboarding != nil {
+		chosen = s.onboarding.Get().Runtime
+	}
+	if slices.Contains(local, chosen) {
+		if _, err := providers.Resolve(chosen); err == nil {
+			return chosen
+		}
+	}
+	for _, candidate := range local {
+		if _, err := providers.Resolve(candidate); err == nil {
+			return candidate
+		}
+	}
+	if slices.Contains(local, chosen) {
+		return chosen
+	}
+	return task.LegacyTaskRuntime
 }
 
 func (s *Service) listRoles(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +241,13 @@ func (s *Service) createGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if problem := s.bindingProblem(r, g.Owner); problem != "" {
-		writeError(w, 400, errors.New("群主的模型现在用不了："+problem))
+		who := "群主"
+		if input.OwnerRole != "" {
+			if role, err := s.team().LoadRole(input.OwnerRole); err == nil {
+				who = "群主「" + role.Name + "」"
+			}
+		}
+		writeError(w, 400, fmt.Errorf("%s现在用不了：%s。在「角色」页给它换一个能用的运行时，或到 设置 → 通用 → 运行时 处理", who, problem))
 		return
 	}
 	mode := input.PermissionMode
@@ -328,7 +360,7 @@ func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request) {
 		// 刚结束的那一轮可能还有收尾的 goroutine 在往目录里写（交代、灰字），删目录会撞上“directory not empty”：隔一会儿再试几次。
 		var removeErr error
 		for attempt := 0; attempt < 10; attempt++ {
-			removeErr = flow.RemoveOwnedRecord(s.Store.Root, "tasks", taskID)
+			removeErr = storage.RemoveOwnedRecord(s.Store.Root, "tasks", taskID)
 			if removeErr == nil || errors.Is(removeErr, os.ErrNotExist) {
 				removeErr = nil
 				break
@@ -552,7 +584,7 @@ func (s *Service) editDelegations(taskID string, edit func(items map[string]task
 	if err != nil {
 		return err
 	}
-	return flow.SyncWrite(path, data, 0600)
+	return storage.SyncWrite(path, data, 0600)
 }
 
 // childState 从子任务的状态推算派活状态。
@@ -1281,7 +1313,7 @@ func (s *Service) deliverTeamMessage(id, text string, origin *task.EventOrigin) 
 			}
 		} else {
 			err := s.startTaskRun(automationRequest(id, ""), id, &event, nil)
-			if err == nil || !errors.Is(err, flow.ErrBusy) {
+			if err == nil || !errors.Is(err, storage.ErrBusy) {
 				return
 			}
 		}

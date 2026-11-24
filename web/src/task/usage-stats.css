@@ -77,3 +77,30 @@
   .usage-spin,.usage-tooltip{animation:none}
   .usage-bar>span,.usage-table tbody tr,.usage-empty button,.usage-error button{transition:none}
 }
+
+/* 余额与充值：余额一张卡片，下面是金额选项和付款按钮；流水沿用用量表格。 */
+.billing-panel .usage-section-heading button.billing-refresh{display:inline-flex;align-items:center;gap:var(--milo-space-1);padding:var(--milo-space-1) var(--milo-space-3);border:1px solid var(--milo-line);border-radius:var(--milo-r-sm);background:transparent;color:var(--milo-text-2);font-size:var(--milo-fs-xs);cursor:pointer}
+.billing-panel .billing-refresh:hover{background:var(--milo-fill-hover)}
+.billing-card{display:grid;gap:var(--milo-space-4);padding:var(--milo-space-5);border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised)}
+.billing-balance{display:flex;align-items:flex-start;gap:var(--milo-space-3)}
+.billing-balance>svg{flex:none;margin-top:2px;color:var(--milo-accent)}
+.billing-balance>div{display:grid;gap:var(--milo-space-1);min-width:0}
+.billing-balance span{font-size:var(--milo-fs-xs);font-weight:500;line-height:1.6;color:var(--milo-text-3)}
+.billing-balance b{font-size:var(--milo-fs-3xl);font-weight:600;line-height:1.2;color:var(--milo-text-strong);font-variant-numeric:tabular-nums}
+.billing-balance b.billing-negative{color:var(--milo-danger)}
+.billing-balance small{font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-text-3)}
+.billing-topup{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--milo-space-3)}
+.billing-presets{display:flex;flex-wrap:wrap;align-items:center;gap:var(--milo-space-2)}
+.billing-presets>button{min-height:32px;padding:0 var(--milo-space-3);border:1px solid var(--milo-line);border-radius:var(--milo-r-sm);background:transparent;color:var(--milo-text);font-size:var(--milo-fs-sm);font-variant-numeric:tabular-nums;cursor:pointer;transition:background-color var(--milo-motion-fast) ease-out,border-color var(--milo-motion-fast) ease-out}
+.billing-presets>button:hover{background:var(--milo-fill-hover)}
+.billing-presets>button[aria-checked=true]{border-color:var(--milo-accent);color:var(--milo-accent);background:var(--milo-fill-hover)}
+.billing-custom input{width:168px;min-height:32px;padding:0 var(--milo-space-3);border:1px solid var(--milo-line);border-radius:var(--milo-r-sm);background:transparent;color:var(--milo-text);font-size:var(--milo-fs-sm)}
+.billing-custom input:focus-visible{outline:2px solid var(--milo-accent);outline-offset:1px}
+.billing-pay{display:inline-flex;align-items:center;gap:var(--milo-space-2);min-height:32px;padding:0 var(--milo-space-4);border:0;border-radius:var(--milo-r-sm);background:var(--milo-accent);color:var(--milo-on-accent,#fff);font-size:var(--milo-fs-sm);font-weight:500;cursor:pointer}
+.billing-pay:disabled{opacity:.5;cursor:not-allowed}
+.usage-stats .billing-note,.usage-stats .billing-waiting,.usage-stats .billing-error{margin:0;font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-text-3)}
+.usage-stats .billing-waiting{display:flex;flex-wrap:wrap;align-items:center;gap:var(--milo-space-2);color:var(--milo-text-2)}
+.billing-waiting a{display:inline-flex;align-items:center;gap:2px;color:var(--milo-accent)}
+.usage-stats .billing-error{color:var(--milo-danger)}
+.billing-entries td.billing-detail{max-width:260px;overflow:hidden;text-overflow:ellipsis;text-align:left;color:var(--milo-text-3)}
+.billing-entries td.billing-positive{color:var(--milo-success,var(--milo-text-strong))}

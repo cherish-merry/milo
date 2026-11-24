@@ -20,6 +20,8 @@ async function mockServer(page: Page, state: State) {
   await page.route(`${server}/**`, route => { state.account = alice; state.connected = true; return route.fulfill({ status: 302, headers: { Location: home } }) })
   await page.route('**/api/**', async route => {
     const { pathname, searchParams } = new URL(route.request().url()), method = route.request().method()
+    // 已经在用的用户：首启引导完成过（还没有任务的新用户会先看到全屏启动引导，见 startup-guide.pw.ts）。
+    if (pathname === '/api/settings/onboarding') return route.fulfill({ json: { completed_at: '2026-11-20T00:00:00Z', runtime: 'claude-code' } })
     if (pathname === '/api/account') return route.fulfill({ json: state.account })
     if (pathname === '/api/account/login' && method === 'POST') { state.starts.push(route.request().postDataJSON()); return route.fulfill({ json: { id: 'login-1', login_url: `${server}/auth/google/start?login=abc` } }) }
     if (pathname === '/api/account/login/login-1') {

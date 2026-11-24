@@ -1,6 +1,7 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react'
 import { request } from '../api'
+import { BillingPanel } from './BillingPanel'
 import './usage-stats.css'
 
 // 设置 → 用量：登录用户在 Milo 推理服务上的用量。用量由调度服务记账（推理服务器每轮计量），
@@ -45,7 +46,7 @@ export function UsageSettings({ zh, connect }: { zh: boolean; connect: () => voi
     {state.error && !loading ? <div className="usage-error" role="alert"><CircleAlert size={16} aria-hidden="true"/><span>{state.error}</span><button type="button" onClick={() => setRevision(n => n + 1)}><RefreshCw size={14} aria-hidden="true"/>{zh ? '重试' : 'Retry'}</button></div>
       : !view ? <div className="usage-loading"><LoaderCircle size={16} className="usage-spin" aria-hidden="true"/>{zh ? '正在读取用量…' : 'Loading usage…'}</div>
       : !view.configured || !report ? <div className="usage-empty"><strong>{zh ? '还没有连接 Milo 推理服务' : 'Not connected to the Milo inference service'}</strong><p>{zh ? '这里统计你在推理服务上的用量。连接后，用推理服务的模型对话就会计入。' : 'This page shows your usage of the inference service. Once connected, conversations with its models are counted here.'}</p><button type="button" onClick={connect}>{zh ? '去连接' : 'Connect'}</button></div>
-      : <UsageBody zh={zh} report={report}/>}
+      : <><BillingPanel zh={zh}/><UsageBody zh={zh} report={report}/></>}
   </div>
 }
 

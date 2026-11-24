@@ -25,6 +25,8 @@ async function openUsage(page: Page, width: number, configured: boolean) {
   await page.addInitScript(() => localStorage.setItem('milo.locale', 'zh-CN'))
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url())
+    // 已经在用的用户：首启引导完成过（还没有任务的新用户会先看到全屏启动引导，见 startup-guide.pw.ts）。
+    if (url.pathname === '/api/settings/onboarding') return route.fulfill({ json: { completed_at: '2026-11-20T00:00:00Z', runtime: 'claude-code' } })
     if (url.pathname === '/api/inference/usage') {
       queries.push(url.search)
       if (failNext) { failNext = false; return route.fulfill({ status: 502, json: { error: '连不上推理服务，请检查服务地址和网络' } }) }

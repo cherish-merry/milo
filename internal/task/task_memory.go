@@ -12,17 +12,54 @@ func usesMiloMemory(t *Task) bool {
 	return t.EffectiveRuntime() != runner.ServiceRuntime
 }
 
-// memoryInstructionBlock 是会话级的记忆说明：工具用法加当前索引；索引一变 key 就变，续聊时随下一条消息补发。
-func memoryInstructionBlock(store *prompt.PromptStore, mem *memory.Store) (instructionBlock, bool) {
-	index, err := mem.Index()
-	if err != nil {
+// memoryVisible 是这个任务能看到的记忆级别：全局；用户选了工作目录时加这个目录（Milo 为任务新建的独立目录不算）；
+// 在群里（群聊、群下任务、成员子任务）时加这个群。
+func memoryVisible(t *Task) memory.Visible {
+	var visible memory.Visible
+	if w := t.Workspace; w != nil && w.Path != "" && !w.Managed {
+		scope := memory.Dir(w.Device, w.Path)
+		visible.Dir = &scope
+	}
+	group := t.GroupID
+	if group == "" && t.Parent != nil {
+		group = t.Parent.GroupID
+	}
+	if group != "" {
+		scope := memory.Group(group)
+		if scope.Valid() {
+			visible.Group = &scope
+		}
+	}
+	return visible
+}
+
+// memoryInstructionBlock 是会话级的记忆说明：工具用法加这个任务能看到的三级索引；索引一变 key 就变，续聊时随下一条消息补发。
+func memoryInstructionBlock(store *prompt.PromptStore, mem *memory.Store, t *Task) (instructionBlock, bool) {
+	visible := memoryVisible(t)
+	values := []string{}
+	add := func(prefix string, scope memory.Scope) bool {
+		index, err := mem.Index(scope)
+		if err != nil {
+			return false
+		}
+		values = append(values, prefix, index)
+		if index == "" {
+			values = append(values, prefix+"_empty", "true")
+		}
+		return true
+	}
+	if !add("global", memory.Global()) {
 		return instructionBlock{}, false
 	}
-	empty := ""
-	if index == "" {
-		empty = "true"
+	if visible.Dir != nil {
+		values = append(values, "dir_on", "true", "dir_path", visible.Dir.Key)
+		add("dir", *visible.Dir)
 	}
-	text := prompt.Text(store, "memory_brief", "index", index, "empty", empty)
+	if visible.Group != nil {
+		values = append(values, "group_on", "true")
+		add("group", *visible.Group)
+	}
+	text := prompt.Text(store, "memory_brief", values...)
 	return instructionBlock{name: "memory", key: contextHash(text)[:12], text: text}, true
 }
 

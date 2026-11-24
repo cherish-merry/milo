@@ -168,9 +168,35 @@ func FetchUsage(ctx context.Context, serviceURL, token string, query url.Values)
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	return callService(ctx, http.MethodGet, target, token, nil, ErrUsageUnsupported)
+}
+
+// ErrBillingUnsupported 表示推理服务没有计费（旧版调度服务，或者不收费）。
+var ErrBillingUnsupported = errors.New("推理服务没有开通计费")
+
+// FetchBilling 读取令牌所属用户的余额、最近流水和充值订单（调度服务的 /api/billing），原样返回 JSON。
+func FetchBilling(ctx context.Context, serviceURL, token string) (json.RawMessage, error) {
+	return callService(ctx, http.MethodGet, serviceURL+billingPath, token, nil, ErrBillingUnsupported)
+}
+
+// CreateTopup 创建一笔充值订单，返回含收银台链接的 JSON。
+func CreateTopup(ctx context.Context, serviceURL, token, amount string) (json.RawMessage, error) {
+	body, _ := json.Marshal(map[string]string{"amount": amount})
+	return callService(ctx, http.MethodPost, serviceURL+billingTopupPath, token, body, ErrBillingUnsupported)
+}
+
+// callService 带令牌调用调度服务的 JSON 接口；404 返回 missing，其他错误换成给用户看的说明。
+func callService(ctx context.Context, method, target, token string, body []byte, missing error) (json.RawMessage, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
 		return nil, err
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	response, err := authClient.Do(request)
@@ -185,8 +211,8 @@ func FetchUsage(ctx context.Context, serviceURL, token string, query url.Values)
 	switch {
 	case response.StatusCode == http.StatusUnauthorized:
 		return nil, ErrTokenRejected
-	case response.StatusCode == http.StatusNotFound:
-		return nil, ErrUsageUnsupported
+	case response.StatusCode == http.StatusNotFound && errorMessage(payload) == "":
+		return nil, missing
 	case response.StatusCode != http.StatusOK:
 		if message := errorMessage(payload); message != "" && len(message) < 500 {
 			return nil, errors.New(message)

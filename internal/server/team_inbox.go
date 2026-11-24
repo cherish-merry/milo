@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/milo-dev/milo/internal/flow"
 	"github.com/milo-dev/milo/internal/runner"
+	"github.com/milo-dev/milo/internal/storage"
 	"github.com/milo-dev/milo/internal/task"
 	"github.com/milo-dev/milo/internal/team"
 )
@@ -332,7 +332,7 @@ func (s *Service) noteGroupChat(chatID string, event task.AutonomousEvent) {
 			return
 		}
 		s.mu.Unlock()
-		unlock, err := flow.LockRecord(s.Store.Root, "tasks", chatID, true)
+		unlock, err := storage.LockRecord(s.Store.Root, "tasks", chatID, true)
 		if err == nil {
 			if t, loadErr := s.Store.LoadTask(chatID); loadErr == nil {
 				_ = s.Store.TaskEvent(t, event)
@@ -341,7 +341,7 @@ func (s *Service) noteGroupChat(chatID string, event task.AutonomousEvent) {
 			s.publishTask(chatID)
 			return
 		}
-		if !errors.Is(err, flow.ErrBusy) {
+		if !errors.Is(err, storage.ErrBusy) {
 			return
 		}
 		time.Sleep(200 * time.Millisecond)

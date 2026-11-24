@@ -7,7 +7,7 @@ import { API_URL, request } from '../api'
 export type RuntimeActionKind = 'install' | 'login'
 export type RuntimeAction = { kind: RuntimeActionKind; state: 'running' | 'failed'; url?: string; command?: string; needs_code?: boolean; exit_code?: number; last_line?: string; started_at?: string }
 // install：managed 有一键安装（官方安装器），manual 只给说明让用户自己装。auth：unknown 表示没探测或探测不了，按可用处理。
-export type RuntimeInfo = { id: string; name: string; installed: boolean; available: boolean; task_capable: boolean; reason?: string; version?: string; auth?: 'signed_in' | 'login_required' | 'unknown'; account?: string; install?: 'managed' | 'manual'; action?: RuntimeAction; install_command?: string; login_command?: string }
+export type RuntimeInfo = { id: string; name: string; installed: boolean; available: boolean; task_capable: boolean; reason?: string; version?: string; auth?: 'signed_in' | 'login_required' | 'unknown'; account?: string; install?: 'managed' | 'manual'; action?: RuntimeAction; install_command?: string; login_command?: string; binary?: string; found_at?: string; link_command?: string }
 
 export type RuntimeBaseStatus = 'not_installed' | 'incompatible' | 'login_required' | 'ready' | 'unsupported'
 export type RuntimeStatus = RuntimeBaseStatus | 'installing' | 'logging_in' | 'install_failed' | 'login_failed'
@@ -20,7 +20,7 @@ export const runtimeName = (info: Pick<RuntimeInfo, 'id' | 'name'>) => info.name
 // 安装器和登录页是谁家的：面板里说清 Milo 调的是官方的东西。
 export const runtimeVendor = (id: string) => ({ 'claude-code': 'Anthropic', codex: 'OpenAI', grok: 'xAI', deepseek: 'DeepSeek' } as Record<string, string>)[id] || ''
 // CLI 的命令名：没有一键安装的运行时，告诉用户装好后要在 PATH 里能找到谁。
-export const runtimeBinary = (id: string) => ({ 'claude-code': 'claude', codex: 'codex', grok: 'grok', deepseek: 'dsh' } as Record<string, string>)[id] || id
+export const runtimeBinary = (id: string, info?: Pick<RuntimeInfo, 'binary'>) => info?.binary || ({ 'claude-code': 'claude', codex: 'codex', grok: 'grok', deepseek: 'dsh' } as Record<string, string>)[id] || id
 
 // baseRuntimeStatus 不看进行中的动作：决定一行排在哪、就绪与否。
 export function baseRuntimeStatus(info: RuntimeInfo): RuntimeBaseStatus {
@@ -53,7 +53,10 @@ export function runtimeDot(status: RuntimeStatus): StatusDot {
 export function runtimeStatusText(info: RuntimeInfo, zh: boolean): string {
   switch (runtimeStatus(info)) {
     case 'ready': return info.account ? (zh ? `已就绪 · 已登录为 ${info.account}` : `Ready · signed in as ${info.account}`) : (zh ? '已就绪' : 'Ready')
-    case 'not_installed': return zh ? '未检测到安装' : 'Not installed'
+    // Milo 按命令名在 PATH 里找运行时：检测不到不一定是没装，直接说是 PATH 里没有这个命令（用户 11-23）。
+    case 'not_installed': return info.found_at
+      ? (zh ? `找到了 ${runtimeBinary(info.id, info)}，但它不在 PATH 里` : `Found ${runtimeBinary(info.id, info)}, but it is not on PATH`)
+      : (zh ? `PATH 里没有 ${runtimeBinary(info.id, info)} 命令，所以检测不到` : `No ${runtimeBinary(info.id, info)} command on PATH, so it was not detected`)
     case 'login_required': return zh ? '已安装 · 未登录' : 'Installed · not signed in'
     case 'incompatible':
       if (info.reason === 'probe_failed') return zh ? '本地探测失败，请重新检测' : 'Local check failed; detect again'
@@ -81,7 +84,7 @@ export function runtimeStatusShort(info: RuntimeInfo, zh: boolean): string {
 }
 
 // 行末按钮：做什么、怎么显示。primary 只在推荐行上用，由调用方决定。
-export type RowAction = { kind: RuntimeActionKind | 'cancel' | 'manual' | 'retry'; label: string; tone: 'default' | 'ghost' }
+export type RowAction = { kind: RuntimeActionKind | 'cancel' | 'manual' | 'retry' | 'link'; label: string; tone: 'default' | 'ghost' }
 export function runtimeRowAction(info: RuntimeInfo, zh: boolean): RowAction | null {
   const status = runtimeStatus(info)
   // 只有后端明确说有官方安装器的才给“安装 / 更新”。
@@ -92,11 +95,14 @@ export function runtimeRowAction(info: RuntimeInfo, zh: boolean): RowAction | nu
     case 'install_failed': return { kind: 'retry', label: zh ? '重试' : 'Retry', tone: 'default' }
     case 'login_failed': return { kind: 'retry', label: zh ? '重新登录' : 'Sign in again', tone: 'default' }
     case 'login_required': return { kind: 'login', label: zh ? '登录' : 'Sign in', tone: 'default' }
-    case 'not_installed': return managed ? { kind: 'install', label: zh ? '安装' : 'Install', tone: 'default' } : { kind: 'manual', label: zh ? '怎么装' : 'How to install', tone: 'ghost' }
+    // 在 PATH 外的常见位置找到了：先给「加入路径」，比重新安装省事。
+    case 'not_installed': return info.found_at ? { kind: 'link', label: zh ? '加入路径' : 'Add to PATH', tone: 'default' } : managed ? { kind: 'install', label: zh ? '安装' : 'Install', tone: 'default' } : { kind: 'manual', label: zh ? '怎么装' : 'How to install', tone: 'ghost' }
     case 'incompatible': case 'unsupported': return managed && status === 'incompatible' && tooOld(info) ? { kind: 'install', label: zh ? '更新' : 'Update', tone: 'default' } : managed || info.install === 'manual' ? { kind: 'manual', label: zh ? '怎么装' : 'How to install', tone: 'ghost' } : null
   }
 }
 
+// 把 PATH 外找到的命令链接进 ~/.local/bin（Windows 是 .cmd 包装脚本）；后端只链接它自己找到的那个文件。
+export const linkRuntime = (id: string) => request<{ linked: string; target: string }>(`/api/runtimes/${encodeURIComponent(id)}/link`, { method: 'POST' })
 export const startRuntimeAction = (id: string, kind: RuntimeActionKind) => request<RuntimeAction>(`/api/runtimes/${encodeURIComponent(id)}/${kind}`, { method: 'POST' })
 export const cancelRuntimeAction = (id: string) => request<void>(`/api/runtimes/${encodeURIComponent(id)}/action`, { method: 'DELETE' })
 export const submitRuntimeCode = (id: string, code: string) => request<RuntimeAction>(`/api/runtimes/${encodeURIComponent(id)}/action/code`, { method: 'POST', body: JSON.stringify({ code }) })
@@ -105,3 +111,10 @@ export async function fetchRuntimeLog(id: string, kind: RuntimeActionKind) {
   const response = await fetch(`${API_URL}/api/runtimes/${encodeURIComponent(id)}/action/log?kind=${kind}`, { headers: { Accept: 'text/plain' } })
   return response.ok ? response.text() : ''
 }
+
+// 不可用的运行时不在对话里出现（用户 11-23：会占用注意力），安装、登录、连接、重新检测都在 设置 → 通用 → 运行时。
+// 对话里的入口（模型菜单底部、当前运行时失效的提示条）用这两个事件把人带过去，不在原地展开整张就绪卡。
+export const RUNTIME_SETTINGS_EVENT = 'milo:open-runtime-settings'
+export const MODEL_MENU_EVENT = 'milo:open-model-menu'
+export const openRuntimeSettings = () => window.dispatchEvent(new CustomEvent(RUNTIME_SETTINGS_EVENT))
+export const openModelMenu = () => window.dispatchEvent(new CustomEvent(MODEL_MENU_EVENT))

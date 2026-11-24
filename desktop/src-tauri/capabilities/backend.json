@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "backend",
+  "description": "本机后端提供的界面只允许发系统通知（任务和群里有事等你时提醒），以及检查和安装 Milo 新版本。",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*"
+    ]
+  },
+  "permissions": [
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission",
+    "notification:allow-notify",
+    "allow-app-update-check",
+    "allow-app-update-install"
+  ]
+}
