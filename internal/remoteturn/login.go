@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/milo-dev/milo/internal/skillsync"
 )
 
 // GoogleLogin 是客户端发起的一次推理服务 Google 登录（流程见 google.go）。
@@ -258,4 +260,47 @@ func postJSON(ctx context.Context, target, token string, body, answer any) (int,
 		}
 	}
 	return response.StatusCode, nil
+}
+
+// errClientConfigMissing 表示推理服务没有客户端配置接口（旧版调度服务）。
+var errClientConfigMissing = errors.New("client config not supported")
+
+// FetchClientConfig 读取推理服务下发给客户端的配置。连不上或令牌失效时返回 *skillsync.OfflineError；
+// 旧版服务没有这个接口时返回「技能同步未开放」的配置。
+func FetchClientConfig(ctx context.Context, serviceURL, token string) (ClientConfig, error) {
+	var config ClientConfig
+	payload, err := callService(ctx, http.MethodGet, serviceURL+clientConfigPath, token, nil, errClientConfigMissing)
+	switch {
+	case errors.Is(err, errClientConfigMissing):
+		return config, nil
+	case errors.Is(err, ErrTokenRejected):
+		return config, &skillsync.OfflineError{Reason: "推理服务登录已过期，请在设置里重新登录"}
+	case err != nil:
+		return config, &skillsync.OfflineError{Reason: "暂时连不上 Milo 推理服务，连上后自动同步"}
+	}
+	if err = json.Unmarshal(payload, &config); err != nil {
+		return config, &skillsync.OfflineError{Reason: "推理服务的回复无法解析"}
+	}
+	return config, nil
+}
+
+// resolveServiceURL 把下发的地址（绝对地址或相对路径）解析成完整地址，只接受 http(s)。
+func resolveServiceURL(serviceURL, ref string) (string, error) {
+	// 以 / 开头的路径接在推理服务地址后面（服务地址可能带路径前缀，如 https://example.com/milo）。
+	if strings.HasPrefix(ref, "/") && !strings.HasPrefix(ref, "//") {
+		ref = strings.TrimSuffix(serviceURL, "/") + ref
+	}
+	base, err := url.Parse(serviceURL + "/")
+	if err != nil {
+		return "", err
+	}
+	target, err := base.Parse(ref)
+	if err != nil {
+		return "", err
+	}
+	if (target.Scheme != "https" && target.Scheme != "http") || target.Host == "" || target.User != nil {
+		return "", errors.New("只接受 http(s) 地址")
+	}
+	target.RawQuery, target.Fragment = "", ""
+	return strings.TrimSuffix(target.String(), "/"), nil
 }

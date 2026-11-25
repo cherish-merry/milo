@@ -226,15 +226,26 @@ func TestEngineReportsUnconfiguredAndRejected(t *testing.T) {
 	if err := engine.Sync(context.Background(), false); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("err = %v", err)
 	}
-	if status := engine.Status(); status.Configured || len(status.Items) != 0 {
+	if status := engine.Status(); status.Configured || status.State != StateUnconfigured || len(status.Items) != 0 {
 		t.Fatalf("status = %+v", status)
+	}
+	// 连不上推理服务、服务端没开放同步：都不扫描、不把技能标成失败，只给出原因。
+	engine.Service = func() (string, string, error) { return "", "", &OfflineError{Reason: "暂时连不上"} }
+	_ = engine.Sync(context.Background(), false)
+	if status := engine.Status(); status.State != StateOffline || status.Notice != "暂时连不上" || status.Error != "" || len(status.Items) != 0 {
+		t.Fatalf("offline status = %+v", status)
+	}
+	engine.Service = func() (string, string, error) { return "", "", ErrSyncDisabled }
+	_ = engine.Sync(context.Background(), false)
+	if status := engine.Status(); status.State != StateDisabled || len(status.Items) != 0 {
+		t.Fatalf("disabled status = %+v", status)
 	}
 	server, _ := newServer(t, &Store{Dir: t.TempDir()})
 	engine.Service = func() (string, string, error) { return server.URL, "wrong", nil }
 	if err := engine.Sync(context.Background(), false); err == nil {
 		t.Fatal("wrong token should fail")
 	}
-	if status := engine.Status(); status.Error == "" || status.Items[0].State != "failed" {
+	if status := engine.Status(); status.State != StateReady || status.Error == "" || status.Items[0].State != "failed" {
 		t.Fatalf("status = %+v", status)
 	}
 }
