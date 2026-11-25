@@ -47,7 +47,7 @@ func run(args []string, out io.Writer) error {
 		return clientApp(bundleArgs(args), out)
 	}
 	if len(args) == 0 {
-		return errors.New("supported commands: serve, app, agentd, infer, dispatch; use milo help")
+		return errors.New("supported commands: serve, app, agentd; use milo help")
 	}
 	switch args[0] {
 	case "serve":
@@ -56,22 +56,14 @@ func run(args []string, out io.Writer) error {
 		return clientApp(args[1:], out)
 	case "agentd":
 		return agentd(args[1:], out)
-	case "infer":
-		return infer(args[1:], out)
-	case "dispatch":
-		return dispatch(args[1:], out)
 	}
-	return errors.New("supported commands: serve, app, agentd, infer, dispatch; use milo help")
+	return errors.New("supported commands: serve, app, agentd; use milo help")
 }
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: milo serve [-data DIR] [-port PORT] [-project DIR] [-remote [-agent-listen ADDR] [-remote-only]] [-proxy-tools]")
 	fmt.Fprintln(w, "       milo app [-data DIR] [-port PORT] [-no-open]")
 	fmt.Fprintln(w, "       milo agentd -server URL [-device NAME] [-root DIR]... [-data DIR]")
-	fmt.Fprintln(w, "       milo infer -config infer.yaml        (inference server: runs the agent, tools run on the user's computer)")
-	fmt.Fprintln(w, "       milo dispatch -config dispatch.yaml  (dispatcher: routes each turn to an inference server)")
-	fmt.Fprintln(w, "       milo dispatch token -name NAME       (create a user token)")
-	fmt.Fprintln(w, "       milo dispatch admin-password -config dispatch.yaml  (reset the admin console password)")
 }
 
 func ignoreTermination(signal os.Signal, activeTasks int) bool {

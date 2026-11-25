@@ -10,7 +10,7 @@
 | 本地服务 | 任务请求、转达用户消息与界面操作（执行中直接送进当前这一轮）、停止、权限答复、工作目录和模型设置 | `internal/server/tasks.go`、`task_execution.go`、`permissions.go`、`workspaces.go` |
 | 任务 | 单轮调用、会话归属、文档观察、工具事件、git 变更观察、产出归档 | `internal/task/task_document_runtime.go`、`task_outcomes.go`、`task_outputs.go`、`task_changes.go` |
 | 运行器 | 启动真实运行器、流式解码、会话续接、进程退出、模型设置 | `internal/runner/agent.go`、`codex_agent.go`、`claude_permission_transport.go` |
-| 远程推理 | 远程运行时：Agent 在推理服务器上运行，文件和命令经执行器回到本机；调度服务分配推理服务器，按用户记用量并提供管理端 | `internal/remoteturn/`、`internal/executor/`、`internal/toolbridge/`、`internal/usage/`，见 [远程推理](remote-inference.md) |
+| 远程推理 | 远程运行时：Agent 在推理服务器上运行，文件和命令经执行器回到本机；调度服务分配推理服务器，按用户记用量并提供管理端 | `internal/remoteturn/`（客户端）、`internal/executor/`、`internal/toolbridge/`，调度服务和管理端不在本仓库，见 [远程推理](remote-inference.md) |
 | Flow 库 | Flow 定义、存储、修订、导入导出与规范化 | `internal/flow/spec.go`、`store.go`、`editor.go`、`template.go` |
 | 自动化 | 定时规则、自动化定义与运行记录 | `internal/automation/automation.go`、`cron.go` |
 | 提示词 | 内置任务契约与用户覆盖 | `internal/prompt/prompts.go`、`system_prompts/` |
