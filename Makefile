@@ -1,12 +1,11 @@
 BINARY ?= milo
-GATEWAY_BINARY ?= milo-gateway
 
 # MILO_SERVER_URL 是默认的团队推理服务地址：连接推理服务时预先填好，用户可以改；
 # 是否需要登录、用什么方式由推理服务决定。例如 make build MILO_SERVER_URL=http://127.0.0.1:8800。
 MILO_SERVER_URL ?=
 LDFLAGS := $(if $(MILO_SERVER_URL),-X github.com/milo-dev/milo/internal/server.builtinServerURL=$(MILO_SERVER_URL))
 
-.PHONY: build windows-build gateway-build vet web-install web-build web-dev mac-dmg clean
+.PHONY: build windows-build vet web-install web-build web-dev mac-dmg clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/milo
@@ -15,9 +14,6 @@ build:
 WINDOWS_ARCH ?= amd64
 windows-build:
 	CGO_ENABLED=0 GOOS=windows GOARCH=$(WINDOWS_ARCH) go build -ldflags "$(LDFLAGS)" -o $(BINARY).exe ./cmd/milo
-
-gateway-build:
-	go build -o $(GATEWAY_BINARY) ./cmd/gateway
 
 vet:
 	go vet ./...
@@ -35,4 +31,4 @@ mac-dmg:
 	./scripts/package-mac.sh
 
 clean:
-	rm -rf $(BINARY) $(BINARY).exe $(GATEWAY_BINARY) web/dist build internal/webui/dist desktop/src-tauri/target desktop/src-tauri/binaries
+	rm -rf $(BINARY) $(BINARY).exe web/dist build internal/webui/dist desktop/src-tauri/target desktop/src-tauri/binaries
