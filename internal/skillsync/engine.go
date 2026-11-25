@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,13 +25,31 @@ const verifyInterval = 5 * time.Minute
 // ErrNotConfigured 表示还没有设置推理服务，没有同步对象。
 var ErrNotConfigured = errors.New("还没有设置推理服务")
 
+// ErrSyncDisabled 表示推理服务没有开放技能同步（服务端关闭了，或者是不下发同步地址的旧版服务）。
+var ErrSyncDisabled = errors.New("推理服务没有开放技能同步")
+
+// OfflineError 表示设置了推理服务但现在连不上（网络不通、服务没启动、登录过期）：这时不同步，
+// 也不把每个技能标成失败，连上后自动继续。
+type OfflineError struct{ Reason string }
+
+func (e *OfflineError) Error() string { return e.Reason }
+
+// 同步状态：unconfigured 没设置推理服务，offline 连不上，disabled 服务端没开放，ready 可以同步。
+const (
+	StateUnconfigured = "unconfigured"
+	StateOffline      = "offline"
+	StateDisabled     = "disabled"
+	StateReady        = "ready"
+)
+
 // Engine 在用户电脑上运行：定期扫描技能，有变化时推给推理服务。
 // 用户级技能总是同步；项目级技能只同步跑过远程推理的工作区。
 type Engine struct {
 	// DataDir 保存开关和已跟踪的工作区（skill-sync.json）。
 	DataDir string
 	Home    string
-	// Service 返回推理服务地址和令牌；没设置时返回 ErrNotConfigured。
+	// Service 返回技能同步地址（推理服务下发，含路径；只有主机时用默认路径）和令牌。
+	// 没设置推理服务时返回 ErrNotConfigured，连不上时返回 *OfflineError，服务端没开放时返回 ErrSyncDisabled。
 	Service  func() (url, token string, err error)
 	Interval time.Duration
 	Logger   *log.Logger
@@ -47,6 +67,8 @@ type Engine struct {
 	verified time.Time
 	syncing  bool
 	lastErr  string
+	state    string // 最近一轮的同步状态，见 State* 常量
+	notice   string // offline、disabled 时给用户看的原因
 	checked  time.Time
 	wake     chan struct{}
 }
@@ -119,7 +141,8 @@ func (e *Engine) Run(ctx context.Context) {
 		passCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err := e.Sync(passCtx, false)
 		cancel()
-		if message := errorText(err); message != last && !errors.Is(err, ErrNotConfigured) {
+		var offline *OfflineError
+		if message := errorText(err); message != last && !errors.Is(err, ErrNotConfigured) && !errors.Is(err, ErrSyncDisabled) && !errors.As(err, &offline) {
 			if message != "" {
 				e.logf("skill sync: %s", message)
 			}
@@ -162,9 +185,20 @@ func (e *Engine) Sync(ctx context.Context, force bool) error {
 		url, token, serviceErr = e.Service()
 	}
 	if serviceErr != nil {
-		// 没有同步对象时不扫描：只用本地运行时的用户不为此读文件。
+		// 没有同步对象（没设置、连不上、服务端没开放）时不扫描，也不把技能标成失败：只显示原因，连上后自动继续。
+		state, notice := StateUnconfigured, ""
+		var offline *OfflineError
+		switch {
+		case errors.As(serviceErr, &offline):
+			state, notice = StateOffline, offline.Reason
+		case errors.Is(serviceErr, ErrSyncDisabled):
+			state, notice = StateDisabled, ErrSyncDisabled.Error()
+		case !errors.Is(serviceErr, ErrNotConfigured):
+			state, notice = StateOffline, serviceErr.Error()
+		}
 		e.mu.Lock()
 		e.items, e.remote, e.endpoint, e.pushed, e.lastErr = nil, nil, "", "", ""
+		e.state, e.notice = state, notice
 		e.mu.Unlock()
 		return serviceErr
 	}
@@ -201,6 +235,7 @@ func (e *Engine) Sync(ctx context.Context, force bool) error {
 
 	e.mu.Lock()
 	e.items = items
+	e.state, e.notice = StateReady, ""
 	sum := sha256.Sum256([]byte(url + "\x00" + token))
 	endpoint := hex.EncodeToString(sum[:])
 	if endpoint != e.endpoint {
@@ -219,7 +254,8 @@ func (e *Engine) Sync(ctx context.Context, force bool) error {
 
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+token)
-	remote := Remote{URL: url, Header: header, Client: e.Client}
+	base, prefix := splitSyncURL(url)
+	remote := Remote{URL: base, Prefix: prefix, Header: header, Client: e.Client}
 	state, err := remote.Push(ctx, bundles, e.open, check)
 
 	e.mu.Lock()
@@ -347,19 +383,27 @@ type StatusItem struct {
 }
 
 type Status struct {
-	Configured bool         `json:"configured"`
-	Syncing    bool         `json:"syncing"`
-	CheckedAt  *time.Time   `json:"checked_at,omitempty"`
-	Error      string       `json:"error,omitempty"`
-	SkillsDir  string       `json:"skills_dir"`
-	Items      []StatusItem `json:"items"`
+	Configured bool `json:"configured"`
+	// State 是 unconfigured、offline、disabled 或 ready；只有 ready 时才有技能列表。
+	State string `json:"state"`
+	// Notice 是 offline、disabled 时的原因。
+	Notice    string       `json:"notice,omitempty"`
+	Syncing   bool         `json:"syncing"`
+	CheckedAt *time.Time   `json:"checked_at,omitempty"`
+	Error     string       `json:"error,omitempty"`
+	SkillsDir string       `json:"skills_dir"`
+	Items     []StatusItem `json:"items"`
 }
 
 // Status 返回面板展示用的状态：本机扫描到的每个技能，以及推理服务上对应内容的同步时间。
 func (e *Engine) Status() Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	status := Status{Configured: e.endpoint != "", Syncing: e.syncing, Error: e.lastErr, SkillsDir: filepath.Join(e.Home, ".claude", "skills"), Items: []StatusItem{}}
+	state := e.state
+	if state == "" {
+		state = StateUnconfigured
+	}
+	status := Status{Configured: state != StateUnconfigured, State: state, Notice: e.notice, Syncing: e.syncing, Error: e.lastErr, SkillsDir: filepath.Join(e.Home, ".claude", "skills"), Items: []StatusItem{}}
 	if !e.checked.IsZero() {
 		checked := e.checked
 		status.CheckedAt = &checked
@@ -388,4 +432,15 @@ func (e *Engine) Status() Status {
 		status.Items = append(status.Items, row)
 	}
 	return status
+}
+
+// splitSyncURL 把同步地址拆成主机部分和接口前缀；没有路径时用默认前缀。
+func splitSyncURL(raw string) (base, prefix string) {
+	parsed, err := neturl.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return raw, ""
+	}
+	path := strings.TrimSuffix(parsed.Path, "/")
+	parsed.Path, parsed.RawPath = "", ""
+	return parsed.String(), path
 }

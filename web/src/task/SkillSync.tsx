@@ -13,7 +13,8 @@ import './skill-sync.css'
 type Skipped = { path: string; reason: string }
 type Issue = { file?: string; category?: string; detail: string }
 export type SyncItem = { key: string; kind: 'skill'; source: 'user' | 'project'; workspace?: string; dir: string; name: string; description?: string; local_dir: string; files: number; state: 'synced' | 'pending' | 'reviewing' | 'rejected' | 'failed' | 'excluded'; synced_at?: string; error?: string; skipped?: Skipped[]; issues?: Issue[] }
-export type SyncStatus = { configured: boolean; syncing: boolean; checked_at?: string; error?: string; skills_dir: string; items: SyncItem[] }
+// state：unconfigured 没设置推理服务，offline 连不上，disabled 推理服务没开放同步，ready 可以同步（同步地址由推理服务下发）。
+export type SyncStatus = { configured: boolean; state?: 'unconfigured' | 'offline' | 'disabled' | 'ready'; notice?: string; syncing: boolean; checked_at?: string; error?: string; skills_dir: string; items: SyncItem[] }
 
 const POLL_MS = 3000
 
@@ -71,7 +72,11 @@ export function SkillListView({ zh, skills, query, includeProject, open }: { zh:
   const count = (state: SyncItem['state']) => items.filter(item => item.state === state).length
   const synced = count('synced'), failed = count('failed') + count('rejected'), excluded = count('excluded'), reviewing = count('reviewing')
   const busy = running || !!sync.status?.syncing
-  const showSync = configured === true
+  // 只有连上推理服务、服务端开放了同步时才显示每个技能的同步状态；连不上时只提示原因，不逐条报错。
+  const state = sync.status?.state ?? (sync.status ? 'ready' : undefined)
+  const connected = configured === true && state === 'ready'
+  const showSync = connected
+  const waiting = configured === true && (state === 'offline' || state === 'disabled')
 
   async function syncNow() {
     setRunning(true); setActionError('')
@@ -88,7 +93,7 @@ export function SkillListView({ zh, skills, query, includeProject, open }: { zh:
     catch (e) { setActionError((e as Error).message); void sync.reload() }
   }
 
-  const shownError = showSync ? actionError || sync.error || sync.status?.error || '' : ''
+  const shownError = configured === true && (showSync || actionError) ? (actionError || (showSync ? sync.error || sync.status?.error || '' : '')) : ''
   return <div className={`skill-sync${showSync ? ' with-sync' : ''}`}>
     {showSync && <div className="skill-sync-overview">
       <div className="skill-sync-overview-text">
@@ -99,6 +104,13 @@ export function SkillListView({ zh, skills, query, includeProject, open }: { zh:
         <span className="skill-sync-summary" role="status">{sync.status ? (zh ? `已同步 ${synced} / ${items.length} 个` : `${synced} of ${items.length} synced`) : (zh ? '正在检查…' : 'Checking…')}{reviewing > 0 && (zh ? ` · 审核中 ${reviewing} 个` : ` · ${reviewing} in review`)}{excluded > 0 && (zh ? ` · 已关闭 ${excluded} 个` : ` · ${excluded} off`)}{failed > 0 && <span className="skill-sync-failed">{zh ? ` · ${failed} 个有问题` : ` · ${failed} with problems`}</span>}</span>
         <button type="button" className="skill-sync-now" onClick={() => void syncNow()} disabled={busy} aria-busy={busy}>{busy ? <LoaderCircle size={16} className="skill-sync-spin" aria-hidden="true" /> : <RefreshCw size={16} aria-hidden="true" />}{busy ? (zh ? '同步中' : 'Syncing') : (zh ? '立即同步' : 'Sync now')}</button>
       </div>
+    </div>}
+    {waiting && <div className="skill-sync-overview" role="status">
+      <div className="skill-sync-overview-text">
+        <h2>{zh ? '同步到推理服务' : 'Sync to the inference service'}</h2>
+        <p>{state === 'disabled' ? (zh ? '这个推理服务没有开放技能同步，远程执行只用服务器上已有的技能。' : 'This inference service does not accept skill sync; remote runs use the skills already on its servers.') : (sync.status?.notice || (zh ? '暂时连不上 Milo 推理服务，连上后自动同步。' : 'Cannot reach the Milo inference service right now. Skills sync automatically once it is reachable.'))}</p>
+      </div>
+      {state === 'offline' && <div className="skill-sync-overview-actions"><button type="button" className="skill-sync-now" onClick={() => void syncNow()} disabled={busy} aria-busy={busy}>{busy ? <LoaderCircle size={16} className="skill-sync-spin" aria-hidden="true" /> : <RefreshCw size={16} aria-hidden="true" />}{busy ? (zh ? '正在连接' : 'Connecting') : (zh ? '重新连接' : 'Reconnect')}</button></div>}
     </div>}
     {configured === false && <p className="skill-sync-note">{zh ? '连接推理服务后（设置 → 推理服务），可以在这里选择把哪些技能同步到推理服务器，供远程执行使用。' : 'After connecting an inference service (Settings → Inference service), choose here which skills sync to its servers for remote runs.'}</p>}
     {shownError && <p className="skill-sync-error" role="alert"><CircleAlert size={16} aria-hidden="true" /><span>{shownError}</span></p>}

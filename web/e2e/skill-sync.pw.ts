@@ -22,7 +22,7 @@ const items = [
   { key: 'skill|/Users/me/app|deploy', kind: 'skill', source: 'project', workspace: '/Users/me/app', dir: 'deploy', name: 'deploy', description: '发布这个项目', local_dir: '/Users/me/app/.claude/skills/deploy', files: 1, state: 'synced', synced_at: synced },
 ]
 
-async function openLocalSkills(page: Page, width: number, configured: boolean) {
+async function openLocalSkills(page: Page, width: number, configured: boolean, unavailable?: { state: 'offline' | 'disabled'; notice?: string }) {
   const excluded: { key: string; excluded: boolean }[] = []
   const off = new Set<string>()
   const current = () => items.map(item => off.has(item.key) ? { ...item, state: 'excluded' } : item)
@@ -47,6 +47,7 @@ async function openLocalSkills(page: Page, width: number, configured: boolean) {
     }
     if (pathname === '/api/inference/sync') {
       if (method === 'POST') counts.syncs++
+      if (unavailable) return route.fulfill({ json: { configured: true, ...unavailable, syncing: false, skills_dir: '/Users/me/.claude/skills', items: [] } })
       return route.fulfill({ json: { configured: true, syncing: false, skills_dir: '/Users/me/.claude/skills', items: current() } })
     }
     return route.fulfill({ json: [] })
@@ -119,4 +120,31 @@ test('没连接推理服务时列表视图不显示同步状态', async ({ page 
   await expect(view.getByRole('switch')).toHaveCount(0)
   await expect(view.getByText(/连接推理服务后/)).toBeVisible()
   await expect(page.getByRole('button', { name: '推理服务', exact: true })).toHaveCount(0)
+})
+
+// 设置了推理服务但连不上（或服务端没开放同步）：同步地址由推理服务下发，拿不到就不同步；
+// 只提示原因，不出现红色报错，也不给每个技能标「未同步」。
+for (const width of [1280, 390]) {
+  test(`推理服务连不上时只提示、不逐条报错 ${width}`, async ({ page }) => {
+    const { counts } = await openLocalSkills(page, width, true, { state: 'offline', notice: '暂时连不上 Milo 推理服务，连上后自动同步' })
+    await page.getByRole('button', { name: /^列表视图/ }).click()
+    const view = page.locator('.skill-sync')
+    await expect(view.getByText('暂时连不上 Milo 推理服务，连上后自动同步')).toBeVisible()
+    await expect(view.getByRole('alert')).toHaveCount(0)
+    await expect(view.locator('.skill-sync-badge')).toHaveCount(0)
+    await expect(view.getByRole('switch')).toHaveCount(0)
+    await expect(view.getByRole('list', { name: '已安装的技能' }).getByRole('listitem')).toHaveCount(7)
+    if (process.env.SYNC_SHOTS) await page.screenshot({ path: `${process.env.SYNC_SHOTS}/skill-sync-offline-${width}.png` })
+    await view.getByRole('button', { name: '重新连接' }).click()
+    await expect.poll(() => counts.syncs).toBe(1)
+  })
+}
+
+test('推理服务没开放技能同步时说明原因', async ({ page }) => {
+  await openLocalSkills(page, 1280, true, { state: 'disabled' })
+  await page.getByRole('button', { name: /^列表视图/ }).click()
+  const view = page.locator('.skill-sync')
+  await expect(view.getByText('这个推理服务没有开放技能同步')).toBeVisible()
+  await expect(view.getByRole('button', { name: '重新连接' })).toHaveCount(0)
+  await expect(view.locator('.skill-sync-badge')).toHaveCount(0)
 })

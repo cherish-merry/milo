@@ -22,8 +22,11 @@ type Client struct {
 	Sync *skillsync.Engine
 }
 
-// SyncEndpoint 让技能同步使用推理服务设置里的地址和令牌。
+// SyncEndpoint 让技能同步使用推理服务下发的同步地址：先用推理服务设置里的地址和令牌读取客户端配置，
+// 服务端说往哪里同步就往哪里同步，客户端不写死地址。连不上推理服务时返回 *skillsync.OfflineError，
+// 服务端没开放（或旧版服务没有这个接口）时返回 skillsync.ErrSyncDisabled。
 func SyncEndpoint(settings *runner.ModelSettingsStore) func() (string, string, error) {
+	cache := &syncDiscovery{}
 	return func() (string, string, error) {
 		if settings == nil {
 			return "", "", skillsync.ErrNotConfigured
@@ -35,8 +38,46 @@ func SyncEndpoint(settings *runner.ModelSettingsStore) func() (string, string, e
 		if service.URL == "" || service.Token == "" {
 			return "", "", skillsync.ErrNotConfigured
 		}
-		return service.URL, service.Token, nil
+		syncURL, err := cache.resolve(service.URL, service.Token)
+		return syncURL, service.Token, err
 	}
+}
+
+// syncDiscoveryTTL 是下发的同步地址在本机缓存的时间；失败不缓存，下一轮重新问。
+const syncDiscoveryTTL = 5 * time.Minute
+
+type syncDiscovery struct {
+	mu      sync.Mutex
+	key     string
+	url     string
+	err     error
+	fetched time.Time
+}
+
+func (c *syncDiscovery) resolve(serviceURL, token string) (string, error) {
+	key := serviceURL + "\x00" + token
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.key == key && time.Since(c.fetched) < syncDiscoveryTTL {
+		return c.url, c.err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	config, err := FetchClientConfig(ctx, serviceURL, token)
+	var syncURL string
+	switch {
+	case err != nil:
+		return "", err
+	case !config.SkillSync.Enabled || config.SkillSync.URL == "":
+		err = skillsync.ErrSyncDisabled
+	default:
+		if syncURL, err = resolveServiceURL(serviceURL, config.SkillSync.URL); err != nil {
+			err = &skillsync.OfflineError{Reason: "推理服务下发的技能同步地址无效：" + err.Error()}
+			return "", err
+		}
+	}
+	c.key, c.url, c.err, c.fetched = key, syncURL, err, time.Now()
+	return syncURL, err
 }
 
 // steerReplyTimeout 是等推理服务器答复一条插话的上限。
