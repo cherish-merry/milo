@@ -21,3 +21,11 @@
 /.milo/
 /.idea/
 .DS_Store
+
+# design prototypes live outside the repo
+docs/activity-fold/
+docs/delegation/
+docs/onboarding/
+docs/outcomes-redesign/
+docs/runtime-redesign/
+docs/sidebar-unify/
