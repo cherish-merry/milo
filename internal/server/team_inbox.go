@@ -712,7 +712,7 @@ func (s *Service) summariesByID() map[string]*task.Task {
 
 // ---- 话题的聊天记录 ----
 
-// topicMessage 是群聊话题里的一条消息（对照 docs/delegation/p-topic-thread.png）：群主在任务里说的、你在任务页说的、成员答你的。
+// topicMessage 是群聊话题里的一条消息（见 docs/delegation.md「话题流」）：群主在任务里说的、你在任务页说的、成员答你的。
 // 做好了那条带产出当附件。群里转进去的话（relay）、提问和授权已经在群聊事件和收件箱里，这里不重复；
 // 成员交代、派活没成这类 Milo 转的消息和执行过程都不进话题，去任务页看。
 type topicMessage struct {

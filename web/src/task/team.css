@@ -1,5 +1,5 @@
 /* 群和角色：左栏群段、群页头（灵动岛、成员药丸）、任务卡、拉群、角色页和编辑页、进度图里的成员行。
-   取值全部来自 styles/theme.css 的变量；对照 docs/delegation/ 的原型。 */
+   取值全部来自 styles/theme.css 的变量；设计见 docs/delegation.md。 */
 
 /* ---------- 头像：一个字加一个颜色位 ---------- */
 .team-avatar { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: var(--milo-r-pill); font-size: 11px; font-weight: 600; font-style: normal; line-height: 1; background: var(--milo-fill-strong); color: var(--milo-text-2); }
@@ -384,7 +384,7 @@ button.team-task-card-open:hover { text-decoration: underline; text-underline-of
 .team-trigger-box .workspace-trigger > svg:last-child { margin-left: auto; color: var(--milo-text-4); }
 .team-trigger-box .workspace-trigger { justify-content: space-between; }
 
-/* ---------- 对照原型（docs/delegation）的修正 ---------- */
+/* ---------- 对照设计稿（docs/delegation.md）的修正 ---------- */
 /* 角色页和编辑页：页面层是浅灰，卡片是白的，和原型一样分三层 */
 .team-page { background: var(--milo-page); }
 /* 开关：开为深色（原型用的 ink-900），深色模式下用主色 */
@@ -439,7 +439,7 @@ button.team-task-card-open:hover { text-decoration: underline; text-underline-of
 .team-trigger-box .workspace-popover { width: 100%; box-sizing: border-box; }
 :root[data-theme=dark] .team-preview-arc.c1 { stroke: #b9cbef; } :root[data-theme=dark] .team-preview-arc.c2 { stroke: #a9dcc0; } :root[data-theme=dark] .team-preview-arc.c3 { stroke: #f2b6c1; } :root[data-theme=dark] .team-preview-arc.c4 { stroke: #9fe0d8; } :root[data-theme=dark] .team-preview-arc.c5 { stroke: #f0cf9a; } :root[data-theme=dark] .team-preview-arc.c6 { stroke: #cfc0f2; }
 
-/* ---------- 多任务多成员：任务板、左栏折叠、成员跨任务、灰字、去向（对照 docs/delegation/k-inbox.png、l-board.png） ---------- */
+/* ---------- 多任务多成员：任务板、左栏折叠、成员跨任务、灰字、去向（见 docs/delegation.md） ---------- */
 
 /* 页头：汇总药丸 */
 .team-board { position: relative; flex: none; }
