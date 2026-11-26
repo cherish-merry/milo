@@ -12,7 +12,7 @@ import { describePermission } from './permissionText'
 import { answerText } from '../answerPresentation'
 import './topics.css'
 
-// 群聊是话题流（docs/delegation/p-topic-thread.png）：一个任务一个话题，群主开任务那条消息是根、任务卡挂在根下。
+// 群聊是话题流（见 docs/delegation.md）：一个任务一个话题，群主开任务那条消息是根、任务卡挂在根下。
 // 点卡片展开的是话题本身——这个任务里的聊天记录，按时间排：群主说的（开工、做好了、答你的话）、你说的、成员问你和答你的、
 // 群主对成员说的。结果是群主“做好了”那条消息的附件。清单各项、交付明细、工具步骤、成员接了 / 做完了都不进话题，去任务页看。
 // 收起时只有卡片和一行“N 条消息”，@你 没答的一直露着；“回复话题”把下面的输入框切成回复这个话题。
