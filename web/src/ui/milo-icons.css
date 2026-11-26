@@ -1,0 +1,7 @@
+/* Milo 图标：淡色底面 + 描边。选中项底面换成品牌色，描边变成品牌文字色。 */
+.milo-icon { flex: none; }
+.milo-icon .mi-duo { opacity: .2; transition: opacity var(--milo-motion-fast) var(--milo-ease-out), color var(--milo-motion-fast) var(--milo-ease-out); }
+:is(button, a):hover > .milo-icon .mi-duo { opacity: .26; }
+:is([aria-current=page], [aria-pressed=true]) > .milo-icon { color: var(--milo-accent-text); }
+:is([aria-current=page], [aria-pressed=true]) > .milo-icon .mi-duo { color: var(--milo-accent); opacity: .32; }
+@media (prefers-reduced-motion: reduce) { .milo-icon .mi-duo { transition: none; } }

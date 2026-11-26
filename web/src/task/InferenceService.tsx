@@ -1,16 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X } from 'lucide-react'
+import { Brain, Cloud, Laptop, X } from 'lucide-react'
+import { MiloMark } from '../ui/BrandIcons'
 import { request } from '../api'
 import { GoogleSignIn, useAccount } from '../Account'
 import './model-settings.css'
 
-// 推理服务（milo-gateway）里的模型：任务保存的模型值为 value（service:<id>），Agent 和工具仍在本机，只有模型调用发往服务。
+// 推理服务里的模型：任务保存的模型值为 value（service:<id>），Agent 和工具仍在本机，只有模型调用发往服务。
 export type ServiceModel = { value: string; id: string; display_name: string; description?: string; group?: string; price?: string; context_window?: number }
-// account 是用 Google 登录推理服务时的账号，填写令牌连接时为空。
-type ServiceCatalog = { configured: boolean; url?: string; account?: string; models: ServiceModel[]; default_model?: string }
-// default_url 是还没连接时预先填好的地址（打包时内置的默认推理服务）。
-type ServiceSettings = { url: string; has_token: boolean; account?: string; default_url?: string }
+// account 是用 Google 登录推理服务时的账号，填写令牌连接时为空。推理服务的地址由打包内置，界面拿不到也不显示。
+type ServiceCatalog = { configured: boolean; account?: string; models: ServiceModel[]; default_model?: string }
+// available：这个版本内置了推理服务入口；connected：已经登录或填了令牌。
+export type ServiceSettings = { available: boolean; connected: boolean; has_token: boolean; account?: string }
 // 推理服务接受的认证方式，由服务端决定；legacy 表示旧版服务不告诉方式，两种都显示。
 type AuthMethods = { google: boolean; token: boolean; legacy?: boolean }
 
@@ -55,49 +56,34 @@ export function preferServiceModel(value: string) {
   } catch { return false }
 }
 
-const normalize = (value: string) => value.trim().replace(/\/+$/, '')
-
-function validServiceURL(value: string) {
-  try { const parsed = new URL(value); return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password }
-  catch { return false }
-}
-
-// 连接推理服务的状态机：先填地址，再按服务端给的认证方式用 Google 登录或填写管理员分配的令牌。
+// 连接推理服务的状态机：地址是内置的，打开就向服务读认证方式，按服务端给的方式用 Google 登录或填写管理员分配的令牌。
 // 对话框（设置页、模型选择器）和首次启动引导的行内面板共用。
 export function useInferenceConnection({ zh, saved }: { zh: boolean; saved: (catalog: { models: ServiceModel[]; default_model?: string }) => void }) {
   const session = useAccount()
-  const [current, setCurrent] = useState<ServiceSettings>({ url: '', has_token: false })
-  const [url, setURL] = useState(''), [token, setToken] = useState(''), [loading, setLoading] = useState(true)
+  const [current, setCurrent] = useState<ServiceSettings>({ available: true, connected: false, has_token: false })
+  const [token, setToken] = useState(''), [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false), [error, setError] = useState('')
-  // methods 对应 checked 这个地址；地址改了要重新检查。
-  const [methods, setMethods] = useState<AuthMethods | null>(null), [checked, setChecked] = useState(''), [checking, setChecking] = useState(false)
+  const [methods, setMethods] = useState<AuthMethods | null>(null), [checking, setChecking] = useState(false)
   useEffect(() => {
     const abort = new AbortController()
     request<ServiceSettings>('/api/inference', { signal: abort.signal }).then(value => {
       setCurrent(value)
-      const initial = value.url || value.default_url || ''
-      setURL(initial)
-      if (initial) void check(initial)
+      if (value.available) void check()
     }).catch(() => {}).finally(() => { if (!abort.signal.aborted) setLoading(false) })
     return () => abort.abort()
-    // check 只在打开时按已保存的地址跑一次。
+    // check 只在打开时跑一次；失败后可以点「重试」。
   }, [])
-  const invalidURL = zh ? '请填写有效的服务地址，例如 https://milo.example.com' : 'Enter a valid service URL, for example https://milo.example.com'
-  async function check(value = url) {
-    const target = normalize(value)
+  async function check() {
     setError('')
-    if (!validServiceURL(target)) { setError(invalidURL); return }
     setChecking(true)
-    try {
-      setMethods(await request<AuthMethods>(`/api/inference/auth?url=${encodeURIComponent(target)}`))
-      setChecked(target)
-    } catch (e) {
+    try { setMethods(await request<AuthMethods>('/api/inference/auth')) }
+    catch (e) {
       setMethods(null)
-      setError((e as Error).message || (zh ? '连不上推理服务，请检查服务地址和网络。' : 'Could not reach the service. Check the URL and network.'))
+      setError((e as Error).message || (zh ? '暂时连不上 Milo Cloud，请检查网络后重试。' : 'Could not reach Milo Cloud. Check your network and retry.'))
     } finally { setChecking(false) }
   }
-  const ready = !!methods && checked === normalize(url)
-  // 连接成功后读一次目录：地址或令牌不对时当场告诉用户，而不是等到发消息才失败。
+  const ready = !!methods
+  // 连接成功后读一次目录：令牌不对时当场告诉用户，而不是等到发消息才失败。
   async function connected() {
     const catalog = await request<ServiceCatalog>('/api/inference/models?refresh=1')
     void session?.refresh()
@@ -111,61 +97,58 @@ export function useInferenceConnection({ zh, saved }: { zh: boolean; saved: (cat
     event.preventDefault()
     if (saving) return
     setError('')
-    const target = disconnect ? '' : normalize(url)
-    if (target) {
-      if (!validServiceURL(target)) { setError(invalidURL); return }
+    if (!disconnect) {
       if (!ready) { void check(); return }
       if (!methods!.token) return
-      const sameOrigin = (() => { try { return new URL(target).origin === new URL(current.url).origin } catch { return false } })()
-      if (!token.trim() && !(current.has_token && sameOrigin && !current.account)) { setError(zh ? '请填写推理服务管理员分配给你的令牌。' : 'Enter the token issued by the service administrator.'); return }
+      if (!token.trim() && !(current.has_token && !current.account)) { setError(zh ? '请填写 Milo Cloud 访问令牌。' : 'Enter your Milo Cloud access token.'); return }
     }
     setSaving(true)
     try {
       if (disconnect && current.account) await session?.signOut()
-      else await request<ServiceSettings>('/api/inference', { method: 'PUT', body: JSON.stringify({ url: target, ...(token.trim() ? { token: token.trim() } : {}) }) })
+      else setCurrent(await request<ServiceSettings>('/api/inference', { method: 'PUT', body: JSON.stringify(disconnect ? { disconnect: true } : token.trim() ? { token: token.trim() } : {}) }))
       setToken('')
-      if (!target) { void session?.refresh(); saved({ models: [] }); return }
+      if (disconnect) { void session?.refresh(); saved({ models: [] }); return }
       await connected()
     } catch (e) {
       setError((e as Error).message || (zh ? '保存失败，请重试。' : 'Could not save. Retry.'))
     } finally { setSaving(false) }
   }
   const none = ready && !methods!.google && !methods!.token
-  // 换个地址：回到填地址那一步。
-  const reset = () => { setMethods(null); setChecked(''); setError('') }
-  return { session, current, url, setURL, token, setToken, loading, saving, error, methods, checked, checking, ready, none, check, submit, googleDone, reset }
+  return { session, current, token, setToken, loading, saving, error, methods, checking, ready, none, check, submit, googleDone }
 }
 
 export function InferenceServiceDialog({ zh, close, saved }: { zh: boolean; close: () => void; saved: (catalog: { models: ServiceModel[]; default_model?: string }) => void }) {
   const id = useId(), dialog = useRef<HTMLDialogElement>(null)
-  const { session, current, url, setURL, token, setToken, loading, saving, error, methods, checked, checking, ready, none, check, submit, googleDone } = useInferenceConnection({ zh, saved })
+  const { session, current, token, setToken, loading, saving, error, methods, checking, ready, none, check, submit, googleDone } = useInferenceConnection({ zh, saved })
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     const element = dialog.current!
     element.showModal()
     return () => { element.close(); if (previous?.isConnected) previous.focus() }
   }, [])
-  return createPortal(<dialog ref={dialog} className="model-settings-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={event => { event.preventDefault(); if (!saving) close() }} onKeyDown={event => event.stopPropagation()}>
+  return createPortal(<dialog ref={dialog} className="model-settings-dialog cloud-connect-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={event => { event.preventDefault(); if (!saving) close() }} onKeyDown={event => event.stopPropagation()}>
     <form onSubmit={event => void submit(event)} noValidate>
-      <header><h2 id={`${id}-title`}>{zh ? '连接 Milo 推理服务' : 'Connect the Milo inference service'}</h2><button type="button" className="model-dialog-close" aria-label={zh ? '关闭' : 'Close'} disabled={saving} onClick={close}><X size={20} /></button></header>
-      <p id={`${id}-description`}>{zh ? '推理服务由团队共用：Agent 在服务端的推理服务器上运行，由哪台机器处理由服务端分配。读写文件和执行命令回到这台电脑，只能访问任务的工作目录和技能目录。对话内容、Agent 读取的文件内容会发送给推理服务；本机已安装的技能（Claude Code、Codex 和通用目录）和远程执行过的工作区里的技能会同步过去（可在「插件 → 技能」里逐个关闭）。Agent 的记忆保存在推理服务上，按你的账号隔离。不连接也能使用 Milo 的本机功能；怎么认证由推理服务决定。' : 'The shared inference service runs the agent on its servers and picks the machine for each turn. Reading files and running commands happen on this computer, limited to the task’s folder and your skill folders. The conversation and the file contents the agent reads are sent to the service; installed skills (Claude Code, Codex and shared folders) and those in workspaces you run remotely are synced to it (turn each off under Plugins → Skills). The agent’s memory is kept on the service, separate for your account. Milo’s local features work without it; the service decides how you sign in.'}</p>
+      <header className="cloud-connect-hero"><button type="button" className="model-dialog-close" aria-label={zh ? '关闭' : 'Close'} disabled={saving} onClick={close}><X size={20} /></button><MiloMark size={56} cloud /><h2 id={`${id}-title`}>{zh ? '连接 Milo Cloud' : 'Connect Milo Cloud'}</h2><p className="cloud-connect-lead">{zh ? 'Milo 官方云端服务，订阅后不用在本机装任何运行时就能用。' : 'Milo’s own cloud service. Subscribe to use it without installing a local runtime.'}</p></header>
+      <ul id={`${id}-description`} className="cloud-connect-facts">
+        <li><span aria-hidden="true"><Cloud size={16} /></span><div><b>{zh ? 'Agent 在云端运行' : 'The agent runs in the cloud'}</b><small>{zh ? '由 Milo Cloud 分配服务器和模型，按订阅使用，不按 token 计费。' : 'Milo Cloud picks the server and models for you, billed by subscription rather than per token.'}</small></div></li>
+        <li><span aria-hidden="true"><Laptop size={16} /></span><div><b>{zh ? '文件和命令留在这台电脑' : 'Files and commands stay on this computer'}</b><small>{zh ? '只能访问任务的工作目录和技能目录；对话内容和 Agent 读到的文件内容会发给 Milo Cloud。' : 'Limited to the task’s folder and your skill folders. The conversation and the file contents the agent reads are sent to Milo Cloud.'}</small></div></li>
+        <li><span aria-hidden="true"><Brain size={16} /></span><div><b>{zh ? '技能同步，记忆按账号隔离' : 'Skills sync; memory is per account'}</b><small>{zh ? '本机技能和远程执行过的工作区里的技能会同步过去，可在「插件 → 技能」逐个关闭；Agent 的记忆存在 Milo Cloud 上，只属于你的账号。' : 'Installed skills and those in workspaces you run remotely sync to it (turn each off under Plugins → Skills). The agent’s memory is kept on Milo Cloud, separate for your account.'}</small></div></li>
+      </ul>
       <fieldset disabled={saving || loading}>
-        <label htmlFor={`${id}-url`}>{zh ? '服务地址' : 'Service URL'}</label>
-        <div className="inference-url-row">
-          <input id={`${id}-url`} type="url" value={url} onChange={event => setURL(event.target.value)} onBlur={() => { if (normalize(url) && normalize(url) !== checked && validServiceURL(normalize(url))) void check() }} onKeyDown={event => { if (event.key === 'Enter' && !ready) { event.preventDefault(); void check() } }} placeholder="https://milo.example.com" autoComplete="off" spellCheck={false} />
-          {!ready && <button type="button" disabled={checking || !url.trim()} aria-busy={checking} onClick={() => void check()}>{checking ? (zh ? '正在检查…' : 'Checking…') : (zh ? '下一步' : 'Next')}</button>}
-        </div>
-        {ready && methods!.google && <GoogleSignIn zh={zh} url={checked} desktop={session?.account.desktop} notice={session?.account.notice} disabled={saving} done={() => void googleDone()} />}
-        {ready && methods!.google && methods!.token && <p className="inference-or">{zh ? '或者填写管理员分配的令牌' : 'Or enter a token from your administrator'}</p>}
+        {!current.available && <p role="alert" className="model-settings-error">{zh ? '这个版本的 Milo 没有配置 Milo Cloud，只能使用本机运行时。' : 'This Milo build has no Milo Cloud configured. Use a local runtime.'}</p>}
+        {current.available && !ready && <p aria-busy={checking || loading}>{checking || loading ? (zh ? '正在连接 Milo Cloud…' : 'Connecting to Milo Cloud…') : <button type="button" onClick={() => void check()}>{zh ? '重试' : 'Retry'}</button>}</p>}
+        {ready && methods!.google && <GoogleSignIn zh={zh} desktop={session?.account.desktop} notice={session?.account.notice} disabled={saving} done={() => void googleDone()} />}
+        {ready && methods!.google && methods!.token && <p className="inference-or">{zh ? '或者填写访问令牌' : 'Or enter an access token'}</p>}
         {ready && methods!.token && <>
           <label htmlFor={`${id}-token`}>{zh ? '令牌' : 'Token'}</label>
-          <input id={`${id}-token`} type="password" value={token} onChange={event => setToken(event.target.value)} placeholder={current.has_token && !current.account ? (zh ? '已保存；留空保留' : 'Saved; leave blank to keep') : (zh ? '输入管理员分配给你的令牌' : 'Enter the token you were given')} autoComplete="new-password" spellCheck={false} aria-describedby={`${id}-token-help`} />
-          <p id={`${id}-token-help`}>{zh ? '令牌只保存在这台电脑的 Milo 客户端里：不会回显，不存进浏览器，也不交给 Agent，Agent 执行的命令读不到它。内网地址可以用 http，其他地址需要 https。' : 'The token stays inside the Milo client on this computer: never shown again, never stored in the browser, and never handed to the agent, so commands it runs cannot read it. Private network addresses may use http; others need https.'}</p>
+          <input id={`${id}-token`} type="password" value={token} onChange={event => setToken(event.target.value)} placeholder={current.has_token && !current.account ? (zh ? '已保存；留空保留' : 'Saved; leave blank to keep') : (zh ? '输入 Milo Cloud 访问令牌' : 'Enter the token you were given')} autoComplete="new-password" spellCheck={false} aria-describedby={`${id}-token-help`} />
+          <p id={`${id}-token-help`}>{zh ? '令牌只保存在这台电脑的 Milo 客户端里：不会回显，不存进浏览器，也不交给 Agent，Agent 执行的命令读不到它。' : 'The token stays inside the Milo client on this computer: never shown again, never stored in the browser, and never handed to the agent, so commands it runs cannot read it.'}</p>
         </>}
-        {none && <p role="alert" className="model-settings-error">{zh ? '这个推理服务现在没有开放任何认证方式，请联系管理员。' : 'This service does not accept any sign-in method right now. Contact your administrator.'}</p>}
+        {none && <p role="alert" className="model-settings-error">{zh ? 'Milo Cloud 暂时没有开放登录，请稍后再试。' : 'Milo Cloud is not accepting sign-ins right now. Try again later.'}</p>}
       </fieldset>
       {error && <p role="alert" className="model-settings-error">{error}</p>}
-      <footer>{current.url && <button type="button" disabled={saving} onClick={event => void submit(event, true)}>{current.account ? (zh ? '退出登录并断开' : 'Sign out and disconnect') : (zh ? '断开' : 'Disconnect')}</button>}<button type="button" disabled={saving} onClick={close}>{zh ? '取消' : 'Cancel'}</button>{ready && methods!.token && <button type="submit" className="model-save" disabled={saving || loading}>{saving ? (zh ? '正在连接…' : 'Connecting…') : (zh ? '保存并连接' : 'Save and connect')}</button>}</footer>
+      {current.available && <p className="cloud-connect-note">{zh ? '登录后在「设置 → 订阅与用量」订阅即可使用；不连接也能使用 Milo 的本机功能。' : 'Sign in, then subscribe under Settings → Subscription to start. Milo’s local features work without it.'}</p>}
+      <footer>{current.connected && <button type="button" disabled={saving} onClick={event => void submit(event, true)}>{current.account ? (zh ? '退出登录并断开' : 'Sign out and disconnect') : (zh ? '断开' : 'Disconnect')}</button>}<button type="button" disabled={saving} onClick={close}>{zh ? '取消' : 'Cancel'}</button>{ready && methods!.token && <button type="submit" className="model-save" disabled={saving || loading}>{saving ? (zh ? '正在连接…' : 'Connecting…') : (zh ? '保存并连接' : 'Save and connect')}</button>}</footer>
     </form>
   </dialog>, document.body)
 }

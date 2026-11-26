@@ -56,11 +56,7 @@ async function mock(page: Page, task?: Task) {
 async function openCodex(page: Page) {
   const menu = page.locator('.model-catalog')
   const level = menu.locator('section', { hasText: 'Codex · 本机' })
-  if (!(await level.count())) {
-    await menu.getByRole('button', { name: '返回运行时列表' }).click()
-    await expect(menu.getByRole('button', { name: /自定义模型/ })).toHaveCount(0)
-    await menu.getByRole('button', { name: 'Codex（本机）', exact: true }).click()
-  }
+  if (!(await level.count())) await menu.getByRole('button', { name: 'Codex（本机）', exact: true }).click()
   await expect(level).toBeVisible()
   return level
 }

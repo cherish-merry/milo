@@ -21,6 +21,14 @@ const (
 	maxFiles      = 2000
 )
 
+// 推理服务对技能的配额（调度服务按同样的数字校验，见 validate）：
+// 一个技能实际上传的文件合计不超过 MaxSkillSize（跳过的文件不算），超出时整个技能不同步；
+// 每个账号最多同步 MaxSkillsPerUser 个技能（用户级在前、项目级按工作区在后），之后的不同步。记忆不受这两条限制。
+const (
+	MaxSkillSize     = 2 << 20
+	MaxSkillsPerUser = 100
+)
+
 // skipNames 是不随技能同步的目录和文件：版本库、依赖缓存和系统杂项。
 var skipNames = map[string]bool{".git": true, "node_modules": true, "__pycache__": true, ".venv": true, ".DS_Store": true}
 
@@ -89,7 +97,24 @@ func (s *Scanner) Scan(target Target) []Item {
 		}
 	}
 	s.hashes, s.blobs = hashes, blobs
+	limitSkills(items)
 	return items
+}
+
+// limitSkills 把超过每个账号技能数上限的那些标为不同步；关掉的和本来就不能同步的不占名额。
+func limitSkills(items []Item) {
+	count := 0
+	for i := range items {
+		item := &items[i]
+		if item.Kind != KindSkill || item.Excluded || item.Error != "" {
+			continue
+		}
+		if count++; count > MaxSkillsPerUser {
+			item.Files, item.Skipped = nil, nil
+			item.Error = fmt.Sprintf("超过每个账号最多同步 %d 个技能的上限，可关掉用不到的技能", MaxSkillsPerUser)
+			item.digest = item.Bundle.Digest()
+		}
+	}
 }
 
 // SkillRoots 是 base（家目录或工作区）下的技能目录，按优先级排列：Claude Code、通用（.agents）、Codex、
@@ -229,7 +254,16 @@ func (s *Scanner) collect(b *Bundle, hashes map[string]cached, blobs map[string]
 		return nil, walkErr.Error()
 	}
 	sort.Slice(b.Files, func(i, j int) bool { return b.Files[i].Path < b.Files[j].Path })
+	if b.Kind == KindSkill && total > MaxSkillSize {
+		b.Files = nil
+		return nil, fmt.Sprintf("技能大小 %s，超过 %d MB 上限", formatKB(total), MaxSkillSize>>20)
+	}
 	return skipped, ""
+}
+
+// formatKB 把字节数写成 KB，保留一位小数。
+func formatKB(size int64) string {
+	return fmt.Sprintf("%.1f KB", float64(size)/1024)
 }
 
 // hash 返回文件内容的摘要和风险检查结果；大小和修改时间不变时沿用上次的结果，不重读内容。

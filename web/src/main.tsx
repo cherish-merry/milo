@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import './styles/theme.css'
 import App from './App'
 import './styles/polish.css'
+import './styles/elevation.css'
 import { I18nProvider } from './i18n'
 import { applyTheme } from './theme'
 

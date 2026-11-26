@@ -30,7 +30,7 @@ func RuntimeDisplayName(id string) string {
 	case runner.GrokRuntime:
 		return "Grok"
 	case runner.ServiceRuntime:
-		return "Milo 推理服务"
+		return "Milo Cloud"
 	}
 	return id
 }

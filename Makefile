@@ -1,6 +1,6 @@
 BINARY ?= milo
 
-# MILO_SERVER_URL 是默认的团队推理服务地址：连接推理服务时预先填好，用户可以改；
+# MILO_SERVER_URL 是内置的推理服务入口（调度服务）：客户端只连它，界面不显示也不能改；本机开发可用同名环境变量覆盖。
 # 是否需要登录、用什么方式由推理服务决定。例如 make build MILO_SERVER_URL=http://127.0.0.1:8800。
 MILO_SERVER_URL ?=
 LDFLAGS := $(if $(MILO_SERVER_URL),-X github.com/milo-dev/milo/internal/server.builtinServerURL=$(MILO_SERVER_URL))

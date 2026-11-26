@@ -37,12 +37,11 @@ async function mockServer(page: Page, state: State) {
       return route.fulfill({ json: state.account })
     }
     if (pathname === '/api/inference/auth') {
-      expect(searchParams.get('url')).toBe(server)
       return route.fulfill({ json: state.methods })
     }
-    if (pathname === '/api/inference' && method === 'PUT') { state.puts.push(route.request().postDataJSON()); state.connected = true; return route.fulfill({ json: { url: server, has_token: true } }) }
-    if (pathname === '/api/inference') return route.fulfill({ json: state.connected ? { url: server, has_token: true, account: state.account.account } : { url: '', has_token: false, default_url: server } })
-    if (pathname === '/api/inference/models') return route.fulfill({ json: state.connected ? { configured: true, url: server, account: state.account.account, default_model: 'service:astra', models } : { configured: false, models: [] } })
+    if (pathname === '/api/inference' && method === 'PUT') { state.puts.push(route.request().postDataJSON()); state.connected = true; return route.fulfill({ json: { available: true, connected: true, has_token: true } }) }
+    if (pathname === '/api/inference') return route.fulfill({ json: state.connected ? { available: true, connected: true, has_token: true, account: state.account.account } : { available: true, connected: false, has_token: false } })
+    if (pathname === '/api/inference/models') return route.fulfill({ json: state.connected ? { configured: true, account: state.account.account, default_model: 'service:astra', models } : { configured: false, models: [] } })
     if (pathname === '/api/runtimes' || pathname === '/api/model-settings') return route.fulfill({ json: { runtimes: [] } })
     return route.fulfill({ json: [] })
   })
@@ -53,11 +52,11 @@ async function openInferenceDialog(page: Page, width: number) {
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await expect(page.getByText('未连接', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '连接', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: '连接 Milo 推理服务' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '连接 Milo Cloud' })).toBeVisible()
 }
 
 for (const width of [1280, 390]) {
-  test(`不登录直接进入应用，连接推理服务时用 Google 注册 ${width}`, async ({ page }) => {
+  test(`不登录直接进入应用，连接 Milo Cloud 时用 Google 注册 ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await page.addInitScript(() => localStorage.setItem('milo.locale', 'zh-CN'))
     const state = newState({ signed_in: false, server }, { google: true, token: false })
@@ -66,19 +65,22 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole('heading', { name: '你想完成什么？' })).toBeVisible()
 
     await openInferenceDialog(page, width)
-    const dialog = page.getByRole('dialog', { name: '连接 Milo 推理服务' })
-    // 地址预先填好默认的推理服务；服务只开了 Google 登录，所以没有令牌输入框。
-    await expect(dialog.getByLabel('服务地址')).toHaveValue(server)
+    const dialog = page.getByRole('dialog', { name: '连接 Milo Cloud' })
+    // 地址是内置的，不显示也不让填；服务只开了 Google 登录，所以没有令牌输入框。
+    await expect(dialog.getByLabel('服务地址')).toHaveCount(0)
+    await expect(dialog).not.toContainText(new URL(server).host)
     await expect(dialog.getByRole('button', { name: '使用 Google 账号登录' })).toBeVisible()
     await expect(dialog.getByLabel('令牌')).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: '保存并连接' })).toHaveCount(0)
     const box = await dialog.locator('.account-google').boundingBox()
     expect(box!.x + box!.width).toBeLessThanOrEqual(width)
 
-    // 注册：当前标签页跳到 Google，完成后回到 Milo，已经连上推理服务。
-    await dialog.getByRole('button', { name: '使用 Google 账号注册' }).click()
+    // 没有单独的注册：第一次用 Google 登录就自动建账号；当前标签页跳到 Google，完成后回到 Milo，已经连上 Milo Cloud。
+    await expect(dialog.getByRole('button', { name: '使用 Google 账号注册' })).toHaveCount(0)
+    await expect(dialog).toContainText('第一次用 Google 登录会自动创建 Milo Cloud 账号')
+    await dialog.getByRole('button', { name: '使用 Google 账号登录' }).click()
     await expect(page.getByRole('heading', { name: '你想完成什么？' })).toBeVisible({ timeout: 10_000 })
-    expect(state.starts).toEqual([{ url: server, register: true, redirect: true }])
+    expect(state.starts).toEqual([{ register: false, redirect: true }])
 
     const entry = page.getByRole('button', { name: 'Alice Zhang · 设置' })
     // 窄屏上导航可能还收着（展开状态会记住）。
@@ -99,7 +101,7 @@ for (const width of [1280, 390]) {
   })
 }
 
-test('桌面端在系统浏览器里登录，完成后连上推理服务', async ({ page }) => {
+test('桌面端在系统浏览器里登录，完成后连上 Milo Cloud', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('milo.locale', 'zh-CN')
     const opened: string[] = []
@@ -110,13 +112,13 @@ test('桌面端在系统浏览器里登录，完成后连上推理服务', async
   await mockServer(page, state)
   await page.goto('/')
   await openInferenceDialog(page, 1280)
-  const dialog = page.getByRole('dialog', { name: '连接 Milo 推理服务' })
+  const dialog = page.getByRole('dialog', { name: '连接 Milo Cloud' })
   // 服务两种方式都开着：Google 登录和令牌输入框都在。
   await expect(dialog.getByLabel('令牌')).toBeVisible()
   await dialog.getByRole('button', { name: '使用 Google 账号登录' }).click()
   await expect(dialog.getByRole('status')).toContainText('已在浏览器中打开 Google 登录页面')
   await expect(dialog.getByRole('link', { name: '没有打开？打开登录页面' })).toHaveAttribute('href', `${server}/auth/google/start?login=abc`)
-  expect(state.starts).toEqual([{ url: server, register: false, redirect: false }])
+  expect(state.starts).toEqual([{ register: false, redirect: false }])
   expect(await page.evaluate(() => (window as unknown as { openedURLs: string[] }).openedURLs)).toEqual([`${server}/auth/google/start?login=abc`])
   await expect(dialog).toHaveCount(0, { timeout: 10_000 })
   await expect(page.getByText('已连接 · alice@example.com · 1 个模型')).toBeVisible()
@@ -130,13 +132,13 @@ test('服务只接受令牌时只显示令牌输入框', async ({ page }) => {
   await mockServer(page, state)
   await page.goto('/')
   await openInferenceDialog(page, 1280)
-  const dialog = page.getByRole('dialog', { name: '连接 Milo 推理服务' })
+  const dialog = page.getByRole('dialog', { name: '连接 Milo Cloud' })
   await expect(dialog.getByLabel('令牌')).toBeVisible()
   await expect(dialog.getByRole('button', { name: '使用 Google 账号登录' })).toHaveCount(0)
   await dialog.getByLabel('令牌').fill('milo-admin')
   await dialog.getByRole('button', { name: '保存并连接' }).click()
   await expect(dialog).toHaveCount(0)
-  expect(state.puts).toEqual([{ url: server, token: 'milo-admin' }])
+  expect(state.puts).toEqual([{ token: 'milo-admin' }])
   await expect(page.getByText(/^已连接 · 1 个模型$/)).toBeVisible()
   // 填写令牌连接不是 Google 登录：没有账号区。
   await expect(page.getByRole('button', { name: '退出登录' })).toHaveCount(0)

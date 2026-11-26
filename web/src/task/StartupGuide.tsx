@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AlertTriangle, ArrowLeft, ArrowRight, Brain, CalendarClock, Check, ChevronDown, ListChecks, LoaderCircle, RefreshCw, Repeat2, Users } from 'lucide-react'
 import { isWindows } from '../platform'
+import { MiloMark } from '../ui/BrandIcons'
 import { preferServiceModel, serviceRuntime } from './InferenceService'
 import { OnboardingRows, asRow, type OnboardingController, type Row } from './Onboarding'
 import { runtimeName, runtimeReady, runtimeStatus, type RuntimeInfo } from './runtimeStatus'
@@ -15,14 +16,7 @@ import './startup-guide.css'
 type Step = 'welcome' | 'runtime' | 'group' | 'features'
 const steps: Step[] = ['welcome', 'runtime', 'group', 'features']
 const localNames: Array<[string, string]> = [['claude-code', 'Claude Code'], ['codex', 'Codex'], ['deepseek', 'DeepSeek'], ['grok', 'Grok']]
-const serviceLabel = (zh: boolean) => zh ? 'Milo 推理服务' : 'Milo inference service'
-
-function MiloMark({ size }: { size: number }) {
-  return <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
-    <rect width="48" height="48" rx="11" fill="#16161c" />
-    <path d="M12 33L18.5 16L24 29L29.5 16L36 33" fill="none" stroke="#f7f7f5" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-}
+const serviceLabel = (zh: boolean) => 'Milo Cloud'
 
 // 离能用还差几步：0 能用 → 1 只差登录、更新或加进 PATH → 2 能一键安装或连接 → 3 要自己装。同一级按名称排，不按厂商。
 function localDistance(info: RuntimeInfo) {

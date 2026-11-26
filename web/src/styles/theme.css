@@ -44,7 +44,7 @@
 
   /* ── 语义：纸面 ── */
   --milo-page: var(--milo-ink-50);
-  --milo-sidebar: var(--milo-ink-100);
+  --milo-sidebar: #ededf2;
   --milo-raised: #ffffff;
   --milo-overlay: #ffffff;
   --milo-inset: rgb(16 16 28 / .035);
@@ -120,6 +120,16 @@
   --milo-shadow-overlay: 0 10px 20px -5px rgb(16 16 28 / .1), 0 24px 48px -12px rgb(16 16 28 / .18);
   --milo-ring: 0 0 0 3px rgb(91 79 240 / .24);
 
+  /* ── 层次 v2：窗口底 → 浮起的主纸面 → 卡片 → 浮层（设计稿 01「四级抬高」） ── */
+  --milo-canvas: #ededf2;
+  --milo-sheet: #ffffff;
+  --milo-brand-grad: linear-gradient(145deg, #8a7dff 0%, #5b4ff0 48%, #3a2fc4 100%);
+  --milo-highlight: inset 0 1px 0 rgb(255 255 255 / .9);
+  --milo-e1: 0 1px 2px rgb(16 16 28 / .05), 0 0 0 1px rgb(16 16 28 / .06);
+  --milo-e2: 0 1px 2px rgb(16 16 28 / .04), 0 4px 12px -2px rgb(16 16 28 / .08), 0 0 0 1px rgb(16 16 28 / .05);
+  --milo-e3: 0 2px 4px rgb(16 16 28 / .04), 0 12px 32px -8px rgb(16 16 28 / .16), 0 0 0 1px rgb(16 16 28 / .06);
+  --milo-e4: 0 8px 16px -4px rgb(16 16 28 / .08), 0 32px 64px -16px rgb(16 16 28 / .28), 0 0 0 1px rgb(16 16 28 / .06);
+
   /* ── 字体：系统字体，中英文同一套度量 ── */
   --milo-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --milo-font-mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
@@ -190,10 +200,10 @@
   --milo-ink-900: #ececf3;
   --milo-ink-950: #f7f7fb;
 
-  --milo-page: var(--milo-ink-100);
-  --milo-sidebar: var(--milo-ink-50);
-  --milo-raised: var(--milo-ink-150);
-  --milo-overlay: var(--milo-ink-200);
+  --milo-page: #13131b;
+  --milo-sidebar: #0b0b11;
+  --milo-raised: #1a1a24;
+  --milo-overlay: #20202c;
   --milo-inset: rgb(238 238 248 / .045);
 
   --milo-text-strong: rgb(238 238 248 / .95);
@@ -240,6 +250,14 @@
   --milo-shadow-hover: 0 4px 6px -2px rgb(0 0 0 / .3), 0 12px 24px -6px rgb(0 0 0 / .45);
   --milo-shadow-overlay: 0 10px 20px -5px rgb(0 0 0 / .4), 0 24px 48px -12px rgb(0 0 0 / .6);
   --milo-ring: 0 0 0 3px rgb(119 108 245 / .35);
+
+  --milo-canvas: #0b0b11;
+  --milo-sheet: #13131b;
+  --milo-highlight: inset 0 1px 0 rgb(255 255 255 / .05);
+  --milo-e1: 0 0 0 1px rgb(255 255 255 / .07);
+  --milo-e2: 0 0 0 1px rgb(255 255 255 / .07), 0 4px 12px -2px rgb(0 0 0 / .45);
+  --milo-e3: 0 0 0 1px rgb(255 255 255 / .08), 0 12px 32px -8px rgb(0 0 0 / .6);
+  --milo-e4: 0 0 0 1px rgb(255 255 255 / .09), 0 32px 64px -16px rgb(0 0 0 / .7);
 }
 
 /* 切换主题时颜色平滑过渡，不做位移 */

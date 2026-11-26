@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, ChevronRight, ListChecks, MoreHorizontal, Plus, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ImageUp, ListChecks, MoreHorizontal, X } from 'lucide-react'
+import { RuntimeIcon } from '../ui/BrandIcons'
+import { PlusIcon as Plus, Group as GroupIcon } from '../ui/MiloIcons'
 import type { ListTask, MemberState, Task } from './model'
 import type { MentionItem } from '../ChatComposer'
 import { ageText } from './ComposerTabs'
@@ -13,14 +15,17 @@ import { taskStatus, type TaskStatus, type TaskTone } from './taskStatus'
 import { SidebarFold, SidebarHeading } from './Sidebar'
 import { TaskListRow } from './TaskListRow'
 import './team.css'
+import './roles.css'
 
-export function RoleAvatar({ glyph, color, size = 'sm', label, owner }: { glyph: string; color?: string; size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl'; label?: string; owner?: boolean }) {
+export function RoleAvatar({ glyph, color, image, size = 'sm', label, owner }: { glyph: string; color?: string; image?: string; size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl'; label?: string; owner?: boolean }) {
   const tone = owner ? 'is-owner' : color && /^c[1-6]$/.test(color) ? color : 'is-plain'
+  // 用户上传了头像图片时显示图片，字和颜色只作为没有图时的兜底。
+  if (image) return <span className={`team-avatar is-${size} is-image`} role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}><img src={image} alt="" draggable={false} /></span>
   return <span className={`team-avatar is-${size} ${tone}`} role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>{glyph}</span>
 }
 
-function AvatarStack({ roles, owner, size = 'xs', max = 4 }: { roles: Role[]; owner?: { glyph: string; color?: string }; size?: 'xs' | 'sm'; max?: number }) {
-  return <span className={`team-stack is-${size}`} aria-hidden="true">{owner && <RoleAvatar glyph={owner.glyph} color={owner.color} owner={!owner.color} size={size} />}{roles.slice(0, max).map(role => <RoleAvatar key={role.id} glyph={role.avatar.glyph} color={role.avatar.color} size={size} />)}</span>
+function AvatarStack({ roles, owner, size = 'xs', max = 4 }: { roles: Role[]; owner?: { glyph: string; color?: string; image?: string }; size?: 'xs' | 'sm'; max?: number }) {
+  return <span className={`team-stack is-${size}`} aria-hidden="true">{owner && <RoleAvatar glyph={owner.glyph} color={owner.color} image={owner.image} owner={!owner.color} size={size} />}{roles.slice(0, max).map(role => <RoleAvatar key={role.id} glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size={size} />)}</span>
 }
 
 function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (value: boolean) => void; label: string; disabled?: boolean }) {
@@ -33,16 +38,16 @@ export function bindingText(binding: RoleBinding, zh: boolean, withEffort = true
 
 const membersOf = (group: Group, roles: Role[]) => group.members.filter(id => id !== group.owner_role).map(id => roles.find(role => role.id === id)).filter((role): role is Role => !!role)
 // 群主也是一个角色；旧群没有记角色时按“主助手”显示。
-export function ownerOf(group: Group, roles: Role[], zh: boolean): { name: string; glyph: string; color?: string; binding: RoleBinding } {
+export function ownerOf(group: Group, roles: Role[], zh: boolean): { name: string; glyph: string; color?: string; image?: string; binding: RoleBinding } {
   // 群主干活用的是角色当前的绑定（每轮开始前 Milo 按它校正任务的运行时），所以这里显示角色的，不显示拉群时复制的那份。
   const role = group.owner_role ? roles.find(item => item.id === group.owner_role) : undefined
-  return role ? { name: role.name, glyph: role.avatar.glyph, color: role.avatar.color, binding: role.binding } : { name: zh ? '主助手' : 'Assistant', glyph: zh ? '主' : 'A', color: 'c1', binding: group.owner }
+  return role ? { name: role.name, glyph: role.avatar.glyph, color: role.avatar.color, image: role.avatar.image, binding: role.binding } : { name: zh ? '主助手' : 'Assistant', glyph: zh ? '主' : 'A', color: 'c1', binding: group.owner }
 }
 
 // 对话里替任务说话的是谁：群下的任务是群主；成员的子任务是那个成员。
-export function speakerOf(group: Group, task: Pick<Task, 'parent'>, roles: Role[], zh: boolean): { name: string; glyph: string; color?: string; binding: RoleBinding } {
+export function speakerOf(group: Group, task: Pick<Task, 'parent'>, roles: Role[], zh: boolean): { name: string; glyph: string; color?: string; image?: string; binding: RoleBinding } {
   const role = task.parent ? roles.find(item => item.id === task.parent!.role) : undefined
-  return role ? { name: role.name, glyph: role.avatar.glyph, color: role.avatar.color, binding: role.binding } : ownerOf(group, roles, zh)
+  return role ? { name: role.name, glyph: role.avatar.glyph, color: role.avatar.color, image: role.avatar.image, binding: role.binding } : ownerOf(group, roles, zh)
 }
 
 // 工作目录给人看的写法：家目录缩成 ~。
@@ -115,7 +120,7 @@ export function groupMentions(group: Group, tasks: ListTask[], roles: Role[], zh
   for (const role of membersOf(group, roles)) {
     const work = memberWork(role, board.rows)
     const waiting = work.filter(item => item.member.state === 'waiting_user'), running = work.filter(item => item.member.state === 'running' || item.member.state === 'starting')
-    items.push({ id: role.id, kind: 'member', name: role.name, icon: <RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} size="xs" />, tone: waiting.length ? 'wait' : running.length ? 'run' : 'idle', status: waiting.length ? (zh ? '在等你' : 'needs you') : running.length ? (zh ? `在做「${running[0].task.name || running[0].task.goal}」` : `working on “${running[0].task.name || running[0].task.goal}”`) : work.length > 1 ? (zh ? `在 ${work.length} 个任务里` : `in ${work.length} tasks`) : (zh ? '空闲' : 'idle') })
+    items.push({ id: role.id, kind: 'member', name: role.name, icon: <RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="xs" />, tone: waiting.length ? 'wait' : running.length ? 'run' : 'idle', status: waiting.length ? (zh ? '在等你' : 'needs you') : running.length ? (zh ? `在做「${running[0].task.name || running[0].task.goal}」` : `working on “${running[0].task.name || running[0].task.goal}”`) : work.length > 1 ? (zh ? `在 ${work.length} 个任务里` : `in ${work.length} tasks`) : (zh ? '空闲' : 'idle') })
   }
   return items
 }
@@ -160,7 +165,7 @@ export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, cre
   useEffect(() => { if (hiddenIn) setExpanded(current => current[hiddenIn] ? current : { ...current, [hiddenIn]: true }) }, [hiddenIn])
   return <section className="sidebar-section team-groups" aria-label={zh ? '群' : 'Groups'}>
     <SidebarHeading title={zh ? '群' : 'Groups'} action={{ label: zh ? '拉一个群' : 'New group', icon: <Plus size={14} />, onClick: create }} />
-    {team.loaded && !team.groups.length && <button type="button" className="task-nav-entry is-ghost" onClick={create}><Plus size={14} aria-hidden="true" />{zh ? '拉一个群' : 'New group'}</button>}
+    {team.loaded && !team.groups.length && <button type="button" className="task-nav-entry is-ghost" onClick={create}><GroupIcon size={18} aria-hidden="true" />{zh ? '拉一个群' : 'New group'}</button>}
     {team.groups.map(group => {
       const { recent: rows, older } = groupRows(group, tasks, team.roles, zh), selected = selectedId === group.chat_task, closed = !!shut[group.id]
       const all = !!expanded[group.id], visible = all ? [...rows, ...older] : rows.slice(0, groupCollapsedCount)
@@ -300,14 +305,14 @@ export function GroupMembers({ group, team, tasks, zh, open: openTask }: { group
       <div className="team-members-item"><RoleAvatar glyph={owner.glyph} color={owner.color} owner={!owner.color} size="md" /><span><b>{owner.name}<em>{zh ? '群主' : 'Owner'}</em></b><small>{[bindingText(owner.binding, zh, false), inHand ? (zh ? `${inHand} 个任务在它手上` : `${inHand} tasks in hand`) : ''].filter(Boolean).join(' · ')}</small></span><span className="team-members-state">{zh ? '在线' : 'Online'}</span></div>
       {members.map(role => {
         const state = doing(role)
-        return <div key={role.id} className="team-members-item is-member"><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} size="md" /><span><b>{role.name}</b><small>{bindingText(role.binding, zh, false)}</small>{state.detail && <small className="team-members-work">{state.detail}</small>}</span>
+        return <div key={role.id} className="team-members-item is-member"><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="md" /><span><b>{role.name}</b><small>{bindingText(role.binding, zh, false)}</small>{state.detail && <small className="team-members-work">{state.detail}</small>}</span>
           {state.task ? <button type="button" className={`team-members-state is-${state.tone}`} onClick={() => { setOpen(false); openTask(state.task) }}>{state.text}</button> : <span className={`team-members-state is-${state.tone}`}>{state.text}</span>}
           <button type="button" className="team-icon-button is-small team-members-remove" aria-label={zh ? `把 ${role.name} 移出群` : `Remove ${role.name}`} title={zh ? '移出群' : 'Remove'} onClick={() => void change(group.members.filter(id => id !== role.id))}><X size={13} /></button>
         </div>
       })}
       <div className="team-members-item"><RoleAvatar glyph={zh ? '你' : 'Me'} size="md" /><span><b>{zh ? '你' : 'You'}</b><small>{zh ? '这台电脑' : 'This computer'}{group.workspace?.path ? ` · ${homePath(group.workspace.path)}` : ''}</small></span></div>
       <div className="team-members-foot">
-        {adding ? (others.length ? <div className="team-members-add">{others.map(role => <button type="button" key={role.id} className="team-chip" onClick={() => { setAdding(false); void change([...group.members, role.id]) }}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} size="xs" />{role.name}</button>)}</div> : <p className="team-muted">{zh ? '所有角色都在群里了。去左栏「角色」页再建一个。' : 'Every role is already here. Create another on the Roles page.'}</p>)
+        {adding ? (others.length ? <div className="team-members-add">{others.map(role => <button type="button" key={role.id} className="team-chip" onClick={() => { setAdding(false); void change([...group.members, role.id]) }}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="xs" />{role.name}</button>)}</div> : <p className="team-muted">{zh ? '所有角色都在群里了。去左栏「角色」页再建一个。' : 'Every role is already here. Create another on the Roles page.'}</p>)
           : <button type="button" className="team-link" onClick={() => setAdding(true)}><Plus size={14} aria-hidden="true" />{zh ? '添加成员' : 'Add member'}<small>{zh ? '角色' : 'Roles'}</small></button>}
       </div>
       <div className="team-members-foot">
@@ -371,7 +376,7 @@ export function CreateGroupDialog({ team, zh, close, created }: { team: TeamCont
   const ownerRole = enabled.find(role => role.id === owner)
   const chosen = members.filter(id => id !== owner).map(id => team.roles.find(role => role.id === id)).filter((role): role is Role => !!role)
   const rest = enabled.filter(role => !members.includes(role.id) && role.id !== owner)
-  const roleRow = (role: Role, pick: () => void, selected = false) => <button type="button" role={picking === 'owner' ? 'menuitemradio' : 'menuitem'} aria-checked={picking === 'owner' ? selected : undefined} key={role.id} onClick={pick}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} size="sm" /><span><b>{role.name}</b><small>{[role.job, bindingText(role.binding, zh, false)].filter(Boolean).join(' · ')}</small></span>{selected && <Check size={14} aria-hidden="true" />}</button>
+  const roleRow = (role: Role, pick: () => void, selected = false) => <button type="button" role={picking === 'owner' ? 'menuitemradio' : 'menuitem'} aria-checked={picking === 'owner' ? selected : undefined} key={role.id} onClick={pick}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="sm" /><span><b>{role.name}</b><small>{[role.job, bindingText(role.binding, zh, false)].filter(Boolean).join(' · ')}</small></span>{selected && <Check size={14} aria-hidden="true" />}</button>
   return <div className="team-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <form className="team-dialog" role="dialog" aria-modal="true" aria-labelledby="team-dialog-title" onSubmit={event => { event.preventDefault(); void submit() }}>
       <header><div><h2 id="team-dialog-title">{zh ? '拉一个群' : 'New group'}</h2><p>{zh ? '一个工作目录、一个群主、几个成员。群主接你的话，要拆开做的事开任务、派给成员。' : 'One folder, one owner, a few members. The owner takes your requests and hands work to members.'}</p></div><button type="button" className="team-icon-button" aria-label={zh ? '关闭' : 'Close'} onClick={close}><X size={16} /></button></header>
@@ -380,13 +385,13 @@ export function CreateGroupDialog({ team, zh, close, created }: { team: TeamCont
         <div className="team-field"><span>{zh ? '工作目录' : 'Folder'}</span><div className="team-trigger-box"><WorkspacePicker value={workspace} choose={setWorkspace} locked={false} disabled={busy} zh={zh} /></div></div>
         <div className="team-field"><span id="team-owner-label">{zh ? '群主' : 'Owner'}</span>
           <button type="button" className="team-select-trigger" aria-labelledby="team-owner-label" aria-haspopup="menu" aria-expanded={picking === 'owner'} onClick={() => setPicking(picking === 'owner' ? '' : 'owner')}>
-            {ownerRole ? <><RoleAvatar glyph={ownerRole.avatar.glyph} color={ownerRole.avatar.color} size="xs" /><b>{ownerRole.name}</b><small>{bindingText(ownerRole.binding, zh, false)}</small></> : <small>{zh ? '还没有角色' : 'No roles yet'}</small>}<ChevronDown size={14} aria-hidden="true" />
+            {ownerRole ? <><RoleAvatar glyph={ownerRole.avatar.glyph} color={ownerRole.avatar.color} image={ownerRole.avatar.image} size="xs" /><b>{ownerRole.name}</b><small>{bindingText(ownerRole.binding, zh, false)}</small></> : <small>{zh ? '还没有角色' : 'No roles yet'}</small>}<ChevronDown size={14} aria-hidden="true" />
           </button>
           {picking === 'owner' && <div className="team-option-list" role="menu">{enabled.map(role => roleRow(role, () => { setOwner(role.id); setMembers(value => value.filter(id => id !== role.id)); setPicking('') }, role.id === owner))}</div>}
         </div>
         <div className="team-field"><span>{zh ? '成员' : 'Members'}</span>
           <div className="team-chips">
-            {chosen.map(role => <span className="team-chip" key={role.id}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} size="xs" />{role.name}<button type="button" aria-label={zh ? `去掉 ${role.name}` : `Remove ${role.name}`} onClick={() => setMembers(value => value.filter(id => id !== role.id))}><X size={12} /></button></span>)}
+            {chosen.map(role => <span className="team-chip" key={role.id}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="xs" />{role.name}<button type="button" aria-label={zh ? `去掉 ${role.name}` : `Remove ${role.name}`} onClick={() => setMembers(value => value.filter(id => id !== role.id))}><X size={12} /></button></span>)}
             {rest.length > 0 && <button type="button" className="team-chip is-add" aria-expanded={picking === 'member'} aria-label={zh ? '添加成员' : 'Add member'} onClick={() => setPicking(picking === 'member' ? '' : 'member')}><Plus size={13} />{!chosen.length && (zh ? '添加成员' : 'Add member')}</button>}
             {!rest.length && !chosen.length && <span className="team-muted">{zh ? '没有别的角色了，可以先拉群，之后再加。' : 'No other roles yet; add them later.'}</span>}
           </div>
@@ -415,14 +420,14 @@ export function RolesPage({ team, zh, runtimes, models, toggle, openTask }: { te
       <div className="team-role-grid">
         {team.roles.map(role => {
           const work = role.working || [], waiting = work.find(item => item.status === 'waiting_user')
-          const footTone = !role.enabled ? 'off' : waiting ? 'wait' : work.length ? 'run' : 'idle'
+          const footTone = !role.enabled ? 'off' : role.unavailable ? 'wait' : waiting ? 'wait' : work.length ? 'run' : 'idle'
           const foot = !role.enabled ? (zh ? '已停用' : 'Turned off')
+            : role.unavailable ? (zh ? `${role.unavailable}，暂时派不了` : `${role.unavailable}; unavailable`)
             : work.length ? [zh ? `在 ${work.length} 个任务里` : `In ${work.length} tasks`, waiting ? (zh ? `「${waiting.name}」等你` : `“${waiting.name}” needs you`) : (zh ? `「${work[0].name}」在做` : `“${work[0].name}” working`)].join(' · ')
             : [role.groups ? (zh ? `在 ${role.groups} 个群里` : `In ${role.groups} groups`) : '', zh ? '空闲' : 'Idle'].filter(Boolean).join(' · ')
           return <article key={role.id} className={`team-role-card ${role.enabled ? '' : 'is-off'}`}>
             <button type="button" className="team-role-card-hit" aria-label={zh ? `编辑 ${role.name}` : `Edit ${role.name}`} onClick={() => setEditing(role)} />
-            <div className="team-role-head"><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} size="lg" /><span><b>{role.name}</b><small>{role.job || (zh ? '还没写职责' : 'No job yet')}</small></span><Switch checked={role.enabled} label={role.enabled ? (zh ? `停用 ${role.name}` : `Turn off ${role.name}`) : (zh ? `启用 ${role.name}` : `Turn on ${role.name}`)} onChange={value => void setEnabled(role, value)} /></div>
-            <div className={`team-binding-box ${role.unavailable ? 'is-wait' : ''}`}><i aria-hidden="true" /><span><b>{bindingText(role.binding, zh, false)}</b><small>{role.unavailable ? (zh ? `${role.unavailable}，暂时派不了` : `${role.unavailable}; unavailable`) : [role.binding.effort ? `${zh ? '推理强度' : 'Effort'} ${effortLabel(role.binding.effort, zh)}` : '', zh ? '可用' : 'Available'].filter(Boolean).join(' · ')}</small></span></div>
+            <div className="team-role-head"><span className="team-role-face" title={bindingText(role.binding, zh)}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="lg" /><RuntimeIcon runtime={role.binding.runtime} size={22} className="team-role-runtime" /></span><span><b>{role.name}</b><small>{role.job || (zh ? '还没写职责' : 'No job yet')}</small></span><Switch checked={role.enabled} label={role.enabled ? (zh ? `停用 ${role.name}` : `Turn off ${role.name}`) : (zh ? `启用 ${role.name}` : `Turn on ${role.name}`)} onChange={value => void setEnabled(role, value)} /></div>
             <p className={`team-role-foot is-${footTone}`}><i aria-hidden="true" />{waiting || work[0] ? <button type="button" onClick={() => openTask((waiting || work[0]).parent_id)}>{foot}</button> : foot}</p>
           </article>
         })}
@@ -481,7 +486,8 @@ function RoleEditor({ role, team, zh, runtimes, models, toggle, close, copy }: {
       <div className="team-editor-main">
         <section className="team-card team-editor-hero">
           <div className="team-editor-face">
-            <label className="team-face-glyph" title={zh ? '点头像换字' : 'Change the glyph'}><RoleAvatar glyph={glyph} color={draft.avatar.color} size="xl" /><input value={draft.avatar.glyph} maxLength={2} aria-label={zh ? '头像上的字' : 'Avatar glyph'} onChange={event => setDraft(value => ({ ...value, avatar: { ...value.avatar, glyph: event.target.value } }))} /></label>
+            <label className="team-face-glyph" title={draft.avatar.image ? undefined : (zh ? '点头像换字' : 'Change the glyph')}><RoleAvatar glyph={glyph} color={draft.avatar.color} image={draft.avatar.image} size="xl" /><input value={draft.avatar.glyph} maxLength={2} aria-label={zh ? '头像上的字' : 'Avatar glyph'} onChange={event => setDraft(value => ({ ...value, avatar: { ...value.avatar, glyph: event.target.value } }))} /></label>
+            <AvatarUpload zh={zh} image={draft.avatar.image} disabled={busy} change={image => setDraft(value => ({ ...value, avatar: { ...value.avatar, image } }))} />
             <div className="team-swatches" role="radiogroup" aria-label={zh ? '头像颜色' : 'Avatar color'}>{roleColors.map(color => <button type="button" key={color} role="radio" aria-checked={draft.avatar.color === color} aria-label={color} className={`team-swatch ${color}`} onClick={() => setDraft(value => ({ ...value, avatar: { ...value.avatar, color } }))} />)}</div>
           </div>
           <div className="team-editor-words">
@@ -517,6 +523,36 @@ function RoleEditor({ role, team, zh, runtimes, models, toggle, close, copy }: {
 }
 
 // 对话里的发言人：群聊和群下任务里，群主的话前面写“主助手”，成员的话前面写它的名字。
-export function Speaker({ glyph, name, color, owner, note, tag }: { glyph: string; name: string; color?: string; owner?: boolean; note?: string; tag?: string }) {
-  return <p className="team-speaker"><RoleAvatar glyph={glyph} color={color} owner={owner} size="xs" /><b>{name}</b>{note && <small>{note}</small>}{tag && <em>{tag}</em>}</p>
+export function Speaker({ glyph, name, color, image, owner, note, tag }: { glyph: string; name: string; color?: string; image?: string; owner?: boolean; note?: string; tag?: string }) {
+  return <p className="team-speaker"><RoleAvatar glyph={glyph} color={color} image={image} owner={owner} size="xs" /><b>{name}</b>{note && <small>{note}</small>}{tag && <em>{tag}</em>}</p>
+}
+
+// 上传头像：读进图片后居中裁成正方形、缩到 160×160 并压成 JPEG（一般十几 KB），存进角色里；可以随时移除回到字头像。
+function AvatarUpload({ zh, image, disabled, change }: { zh: boolean; image?: string; disabled: boolean; change: (image: string | undefined) => void }) {
+  const input = useRef<HTMLInputElement>(null), [error, setError] = useState('')
+  async function pick(file?: File) {
+    setError('')
+    if (!file) return
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { setError(zh ? '请选择 PNG、JPEG、WebP 或 GIF 图片' : 'Choose a PNG, JPEG, WebP or GIF image'); return }
+    try { change(await squareAvatar(file)) } catch { setError(zh ? '这张图片读不出来，换一张试试' : 'Could not read this image') }
+  }
+  return <div className="team-avatar-upload">
+    <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={event => { void pick(event.target.files?.[0]); event.target.value = '' }} />
+    <button type="button" className="team-button is-small" disabled={disabled} onClick={() => input.current?.click()}><ImageUp size={14} aria-hidden="true" />{image ? (zh ? '换一张' : 'Replace') : (zh ? '上传头像' : 'Upload photo')}</button>
+    {image && <button type="button" className="team-button is-small is-ghost" disabled={disabled} onClick={() => change(undefined)}>{zh ? '移除图片' : 'Remove'}</button>}
+    {error && <small className="team-error" role="alert">{error}</small>}
+  </div>
+}
+
+async function squareAvatar(file: File, size = 160) {
+  const bitmap = await createImageBitmap(file)
+  const side = Math.min(bitmap.width, bitmap.height)
+  const canvas = document.createElement('canvas')
+  canvas.width = size; canvas.height = size
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('canvas unavailable')
+  context.fillStyle = '#fff'; context.fillRect(0, 0, size, size)
+  context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size)
+  bitmap.close()
+  return canvas.toDataURL('image/jpeg', .86)
 }

@@ -6,7 +6,7 @@
 #   MILO_SIGN_IDENTITY   Developer ID 签名身份，缺省使用 ad-hoc 签名
 #   MILO_NOTARY_PROFILE  notarytool 钥匙串配置名，设置后提交公证并装订
 #   MILO_OUT_DIR         输出目录，默认 build/
-#   MILO_SERVER_URL      默认的团队推理服务地址，用户连接推理服务时预先填好；是否需要登录由服务端决定
+#   MILO_SERVER_URL      内置的推理服务入口，界面不显示也不能改；是否需要登录由服务端决定
 #   自动更新（三项都设置才启用，否则打出的包没有自动更新）：
 #   MILO_UPDATE_URL      更新文件的托管目录（https），客户端从 <目录>/darwin-<arch>.json 查询新版本，
 #                          把 build/update/ 下的文件原样上传到这个目录即可发布

@@ -21,8 +21,8 @@ const (
 )
 
 const (
-	billingPath      = "/api/billing"
-	billingTopupPath = "/api/billing/topup"
+	billingPath          = "/api/billing"
+	billingSubscribePath = "/api/billing/subscribe"
 )
 
 // clientConfigPath 是登录后的客户端读取服务端下发配置（如技能同步地址）的接口。

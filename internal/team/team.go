@@ -19,11 +19,17 @@ import (
 	"github.com/milo-dev/milo/internal/task"
 )
 
-// Avatar 是角色的头像：一个字加一个颜色位（c1–c6）。
+// Avatar 是角色的头像：一个字加一个颜色位（c1–c6）；Image 是用户上传的头像图片（data: URL），有图时优先显示图。
 type Avatar struct {
 	Glyph string `json:"glyph"`
 	Color string `json:"color"`
+	Image string `json:"image,omitempty"`
 }
+
+// MaxAvatarImageBytes 是头像图片 data URL 的上限；界面上传前会裁成 160×160 并压缩，正常只有十几 KB。
+const MaxAvatarImageBytes = 256 * 1024
+
+var avatarImagePattern = regexp.MustCompile(`^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$`)
 
 // Binding 是运行时 + 模型 + 推理强度；群主和角色都用它。
 type Binding struct {
@@ -145,6 +151,10 @@ func NormalizeRole(r *Role) error {
 	}
 	if !colorPattern.MatchString(r.Avatar.Color) {
 		r.Avatar.Color = "c1"
+	}
+	r.Avatar.Image = strings.TrimSpace(r.Avatar.Image)
+	if r.Avatar.Image != "" && (len(r.Avatar.Image) > MaxAvatarImageBytes || !avatarImagePattern.MatchString(r.Avatar.Image)) {
+		return errors.New("头像图片要是 PNG、JPEG 或 WebP，不超过 256 KB")
 	}
 	return nil
 }

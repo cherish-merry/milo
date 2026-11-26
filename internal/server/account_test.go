@@ -89,6 +89,7 @@ type accountHarness struct {
 }
 
 func newAccountHarness(t *testing.T, server string) *accountHarness {
+	t.Setenv("MILO_SERVER_URL", "")
 	previous := builtinServerURL
 	builtinServerURL = server
 	t.Cleanup(func() { builtinServerURL = previous })
@@ -154,9 +155,9 @@ func TestInferenceLoginIsOptional(t *testing.T) {
 	remote := &fakeAccountServer{me: http.StatusOK, revoked: make(chan string, 4), methods: `{"google":true,"token":false}`}
 	server := httptest.NewServer(remote)
 	defer server.Close()
-	h := newAccountHarness(t, "")
+	h := newAccountHarness(t, server.URL+"/")
 
-	if view := h.account(); view.SignedIn || view.Server != "" {
+	if view := h.account(); view.SignedIn {
 		t.Fatalf("unexpected account before login: %+v", view)
 	}
 	if code := h.call(http.MethodGet, "/api/tasks", "", false).Code; code != http.StatusOK {
@@ -167,30 +168,28 @@ func TestInferenceLoginIsOptional(t *testing.T) {
 		t.Fatalf("cross-site request to another route answered %d", code)
 	}
 	// 认证方式由推理服务决定，本机照着显示。
-	if body := h.call(http.MethodGet, "/api/inference/auth?url="+url.QueryEscape(server.URL+"/"), "", false).Body.String(); !strings.Contains(body, `"google":true`) || !strings.Contains(body, `"token":false`) {
+	if body := h.call(http.MethodGet, "/api/inference/auth", "", false).Body.String(); !strings.Contains(body, `"google":true`) || !strings.Contains(body, `"token":false`) {
 		t.Fatalf("auth methods %s", body)
 	}
 	remote.mu.Lock()
 	remote.methods = ""
 	remote.mu.Unlock()
-	if body := h.call(http.MethodGet, "/api/inference/auth?url="+url.QueryEscape(server.URL), "", false).Body.String(); !strings.Contains(body, `"legacy":true`) {
+	if body := h.call(http.MethodGet, "/api/inference/auth", "", false).Body.String(); !strings.Contains(body, `"legacy":true`) {
 		t.Fatalf("an older service should offer both methods: %s", body)
 	}
-	if code := h.call(http.MethodGet, "/api/inference/auth?url=ftp://x", "", false).Code; code != http.StatusBadRequest {
-		t.Fatalf("invalid url answered %d", code)
-	}
-	if code := h.call(http.MethodPost, "/api/account/login", "", false).Code; code != http.StatusBadRequest {
-		t.Fatalf("login without any service address answered %d", code)
+	// 界面不能指定地址：请求里带 url 被拒绝。
+	if code := h.call(http.MethodPost, "/api/account/login", `{"url":"https://evil.example"}`, false).Code; code != http.StatusBadRequest {
+		t.Fatalf("login with a typed address answered %d", code)
 	}
 
-	h.signIn(`{"url":"` + server.URL + `/"}`)
+	h.signIn("")
 	if remote.redirect != "http://127.0.0.1:1423"+accountLoginCallback {
 		t.Fatalf("callback address %q", remote.redirect)
 	}
-	if view := h.account(); !view.SignedIn || view.Account != "alice@example.com" || view.Server != server.URL {
+	if view := h.account(); !view.SignedIn || view.Account != "alice@example.com" {
 		t.Fatalf("unexpected account after login: %+v", view)
 	}
-	if body := h.call(http.MethodGet, "/api/inference", "", false).Body.String(); !strings.Contains(body, `"url":"`+server.URL+`"`) || !strings.Contains(body, `"account":"alice@example.com"`) || strings.Contains(body, "milo-t1") {
+	if body := h.call(http.MethodGet, "/api/inference", "", false).Body.String(); !strings.Contains(body, `"connected":true`) || !strings.Contains(body, `"account":"alice@example.com"`) || strings.Contains(body, "milo-t1") || strings.Contains(body, server.URL) || strings.Contains(body, "127.0.0.1") {
 		t.Fatalf("unexpected inference settings %s", body)
 	}
 
@@ -210,12 +209,12 @@ func TestInferenceLoginIsOptional(t *testing.T) {
 		t.Fatalf("api after the token was rejected answered %d", code)
 	}
 	if body := h.call(http.MethodGet, "/api/inference/models", "", false).Body.String(); !strings.Contains(body, `"configured":false`) {
-		t.Fatalf("the inference service should be disconnected: %s", body)
+		t.Fatalf("Milo Cloud should be disconnected: %s", body)
 	}
 
 	// 重新登录后提示清除；退出登录时请服务端收回令牌。
 	remote.answer(http.StatusOK)
-	h.signIn(`{"url":"` + server.URL + `"}`)
+	h.signIn("")
 	if view := h.account(); !view.SignedIn || view.Notice != "" {
 		t.Fatalf("unexpected account after signing in again: %+v", view)
 	}
@@ -233,31 +232,62 @@ func TestInferenceLoginIsOptional(t *testing.T) {
 	}
 }
 
-// 打包时内置的地址只是默认值：不需要登录才能用 Milo，推理服务设置照常可改。
-func TestBuiltinServerIsOnlyTheDefaultAddress(t *testing.T) {
+// 推理服务的地址是打包内置的唯一入口：界面拿不到地址，也不能换成别的地址；没有内置入口时不能连接。
+func TestServiceAddressIsBuiltinAndHidden(t *testing.T) {
 	remote := &fakeAccountServer{me: http.StatusOK, revoked: make(chan string, 4)}
 	server := httptest.NewServer(remote)
 	defer server.Close()
 	h := newAccountHarness(t, server.URL+"/")
-	if view := h.account(); view.SignedIn || view.Server != server.URL {
-		t.Fatalf("unexpected account: %+v", view)
-	}
 	if code := h.call(http.MethodGet, "/api/tasks", "", false).Code; code != http.StatusOK {
 		t.Fatalf("api answered %d", code)
 	}
-	if body := h.call(http.MethodGet, "/api/inference", "", false).Body.String(); !strings.Contains(body, `"default_url":"`+server.URL+`"`) {
-		t.Fatalf("default address missing: %s", body)
+	if body := h.call(http.MethodGet, "/api/inference", "", false).Body.String(); !strings.Contains(body, `"available":true`) || strings.Contains(body, "url") || strings.Contains(body, "127.0.0.1") {
+		t.Fatalf("inference settings must not expose the address: %s", body)
 	}
-	// 没连过推理服务时，登录默认地址的服务。
+	if body := h.call(http.MethodGet, "/api/account", "", false).Body.String(); strings.Contains(body, "127.0.0.1") {
+		t.Fatalf("account must not expose the address: %s", body)
+	}
 	h.signIn("")
-	if view := h.account(); !view.SignedIn || view.Server != server.URL {
-		t.Fatalf("unexpected account after login: %+v", view)
+	// 填令牌连接：地址总是内置入口，请求里带地址被拒绝。
+	if code := h.call(http.MethodPut, "/api/inference", `{"url":"https://milo.example","token":"milo-admin"}`, false).Code; code != http.StatusBadRequest {
+		t.Fatalf("a typed address answered %d", code)
 	}
-	if code := h.call(http.MethodPut, "/api/inference", `{"url":"https://milo.example","token":"milo-admin"}`, false).Code; code != http.StatusOK {
-		t.Fatalf("inference settings should stay editable, answered %d", code)
+	if code := h.call(http.MethodPut, "/api/inference", `{"token":"milo-admin"}`, false).Code; code != http.StatusOK {
+		t.Fatalf("token connect answered %d", code)
+	}
+	saved, _ := (runner.ModelSettingsStore{Root: h.s.DataDir}).LoadInferenceService()
+	if saved.URL != server.URL || saved.Token != "milo-admin" {
+		t.Fatalf("token should connect the built-in service: %+v", saved)
 	}
 	if view := h.account(); view.SignedIn {
 		t.Fatalf("a typed token is not a Google login: %+v", view)
+	}
+	if code := h.call(http.MethodPut, "/api/inference", `{"disconnect":true}`, false).Code; code != http.StatusOK {
+		t.Fatalf("disconnect answered %d", code)
+	}
+	if body := h.call(http.MethodGet, "/api/inference", "", false).Body.String(); !strings.Contains(body, `"connected":false`) {
+		t.Fatalf("should be disconnected: %s", body)
+	}
+
+	// 以前连着别的地址：启动时丢掉，按内置入口重新登录。
+	store := runner.ModelSettingsStore{Root: h.s.DataDir}
+	if _, err := store.SaveInferenceService(runner.InferenceServiceUpdate{URL: "https://old.example", Token: "milo-old"}); err != nil {
+		t.Fatal(err)
+	}
+	pinInferenceService(h.s.DataDir)
+	if saved, _ := store.LoadInferenceService(); saved.URL != "" || saved.Token != "" {
+		t.Fatalf("a connection to another address should be dropped: %+v", saved)
+	}
+
+	// 没有内置入口：不能连接，也不能登录。
+	builtinServerURL = ""
+	if body := h.call(http.MethodGet, "/api/inference", "", false).Body.String(); !strings.Contains(body, `"available":false`) {
+		t.Fatalf("no built-in service: %s", body)
+	}
+	for _, call := range [][3]string{{http.MethodGet, "/api/inference/auth", ""}, {http.MethodPost, "/api/account/login", ""}, {http.MethodPut, "/api/inference", `{"token":"milo-admin"}`}} {
+		if code := h.call(call[0], call[1], call[2], false).Code; code != http.StatusConflict {
+			t.Fatalf("%s %s without a built-in service answered %d", call[0], call[1], code)
+		}
 	}
 }
 

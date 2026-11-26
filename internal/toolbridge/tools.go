@@ -178,9 +178,10 @@ func within(path, root string) bool {
 func (s *Session) execFor(path string) (executor.Executor, error) {
 	if s.Server != nil && within(path, s.Server.Dir) {
 		if err := s.Server.Policy(path); err != nil {
+			s.Server.rejected.Add(1)
 			return nil, err
 		}
-		return executor.Local{}, nil
+		return &serverExec{dir: s.Server}, nil
 	}
 	return s.Exec, nil
 }

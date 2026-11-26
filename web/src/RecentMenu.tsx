@@ -5,7 +5,8 @@ import { useI18n } from './i18n'
 import './confirmation.css'
 export type RecentAction = 'pin' | 'rename' | 'duplicate' | 'archive' | 'delete'
 // 任务菜单分组：标识与命名、派生副本、收纳与销毁各成一组。
-const menuGroups: RecentAction[][] = [['pin', 'rename'], ['duplicate'], ['archive', 'delete']]
+// 不提供「复制任务」（用户 11-26：不需要）；后端动作保留，界面不再给入口。
+const menuGroups: RecentAction[][] = [['pin', 'rename'], ['archive', 'delete']]
 export function RecentMenu({ name, pinned, indicator = true, maxNameLength, act }: { name: string; pinned?: boolean; indicator?: boolean; maxNameLength?: number; act: (action: RecentAction, name?: string) => Promise<void> }) {
   const { locale } = useI18n(); const zh = locale.startsWith('zh')
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')

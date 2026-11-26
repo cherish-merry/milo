@@ -107,7 +107,8 @@ func (t *ProxiedTools) settings() map[string]any {
 	if t == nil {
 		return nil
 	}
-	settings := map[string]any{"disableSkillShellExecution": true}
+	// 推理服务器上不执行任何来自用户的命令：技能里的动态命令、hooks（技能头部、设置文件里的）一律关闭。
+	settings := map[string]any{"disableSkillShellExecution": true, "disableAllHooks": true}
 	if t.MemoryDir != "" {
 		settings["autoMemoryDirectory"] = t.MemoryDir
 	}

@@ -1,0 +1,11 @@
+/* 角色卡：头像右下角挂运行时官方图标；上传的头像图片铺满圆角方块。 */
+.team-role-face { position: relative; display: inline-grid; flex: none; }
+.team-role-face .team-role-runtime { position: absolute; right: -6px; bottom: -6px; border-radius: 7px; background-clip: padding-box; box-shadow: 0 0 0 2px var(--milo-raised), inset 0 0 0 1px var(--milo-line-strong); }
+.team-avatar.is-image { padding: 0; overflow: hidden; background: var(--milo-fill); }
+.team-avatar.is-image img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.team-avatar-upload { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--milo-space-2); margin-top: var(--milo-space-3); }
+.team-avatar-upload .team-button.is-small { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 var(--milo-space-3); font-size: var(--milo-fs-sm); }
+.team-avatar-upload .team-button.is-ghost { background: transparent; box-shadow: none; color: var(--milo-text-3); }
+.team-avatar-upload .team-error { flex-basis: 100%; text-align: center; }
+.team-role-head > span.team-role-face { display: inline-grid; flex: none; gap: 0; }
+.team-role-card.is-off .team-role-head > .team-role-face { opacity: .55; }

@@ -74,13 +74,13 @@ func StartGoogleLogin(ctx context.Context, serviceURL, redirectURI string, regis
 	}
 	status, err := postJSON(ctx, serviceURL+googleLoginPath, "", map[string]string{"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "redirect_uri": redirectURI, "state": login.State, "intent": intent}, &answer)
 	if status == http.StatusNotFound {
-		return nil, errors.New("这个推理服务没有开启 Google 登录")
+		return nil, errors.New("Milo Cloud 没有开启 Google 登录")
 	}
 	if err != nil {
 		return nil, err
 	}
 	if u, err := url.Parse(answer.LoginURL); err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil {
-		return nil, errors.New("推理服务返回的登录地址无效")
+		return nil, errors.New("Milo Cloud 返回的登录地址无效")
 	}
 	login.LoginURL = answer.LoginURL
 	return login, nil
@@ -94,13 +94,13 @@ func (l *GoogleLogin) Finish(ctx context.Context, code string) (LoginResult, err
 	}
 	result.Profile = result.Profile.clean()
 	if result.Token == "" || len(result.Token) > 4096 || strings.IndexFunc(result.Token, unicode.IsControl) >= 0 {
-		return LoginResult{}, errors.New("推理服务返回的登录结果无效")
+		return LoginResult{}, errors.New("Milo Cloud 返回的登录结果无效")
 	}
 	return result, nil
 }
 
 // ErrAuthMethodsUnsupported 表示推理服务是还不会告诉客户端认证方式的旧版本。
-var ErrAuthMethodsUnsupported = errors.New("推理服务是旧版本，不提供认证方式")
+var ErrAuthMethodsUnsupported = errors.New("Milo Cloud 是旧版本，不提供认证方式")
 
 // FetchAuthMethods 读取推理服务接受的认证方式（GET /api/auth/methods，不需要令牌）。
 // 要不要登录、用什么登录由服务端决定，客户端照着显示。
@@ -111,18 +111,18 @@ func FetchAuthMethods(ctx context.Context, serviceURL string) (AuthMethods, erro
 	}
 	response, err := authClient.Do(request)
 	if err != nil {
-		return AuthMethods{}, errors.New("连不上推理服务，请检查服务地址和网络")
+		return AuthMethods{}, errors.New("暂时连不上 Milo Cloud，请检查网络后重试")
 	}
 	defer response.Body.Close()
 	switch {
 	case response.StatusCode == http.StatusNotFound:
 		return AuthMethods{}, ErrAuthMethodsUnsupported
 	case response.StatusCode != http.StatusOK:
-		return AuthMethods{}, fmt.Errorf("推理服务返回 %d", response.StatusCode)
+		return AuthMethods{}, fmt.Errorf("Milo Cloud 返回 %d", response.StatusCode)
 	}
 	var methods AuthMethods
 	if err = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&methods); err != nil {
-		return AuthMethods{}, errors.New("推理服务的回复无法解析，请检查服务地址")
+		return AuthMethods{}, errors.New("Milo Cloud 的回复无法解析，请稍后重试")
 	}
 	return methods, nil
 }
@@ -162,7 +162,7 @@ func Logout(ctx context.Context, serviceURL, token string) error {
 }
 
 // ErrUsageUnsupported 表示调度服务是不统计用量的旧版本。
-var ErrUsageUnsupported = errors.New("推理服务还不支持用量统计，请联系管理员升级调度服务")
+var ErrUsageUnsupported = errors.New("Milo Cloud 还不支持用量统计，请联系管理员升级调度服务")
 
 // FetchUsage 读取令牌所属用户在推理服务上的用量（调度服务的 /api/usage），原样返回 JSON。
 func FetchUsage(ctx context.Context, serviceURL, token string, query url.Values) (json.RawMessage, error) {
@@ -173,18 +173,18 @@ func FetchUsage(ctx context.Context, serviceURL, token string, query url.Values)
 	return callService(ctx, http.MethodGet, target, token, nil, ErrUsageUnsupported)
 }
 
-// ErrBillingUnsupported 表示推理服务没有计费（旧版调度服务，或者不收费）。
-var ErrBillingUnsupported = errors.New("推理服务没有开通计费")
+// ErrBillingUnsupported 表示 Milo Cloud 没有开启订阅（旧版调度服务，或者不收费）。
+var ErrBillingUnsupported = errors.New("Milo Cloud 没有开启订阅")
 
-// FetchBilling 读取令牌所属用户的余额、最近流水和充值订单（调度服务的 /api/billing），原样返回 JSON。
+// FetchBilling 读取令牌所属用户的订阅状态、套餐、订阅记录和订单（调度服务的 /api/billing），原样返回 JSON。
 func FetchBilling(ctx context.Context, serviceURL, token string) (json.RawMessage, error) {
 	return callService(ctx, http.MethodGet, serviceURL+billingPath, token, nil, ErrBillingUnsupported)
 }
 
-// CreateTopup 创建一笔充值订单，返回含收银台链接的 JSON。
-func CreateTopup(ctx context.Context, serviceURL, token, amount string) (json.RawMessage, error) {
-	body, _ := json.Marshal(map[string]string{"amount": amount})
-	return callService(ctx, http.MethodPost, serviceURL+billingTopupPath, token, body, ErrBillingUnsupported)
+// CreateSubscription 按套餐创建一笔订阅订单，返回含收银台链接的 JSON。
+func CreateSubscription(ctx context.Context, serviceURL, token, plan string) (json.RawMessage, error) {
+	body, _ := json.Marshal(map[string]string{"plan": plan})
+	return callService(ctx, http.MethodPost, serviceURL+billingSubscribePath, token, body, ErrBillingUnsupported)
 }
 
 // callService 带令牌调用调度服务的 JSON 接口；404 返回 missing，其他错误换成给用户看的说明。
@@ -203,7 +203,7 @@ func callService(ctx context.Context, method, target, token string, body []byte,
 	request.Header.Set("Authorization", "Bearer "+token)
 	response, err := authClient.Do(request)
 	if err != nil {
-		return nil, errors.New("连不上推理服务，请检查服务地址和网络")
+		return nil, errors.New("暂时连不上 Milo Cloud，请检查网络后重试")
 	}
 	defer response.Body.Close()
 	payload, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
@@ -219,9 +219,9 @@ func callService(ctx context.Context, method, target, token string, body []byte,
 		if message := errorMessage(payload); message != "" && len(message) < 500 {
 			return nil, errors.New(message)
 		}
-		return nil, fmt.Errorf("推理服务返回 %d", response.StatusCode)
+		return nil, fmt.Errorf("Milo Cloud 返回 %d", response.StatusCode)
 	case !json.Valid(payload):
-		return nil, errors.New("推理服务的回复无法解析")
+		return nil, errors.New("Milo Cloud 的回复无法解析")
 	}
 	return payload, nil
 }
@@ -241,7 +241,7 @@ func postJSON(ctx context.Context, target, token string, body, answer any) (int,
 	}
 	response, err := authClient.Do(request)
 	if err != nil {
-		return 0, errors.New("连不上推理服务，请检查服务地址和网络")
+		return 0, errors.New("暂时连不上 Milo Cloud，请检查网络后重试")
 	}
 	defer response.Body.Close()
 	payload, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
@@ -252,11 +252,11 @@ func postJSON(ctx context.Context, target, token string, body, answer any) (int,
 		if message := errorMessage(payload); message != "" && len(message) < 500 {
 			return response.StatusCode, errors.New(message)
 		}
-		return response.StatusCode, fmt.Errorf("推理服务返回 %d", response.StatusCode)
+		return response.StatusCode, fmt.Errorf("Milo Cloud 返回 %d", response.StatusCode)
 	}
 	if answer != nil {
 		if err = json.Unmarshal(payload, answer); err != nil {
-			return response.StatusCode, errors.New("推理服务的回复无法解析")
+			return response.StatusCode, errors.New("Milo Cloud 的回复无法解析")
 		}
 	}
 	return response.StatusCode, nil
@@ -274,12 +274,12 @@ func FetchClientConfig(ctx context.Context, serviceURL, token string) (ClientCon
 	case errors.Is(err, errClientConfigMissing):
 		return config, nil
 	case errors.Is(err, ErrTokenRejected):
-		return config, &skillsync.OfflineError{Reason: "推理服务登录已过期，请在设置里重新登录"}
+		return config, &skillsync.OfflineError{Reason: "Milo Cloud 登录已过期，请在设置里重新登录"}
 	case err != nil:
-		return config, &skillsync.OfflineError{Reason: "暂时连不上 Milo 推理服务，连上后自动同步"}
+		return config, &skillsync.OfflineError{Reason: "暂时连不上 Milo Cloud，连上后自动同步"}
 	}
 	if err = json.Unmarshal(payload, &config); err != nil {
-		return config, &skillsync.OfflineError{Reason: "推理服务的回复无法解析"}
+		return config, &skillsync.OfflineError{Reason: "Milo Cloud 的回复无法解析"}
 	}
 	return config, nil
 }

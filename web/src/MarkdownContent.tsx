@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from './remarkGfmSafe'
+// 标准 Markdown 里「**标题：**正文」这种结束星号前是中文标点、后面紧跟文字的写法不算加粗，星号会原样露出；这个插件按中日韩文本放宽规则。
+import remarkCjkFriendly from 'remark-cjk-friendly'
 import { externalLink } from './externalLink'
 
 // 正文里指向本地文件的链接（相对工作目录的路径、工作目录内的绝对路径、file://）交给这里打开：
@@ -65,7 +67,7 @@ function LocalLink({ href, path, children }: { href?: string; path: string; chil
 /** Shared chat/document rendering: no raw HTML, remote images or unsafe URLs. */
 export function MarkdownContent({ children }: { children: string }) {
   const open = useContext(MarkdownLinkContext), registered = useContext(RegisteredOutputContext)
-  return <Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => /^file:/i.test(url) ? url : defaultUrlTransform(url)} components={{ img: ({ alt }) => <span>{alt}</span>, code: ({ children, className }) => {
+  return <Markdown remarkPlugins={[remarkGfm, remarkCjkFriendly]} skipHtml urlTransform={url => /^file:/i.test(url) ? url : defaultUrlTransform(url)} components={{ img: ({ alt }) => <span>{alt}</span>, code: ({ children, className }) => {
     // 行内代码写的是已登记产出的路径或文件名：换成它的标题，入口在成果里。
     const value = typeof children === 'string' && !className && !/\s/.test(children.trim()) ? children : ''
     const title = value && registered ? registered(value) : ''

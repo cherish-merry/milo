@@ -138,6 +138,15 @@ type Done struct {
 	MaxTurns   *MaxTurns `json:"max_turns,omitempty"`
 	// Usage 由推理服务器计量；调度服务转发结果时据此按用户记账。客户端发来的同名字段不被采信。
 	Usage *TurnUsage `json:"usage,omitempty"`
+	// Security 是推理服务器在这一轮里拦下或处理的可疑情况，调度服务记进风控记录。
+	Security []SecurityEvent `json:"security,omitempty"`
+}
+
+// SecurityEvent 是一条风控记录：Kind 是类别，Detail 是给管理员看的说明，Count 是这一轮里发生的次数。
+type SecurityEvent struct {
+	Kind   string `json:"kind"`
+	Detail string `json:"detail,omitempty"`
+	Count  int    `json:"count,omitempty"`
 }
 
 type MaxTurns struct {
@@ -153,6 +162,8 @@ type link struct {
 	writeMu sync.Mutex
 	execIn  *io.PipeReader
 	execOut *io.PipeWriter
+	// filter 在发出前处理每条消息的内容（推理服务器用它遮掉服务器路径和服务端令牌）；为空时原样发出。
+	filter func([]byte) []byte
 }
 
 func newLink(r io.Reader, w io.Writer, c io.Closer) *link {
@@ -164,6 +175,9 @@ func (l *link) send(channel, kind string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
+	}
+	if l.filter != nil {
+		data = l.filter(data)
 	}
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
@@ -191,6 +205,9 @@ func (w *execWriter) Write(p []byte) (int, error) {
 		w.pending = w.pending[index+1:]
 		if len(line) == 0 {
 			continue
+		}
+		if w.link.filter != nil {
+			line = w.link.filter(line)
 		}
 		w.link.writeMu.Lock()
 		err := w.link.encoder.Encode(envelope{Ch: chanExec, Data: append(json.RawMessage(nil), line...)})

@@ -45,7 +45,7 @@ export function UsageSettings({ zh, connect }: { zh: boolean; connect: () => voi
     </div>
     {state.error && !loading ? <div className="usage-error" role="alert"><CircleAlert size={16} aria-hidden="true"/><span>{state.error}</span><button type="button" onClick={() => setRevision(n => n + 1)}><RefreshCw size={14} aria-hidden="true"/>{zh ? '重试' : 'Retry'}</button></div>
       : !view ? <div className="usage-loading"><LoaderCircle size={16} className="usage-spin" aria-hidden="true"/>{zh ? '正在读取用量…' : 'Loading usage…'}</div>
-      : !view.configured || !report ? <div className="usage-empty"><strong>{zh ? '还没有连接 Milo 推理服务' : 'Not connected to the Milo inference service'}</strong><p>{zh ? '这里统计你在推理服务上的用量。连接后，用推理服务的模型对话就会计入。' : 'This page shows your usage of the inference service. Once connected, conversations with its models are counted here.'}</p><button type="button" onClick={connect}>{zh ? '去连接' : 'Connect'}</button></div>
+      : !view.configured || !report ? <div className="usage-empty"><strong>{zh ? '还没有连接 Milo Cloud' : 'Not connected to Milo Cloud'}</strong><p>{zh ? '这里显示你的 Milo Cloud 订阅和用量。连接并订阅后，用 Milo Cloud 的模型对话就会计入用量（不按 token 计费）。' : 'This page shows your Milo Cloud subscription and usage. Once connected and subscribed, conversations with its models are counted here (no per-token charges).'}</p><button type="button" onClick={connect}>{zh ? '去连接' : 'Connect'}</button></div>
       : <><BillingPanel zh={zh}/><UsageBody zh={zh} report={report}/></>}
   </div>
 }
@@ -56,14 +56,11 @@ function UsageBody({ zh, report }: { zh: boolean; report: UsageReport }) {
     <div className="usage-tiles">
       <div className="usage-tile"><span>Token</span><b>{f.compact(tokens(total))}</b><small>{zh ? `输入 ${f.compact(total.input_tokens)} · 输出 ${f.compact(total.output_tokens)} · 缓存 ${f.compact(total.cache_read_input_tokens + total.cache_creation_input_tokens)}` : `Input ${f.compact(total.input_tokens)} · Output ${f.compact(total.output_tokens)} · Cache ${f.compact(total.cache_read_input_tokens + total.cache_creation_input_tokens)}`}</small></div>
       <div className="usage-tile"><span>{zh ? '轮次' : 'Turns'}</span><b>{f.number(total.turns)}</b><small>{zh ? `调用模型 ${f.number(total.requests)} 次` : `${f.number(total.requests)} model calls`}</small></div>
-      {report.priced ? <div className="usage-tile"><span>{zh ? '估算金额' : 'Estimated cost'}</span><b>{f.cost(total.cost)}</b><small>{report.unpriced_models?.length ? (zh ? '部分模型没有单价，未计入' : 'Some models have no price') : (zh ? '按管理员配置的单价' : 'At the admin’s configured prices')}</small></div>
-        : <div className="usage-tile"><span>{zh ? '活跃天数' : 'Active days'}</span><b>{f.number(active)}</b><small>{zh ? `共 ${report.days.length} 天` : `of ${report.days.length} days`}</small></div>}
+      <div className="usage-tile"><span>{zh ? '活跃天数' : 'Active days'}</span><b>{f.number(active)}</b><small>{zh ? `共 ${report.days.length} 天` : `of ${report.days.length} days`}</small></div>
     </div>
     <DailyUsage zh={zh} report={report}/>
-    <section className="usage-section"><h2>{zh ? '按模型' : 'By model'}</h2>{report.models.length ? <ModelTable zh={zh} report={report}/> : <p className="usage-none">{zh ? '这段时间没有使用推理服务。' : 'No inference service usage in this period.'}</p>}</section>
-    <p className="usage-footnote">{zh ? `按 ${report.timezone} 时区按天统计，由推理服务器在每轮结束时计量（包括子 Agent 和权限判断等后台调用）。本机运行时（Claude Code、Codex）的用量不在这里统计。` : `Counted per day in ${report.timezone}, metered by the inference servers at the end of each turn (including subagents and background calls such as permission checks). Usage of local runtimes (Claude Code, Codex) is not included.`}
-      {report.priced && (zh ? '金额按管理员配置的单价估算，仅供参考。' : ' Costs are estimates at the admin’s configured prices.')}
-      {!!report.unpriced_models?.length && (zh ? `没有单价、未计入金额的模型：${report.unpriced_models.join('、')}。` : ` Models without a price (not in the cost): ${report.unpriced_models.join(', ')}.`)}</p>
+    <section className="usage-section"><h2>{zh ? '按模型' : 'By model'}</h2>{report.models.length ? <ModelTable zh={zh} report={report}/> : <p className="usage-none">{zh ? '这段时间没有使用 Milo Cloud。' : 'No Milo Cloud usage in this period.'}</p>}</section>
+    <p className="usage-footnote">{zh ? `按 ${report.timezone} 时区按天统计，由云端服务器在每轮结束时计量（包括子 Agent 和权限判断等后台调用）。本机运行时（Claude Code、Codex）的用量不在这里统计。` : `Counted per day in ${report.timezone}, metered by the cloud servers at the end of each turn (including subagents and background calls such as permission checks). Usage of local runtimes (Claude Code, Codex) is not included.`}</p>
   </>
 }
 
@@ -102,7 +99,6 @@ function DailyUsage({ zh, report }: { zh: boolean; report: UsageReport }) {
           <b>{f.day(shown.date)}</b><span>{f.number(tokens(shown))} Token · {zh ? `${shown.turns} 轮` : `${shown.turns} turns`}</span>
           {tokens(shown) > 0 && <small>{zh ? `输入 ${f.number(shown.input_tokens)} · 输出 ${f.number(shown.output_tokens)}` : `Input ${f.number(shown.input_tokens)} · Output ${f.number(shown.output_tokens)}`}</small>}
           {tokens(shown) > 0 && <small>{zh ? `缓存读取 ${f.number(shown.cache_read_input_tokens)} · 缓存写入 ${f.number(shown.cache_creation_input_tokens)}` : `Cache read ${f.number(shown.cache_read_input_tokens)} · Cache write ${f.number(shown.cache_creation_input_tokens)}`}</small>}
-          {report.priced && shown.cost > 0 && <small>{zh ? '估算 ' : 'Est. '}{f.cost(shown.cost)}</small>}
         </div>}
       </div>
       <div className="usage-chart-axis" aria-hidden="true"><span>{f.day(report.from)}</span><span>{f.day(report.to)}</span></div>
@@ -112,13 +108,13 @@ function DailyUsage({ zh, report }: { zh: boolean; report: UsageReport }) {
 
 function DayTable({ zh, report }: { zh: boolean; report: UsageReport }) {
   const f = usageFormat(zh, report.currency), rows = report.days.filter(day => day.turns > 0 || tokens(day) > 0).reverse()
-  if (!rows.length) return <p className="usage-none">{zh ? '这段时间没有使用推理服务。' : 'No inference service usage in this period.'}</p>
-  return <div className="usage-table-wrap"><table className="usage-table"><thead><tr><th scope="col">{zh ? '日期' : 'Date'}</th><th scope="col">{zh ? '轮次' : 'Turns'}</th><th scope="col">Token</th><th scope="col">{zh ? '输入' : 'Input'}</th><th scope="col">{zh ? '输出' : 'Output'}</th>{report.priced && <th scope="col">{zh ? '估算金额' : 'Est. cost'}</th>}</tr></thead>
-    <tbody>{rows.map(day => <tr key={day.date}><th scope="row">{f.day(day.date)}</th><td>{f.number(day.turns)}</td><td>{f.number(tokens(day))}</td><td>{f.number(day.input_tokens)}</td><td>{f.number(day.output_tokens)}</td>{report.priced && <td>{f.cost(day.cost)}</td>}</tr>)}</tbody></table></div>
+  if (!rows.length) return <p className="usage-none">{zh ? '这段时间没有使用 Milo Cloud。' : 'No Milo Cloud usage in this period.'}</p>
+  return <div className="usage-table-wrap"><table className="usage-table"><thead><tr><th scope="col">{zh ? '日期' : 'Date'}</th><th scope="col">{zh ? '轮次' : 'Turns'}</th><th scope="col">Token</th><th scope="col">{zh ? '输入' : 'Input'}</th><th scope="col">{zh ? '输出' : 'Output'}</th></tr></thead>
+    <tbody>{rows.map(day => <tr key={day.date}><th scope="row">{f.day(day.date)}</th><td>{f.number(day.turns)}</td><td>{f.number(tokens(day))}</td><td>{f.number(day.input_tokens)}</td><td>{f.number(day.output_tokens)}</td></tr>)}</tbody></table></div>
 }
 
 function ModelTable({ zh, report }: { zh: boolean; report: UsageReport }) {
-  const f = usageFormat(zh, report.currency), unpriced = new Set(report.unpriced_models || [])
-  return <div className="usage-table-wrap"><table className="usage-table"><thead><tr><th scope="col">{zh ? '模型' : 'Model'}</th><th scope="col">{zh ? '轮次' : 'Turns'}</th><th scope="col">{zh ? '调用' : 'Calls'}</th><th scope="col">{zh ? '输入' : 'Input'}</th><th scope="col">{zh ? '输出' : 'Output'}</th><th scope="col">{zh ? '缓存读取' : 'Cache read'}</th><th scope="col">{zh ? '缓存写入' : 'Cache write'}</th>{report.priced && <th scope="col">{zh ? '估算金额' : 'Est. cost'}</th>}</tr></thead>
-    <tbody>{report.models.map(row => <tr key={`${row.model}/${row.kind || ''}`}><th scope="row">{row.model}{row.kind === 'skill-review' && <small title={zh ? '上传技能时推理服务用这个模型做风险审核，用掉的 token 算在你名下' : 'Tokens this model used to review the skills you uploaded'}>{zh ? ' · 技能审核' : ' · skill review'}</small>}</th><td>{f.number(row.turns)}</td><td>{f.number(row.requests)}</td><td>{f.number(row.input_tokens)}</td><td>{f.number(row.output_tokens)}</td><td>{f.number(row.cache_read_input_tokens)}</td><td>{f.number(row.cache_creation_input_tokens)}</td>{report.priced && <td>{unpriced.has(row.model) ? (zh ? '无单价' : 'No price') : f.cost(row.cost)}</td>}</tr>)}</tbody></table></div>
+  const f = usageFormat(zh, report.currency)
+  return <div className="usage-table-wrap"><table className="usage-table"><thead><tr><th scope="col">{zh ? '模型' : 'Model'}</th><th scope="col">{zh ? '轮次' : 'Turns'}</th><th scope="col">{zh ? '调用' : 'Calls'}</th><th scope="col">{zh ? '输入' : 'Input'}</th><th scope="col">{zh ? '输出' : 'Output'}</th><th scope="col">{zh ? '缓存读取' : 'Cache read'}</th><th scope="col">{zh ? '缓存写入' : 'Cache write'}</th></tr></thead>
+    <tbody>{report.models.map(row => <tr key={`${row.model}/${row.kind || ''}`}><th scope="row">{row.model}{row.kind === 'skill-review' && <small title={zh ? '上传技能时 Milo Cloud 用这个模型做风险审核，用掉的 token 计入你的用量' : 'Tokens this model used to review the skills you uploaded'}>{zh ? ' · 技能审核' : ' · skill review'}</small>}</th><td>{f.number(row.turns)}</td><td>{f.number(row.requests)}</td><td>{f.number(row.input_tokens)}</td><td>{f.number(row.output_tokens)}</td><td>{f.number(row.cache_read_input_tokens)}</td><td>{f.number(row.cache_creation_input_tokens)}</td></tr>)}</tbody></table></div>
 }

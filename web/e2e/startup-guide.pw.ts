@@ -14,7 +14,7 @@ function scenario() {
       found_at: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', link_command: 'mkdir -p "$HOME/.local/bin" && ln -s "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex" "$HOME/.local/bin/codex"' },
     ready('deepseek', 'DeepSeek', 'dsh'),
     { id: 'grok', name: 'Grok', installed: false, available: false, task_capable: false, reason: 'not_installed', binary: 'grok', install: 'manual' },
-    { id: 'remote', name: 'Milo 推理服务', installed: false, available: false, task_capable: true, reason: 'not_configured' },
+    { id: 'remote', name: 'Milo Cloud', installed: false, available: false, task_capable: true, reason: 'not_configured' },
   ]
   const owner = { id: 'r-main', name: '主助手', enabled: true, avatar: { glyph: '主', color: 'c1' }, job: '接你的话、拆任务、派给成员、验收结果', binding: { runtime: 'claude-code' }, unavailable: 'Claude Code 版本太旧，缺少 Milo 需要的能力' }
   return { runtimes, owner, tasks: [] as any[], onboarding: {} as Record<string, unknown>, puts: [] as any[], links: [] as string[], roleSaves: [] as any[] }

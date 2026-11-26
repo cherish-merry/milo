@@ -8,10 +8,10 @@ type State = { runtimes: Runtime[]; inference: Record<string, unknown>; onboardi
 
 const notInstalled = (id: string, name: string): Runtime => ({ id, name, installed: false, available: false, task_capable: false, reason: 'not_installed', auth: 'unknown', install: id === 'claude-code' || id === 'codex' ? 'managed' : 'manual', install_command: id === 'claude-code' ? 'curl -fsSL https://claude.ai/install.sh | bash' : id === 'codex' ? 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' : undefined, login_command: id === 'claude-code' ? 'claude auth login' : `${id} login` })
 const installed = (id: string, name: string, auth: 'signed_in' | 'login_required', account?: string): Runtime => ({ ...notInstalled(id, name), installed: true, available: true, task_capable: true, reason: undefined, version: '2.1.3', auth, account })
-const allMissing = () => [notInstalled('claude-code', 'Claude Code'), notInstalled('codex', 'Codex'), notInstalled('grok', 'Grok'), notInstalled('deepseek', 'DeepSeek'), { id: 'remote', name: 'Milo 推理服务', installed: false, available: false, task_capable: true, reason: 'not_configured' }]
+const allMissing = () => [notInstalled('claude-code', 'Claude Code'), notInstalled('codex', 'Codex'), notInstalled('grok', 'Grok'), notInstalled('deepseek', 'DeepSeek'), { id: 'remote', name: 'Milo Cloud', installed: false, available: false, task_capable: true, reason: 'not_configured' }]
 
 function newState(overrides: Partial<State> = {}): State {
-  return { runtimes: allMissing(), inference: { url: '', has_token: false, default_url: 'https://milo.example.com' }, onboarding: {}, ticks: {}, needsCode: true, failInstall: false, created: [], logs: [], ...overrides }
+  return { runtimes: allMissing(), inference: { available: true, connected: false, has_token: false }, onboarding: {}, ticks: {}, needsCode: true, failInstall: false, created: [], logs: [], ...overrides }
 }
 
 // 每次 GET /api/runtimes 推进一步：安装两次轮询后装好（变成“已安装 · 未登录”），登录一次轮询后有链接、两次后要代码（或三次后成功）。
@@ -149,7 +149,7 @@ test('首次启动：本机什么都没有，装好 Claude Code 并登录，就�
   await page.screenshot({ path: info.outputPath('c-ready.png') })
   // 示例只填入不发送；没选工作目录（默认私有目录）时是不依赖已有文件的那套。
   await page.locator('.welcome-sample').first().click()
-  await expect(textbox).toHaveValue('给一个两周的新功能排期写一份简短的计划，列出风险。')
+  await expect(textbox).toHaveValue('把我这周在飞书里的会议、文档和消息整理成一份周报：按项目分组，写清进展、风险和下周计划。')
   expect(state.created).toHaveLength(0)
   // 第一条消息照常建任务；重新打开会回到上次的任务，点“新建”还是普通的新任务页：示例常驻，没有卡片和提示。
   await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -190,28 +190,37 @@ test('本机已装 Claude Code 但没登录：装了的排第一，一键登录�
   await expect(page.locator('.welcome-sample')).toHaveCount(3)
 })
 
-test('没有内置地址、本机也什么都没装：Claude Code 排第一并推荐，推理服务改成“连接”', async ({ page }) => {
+test('没有内置 Milo Cloud、本机也什么都没装：Claude Code 排第一并推荐，不显示 Milo Cloud', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const state = newState({ inference: { url: '', has_token: false } })
+  const state = newState({ inference: { available: false, connected: false, has_token: false } })
   await mockBackend(page, state)
   await page.goto('/')
   const rows = card(page).locator('.onboarding-row')
   await expect(rows.nth(0)).toHaveAttribute('data-runtime', 'claude-code')
   await expect(rows.nth(0).getByRole('button', { name: '安装' })).toHaveClass(/is-primary/)
   await expect(rows.nth(1)).toHaveAttribute('data-runtime', 'codex')
-  await expect(rows.nth(2)).toHaveAttribute('data-runtime', 'remote')
-  await rows.nth(2).getByRole('button', { name: '连接' }).click()
-  // 先要地址；填了地址去问服务端支持哪种登录，再显示对应的按钮。
-  const panel = rows.nth(2).locator('.onboarding-panel')
-  await panel.getByRole('textbox', { name: '服务地址' }).fill('https://milo.example.com')
-  await panel.getByRole('button', { name: '下一步' }).click()
-  await expect(panel.getByRole('button', { name: '使用 Google 账号登录' })).toBeVisible()
-  await expect(panel.getByRole('textbox', { name: '令牌' })).toBeVisible()
+  await expect(card(page).locator('[data-runtime="remote"]')).toHaveCount(0)
   // 更多运行时：Grok、DeepSeek 只有“怎么装”。
   await card(page).getByRole('button', { name: /更多运行时/ }).click()
   await expect(row(page, 'grok').getByRole('button', { name: '怎么装' })).toBeVisible()
   await row(page, 'grok').getByRole('button', { name: '怎么装' }).click()
   await expect(row(page, 'grok').locator('.onboarding-panel')).toContainText('命令名 grok')
+})
+
+test('内置了 Milo Cloud：点登录不用填地址，直接按服务给的方式登录，界面上看不到地址', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const state = newState()
+  await mockBackend(page, state)
+  await page.goto('/')
+  const service = card(page).locator('[data-runtime="remote"]')
+  await service.getByRole('button', { name: '登录' }).click()
+  const panel = service.locator('.onboarding-panel')
+  await expect(panel.getByRole('button', { name: '使用 Google 账号登录' })).toBeVisible()
+  await expect(panel.getByRole('textbox', { name: '令牌' })).toBeVisible()
+  await expect(panel.getByRole('textbox', { name: '服务地址' })).toHaveCount(0)
+  await expect(panel).toContainText('充值')
+  await expect(card(page)).not.toContainText('milo.example')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
 })
 
 test('没装成：说明退出码和最后一行，能看日志、重试；登录能取消', async ({ page }) => {

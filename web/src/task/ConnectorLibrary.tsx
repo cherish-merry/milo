@@ -4,6 +4,7 @@ import { Download, ExternalLink, Lightbulb, Link2, MessageSquareText, Plus, Sear
 import { useConfirmation } from '../Confirmation'
 import { missingRoute } from './apiErrors'
 import { connectConnector, connectorCatalog, disconnectConnector, installConnector, refreshConnectors, storeConnector, useConnectors, type ConnectorDefinition, type ConnectorState } from './connectors'
+import { MiloMark } from '../ui/BrandIcons'
 import './connectors.css'
 
 export function FeishuLogo({ size = 24 }: { size?: number }) {
@@ -14,13 +15,6 @@ export function FeishuLogo({ size = 24 }: { size?: number }) {
   </svg>
 }
 
-
-function MiloLogo({ size = 24 }: { size?: number }) {
-  return <svg className="connector-logo" width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
-    <rect width="48" height="48" rx="11" fill="#1f1e1b"/>
-    <path d="M12 33L18.5 16L24 29L29.5 16L36 33" fill="none" stroke="#f7f7f5" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
-  </svg>
-}
 
 export function ConnectorLogo({ id, size }: { id: string; size?: number }) {
   return id === 'feishu' ? <FeishuLogo size={size}/> : null
@@ -101,7 +95,7 @@ function ConnectorDialog({ definition, state, zh, close, tryPrompt }: { definiti
   const connected = status === 'connected'
   return createPortal(<dialog ref={dialog} className="connector-dialog" aria-labelledby={`${id}-title`} onCancel={event => { event.preventDefault(); close() }} onKeyDown={event => event.stopPropagation()}>
     <button type="button" className="connector-dialog-close" aria-label={zh ? '关闭' : 'Close'} onClick={close}><X size={20}/></button>
-    <div className="connector-dialog-logos" aria-hidden="true"><span><MiloLogo size={64}/></span><i/><i/><i/><span><ConnectorLogo id={definition.id} size={64}/></span></div>
+    <div className="connector-dialog-logos" aria-hidden="true"><span><MiloMark size={64}/></span><i/><i/><i/><span><ConnectorLogo id={definition.id} size={64}/></span></div>
     <h2 id={`${id}-title`}>{zh ? `连接 ${name}` : `Connect ${name}`}</h2>
     <p className="connector-dialog-description">{pick(definition.description, zh)}</p>
     {connected && <p className="connector-account"><span className="connector-dot" aria-hidden="true"/>{zh ? `已连接${state?.account ? `：${state.account}` : ''}` : `Connected${state?.account ? ` as ${state.account}` : ''}`}</p>}

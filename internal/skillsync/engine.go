@@ -23,10 +23,10 @@ import (
 const verifyInterval = 5 * time.Minute
 
 // ErrNotConfigured 表示还没有设置推理服务，没有同步对象。
-var ErrNotConfigured = errors.New("还没有设置推理服务")
+var ErrNotConfigured = errors.New("还没有设置 Milo Cloud")
 
 // ErrSyncDisabled 表示推理服务没有开放技能同步（服务端关闭了，或者是不下发同步地址的旧版服务）。
-var ErrSyncDisabled = errors.New("推理服务没有开放技能同步")
+var ErrSyncDisabled = errors.New("Milo Cloud 没有开放技能同步")
 
 // OfflineError 表示设置了推理服务但现在连不上（网络不通、服务没启动、登录过期）：这时不同步，
 // 也不把每个技能标成失败，连上后自动继续。
@@ -62,8 +62,8 @@ type Engine struct {
 	prefs    *prefs
 	items    []Item
 	remote   map[string]Synced
-	endpoint string // remote 对应的推理服务地址和令牌摘要
-	pushed   string // 推理服务已确认的清单摘要
+	endpoint string // remote 对应的 Milo Cloud 地址和令牌摘要
+	pushed   string // Milo Cloud 已确认的清单摘要
 	verified time.Time
 	syncing  bool
 	lastErr  string
@@ -263,7 +263,7 @@ func (e *Engine) Sync(ctx context.Context, force bool) error {
 	e.syncing = false
 	if err != nil {
 		if IsNotFound(err) {
-			err = errors.New("推理服务不支持技能同步，请升级推理服务")
+			err = errors.New("Milo Cloud 不支持技能同步，请升级 Milo Cloud")
 		}
 		e.lastErr = err.Error()
 		return err

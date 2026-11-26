@@ -51,8 +51,8 @@ export function useTaskRuntimes() {
 }
 export type RuntimeController = ReturnType<typeof useTaskRuntimes>
 type Section = 'general' | 'usage' | 'prompts'
-export function RuntimeSettings({ controller, onboarding, close, zh, focus }: { controller: RuntimeController; onboarding?: OnboardingController; close: () => void; zh: boolean; focus?: 'runtimes' }) {
-  const [section, setSection] = useState<Section>('general')
+export function RuntimeSettings({ controller, onboarding, close, zh, focus }: { controller: RuntimeController; onboarding?: OnboardingController; close: () => void; zh: boolean; focus?: 'runtimes' | 'usage' }) {
+  const [section, setSection] = useState<Section>(focus === 'usage' ? 'usage' : 'general')
   const [promptDirty, setPromptDirty] = useState(false), [debug, setDebug] = useState(false)
   const { confirm, confirmation } = useConfirmation()
   useEffect(() => {
@@ -73,14 +73,14 @@ export function RuntimeSettings({ controller, onboarding, close, zh, focus }: { 
       <h2>{zh ? '设置' : 'Settings'}</h2>
       <nav aria-label={zh ? '设置分类' : 'Settings sections'}>
         <button aria-current={section === 'general' ? 'page' : undefined} onClick={() => void leave('general')}><Globe size={16}/>{zh ? '通用' : 'General'}</button>
-        <button aria-current={section === 'usage' ? 'page' : undefined} onClick={() => void leave('usage')}><ChartColumn size={16}/>{zh ? '用量' : 'Usage'}</button>
+        <button aria-current={section === 'usage' ? 'page' : undefined} onClick={() => void leave('usage')}><ChartColumn size={16}/>{zh ? '订阅与用量' : 'Subscription'}</button>
         {debug && <button aria-current={section === 'prompts' ? 'page' : undefined} onClick={() => void leave('prompts')}><Bug size={16}/>Prompt · Debug</button>}
       </nav>
       <small className="settings-product">Milo</small>
     </aside>
     <main className="runtime-settings" aria-labelledby="runtime-settings-title">
       <div className="settings-content">
-        <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '用量' : 'Usage') : (zh ? '通用' : 'General')}</h1>{section === 'general' && <p>{zh ? '个性化你的 Milo 工作区。' : 'Personalize your Milo workspace.'}</p>}{section === 'usage' && <p>{zh ? '你在 Milo 推理服务上的用量。' : 'Your usage of the Milo inference service.'}</p>}</header>
+        <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '订阅与用量' : 'Subscription and usage') : (zh ? '通用' : 'General')}</h1>{section === 'general' && <p>{zh ? '个性化你的 Milo 工作区。' : 'Personalize your Milo workspace.'}</p>}{section === 'usage' && <p>{zh ? '你的 Milo Cloud 订阅和用量。' : 'Your usage of Milo Cloud.'}</p>}</header>
         {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/>{onboarding && <RuntimeOverviewSettings zh={zh} ob={onboarding}/>}<BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><DataDirSettings zh={zh}/><AppUpdateSettings zh={zh}/></>}
       </div>
     </main>{confirmation}
@@ -103,7 +103,7 @@ function AccountSettings({ zh }: { zh: boolean }) {
     try { await session!.signOut() }
     catch (e) { setError((e as Error).message || (zh ? '退出登录失败，请重试。' : 'Could not sign out. Retry.')); setLeaving(false) }
   }
-  return <section><h2>{zh ? '账号' : 'Account'}</h2><div className="settings-card"><div className="settings-row"><div className="account-settings-identity"><Avatar account={session.account} size={40} /><div><strong>{session.account.name || (zh ? 'Google 账号' : 'Google account')}</strong><p className="account-settings-email">{session.account.account}</p><p>{zh ? '已登录推理服务' : 'Signed in to the inference service'}{(() => { try { return ` · ${new URL(session.account.server || '').host}` } catch { return '' } })()}</p>{error && <p role="alert">{error}</p>}</div></div><div className="settings-discovery-heading"><button type="button" disabled={leaving} onClick={() => void signOut()}>{leaving ? (zh ? '正在退出…' : 'Signing out…') : (zh ? '退出登录' : 'Sign out')}</button></div></div></div></section>
+  return <section><h2>{zh ? '账号' : 'Account'}</h2><div className="settings-card"><div className="settings-row"><div className="account-settings-identity"><Avatar account={session.account} size={40} /><div><strong>{session.account.name || (zh ? 'Google 账号' : 'Google account')}</strong><p className="account-settings-email">{session.account.account}</p><p>{zh ? '已登录 Milo Cloud' : 'Signed in to Milo Cloud'}</p>{error && <p role="alert">{error}</p>}</div></div><div className="settings-discovery-heading"><button type="button" disabled={leaving} onClick={() => void signOut()}>{leaving ? (zh ? '正在退出…' : 'Signing out…') : (zh ? '退出登录' : 'Sign out')}</button></div></div></div></section>
 }
 
 function InferenceSettings({ zh, runtimes }: { zh: boolean; runtimes: RuntimeController }) {
@@ -115,7 +115,7 @@ function InferenceSettings({ zh, runtimes }: { zh: boolean; runtimes: RuntimeCon
     : service.error ? service.error
     : service.configured ? [zh ? '已连接' : 'Connected', service.account, zh ? `${service.models.length} 个模型` : `${service.models.length} models`].filter(Boolean).join(' · ')
     : (zh ? '未连接' : 'Not connected')
-  return <section><h2>{zh ? '推理服务' : 'Inference service'}</h2><p>{zh ? '连接团队共用的 Milo 推理服务后，可以直接在模型里选择服务提供的模型开始对话。Agent 在推理服务器上运行，读写文件和执行命令仍在这台电脑上。不连接也能使用本机功能；连接时用 Google 登录还是填写令牌由推理服务决定。' : 'Connect the team’s shared Milo inference service to pick its models directly. The agent runs on its servers; reading files and running commands stay on this computer. Local features work without it; the service decides whether you sign in with Google or a token.'}</p><div className="settings-card"><div className="settings-row"><div><strong>Milo {zh ? '推理服务' : 'inference service'}</strong><p role={service.error ? 'alert' : undefined}>{status}</p></div><div className="settings-discovery-heading"><button type="button" onClick={() => setEditing(true)}>{service.configured ? (zh ? '修改' : 'Edit') : (zh ? '连接' : 'Connect')}</button></div></div></div>
+  return <section><h2>{'Milo Cloud'}</h2><p>{zh ? 'Milo Cloud 是 Milo 官方的云端服务，订阅后不用在本机装运行时，直接在模型里选择 Milo Cloud 的模型开始对话，按订阅使用、不按 token 计费。Agent 在云端服务器上运行，读写文件和执行命令仍在这台电脑上。不订阅也能使用本机功能。' : 'Milo Cloud is Milo’s own cloud service. With a subscription you can pick its models directly without installing a local runtime, billed by subscription rather than per token. The agent runs on its servers; reading files and running commands stay on this computer. Local features work without it.'}</p><div className="settings-card"><div className="settings-row"><div><strong>Milo Cloud</strong><p role={service.error ? 'alert' : undefined}>{status}</p></div><div className="settings-discovery-heading"><button type="button" onClick={() => setEditing(true)}>{service.configured ? (zh ? '修改' : 'Edit') : (zh ? '连接' : 'Connect')}</button></div></div></div>
     {editing && <InferenceServiceDialog zh={zh} close={() => setEditing(false)} saved={result => { setEditing(false); service.refresh(); if (result.default_model && preferServiceModel(result.default_model)) runtimes.choose(serviceRuntime) }} />}</section>
 }
 

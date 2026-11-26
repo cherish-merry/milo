@@ -29,7 +29,7 @@ async function openUsage(page: Page, width: number, configured: boolean) {
     if (url.pathname === '/api/settings/onboarding') return route.fulfill({ json: { completed_at: '2026-11-20T00:00:00Z', runtime: 'claude-code' } })
     if (url.pathname === '/api/inference/usage') {
       queries.push(url.search)
-      if (failNext) { failNext = false; return route.fulfill({ status: 502, json: { error: '连不上推理服务，请检查服务地址和网络' } }) }
+      if (failNext) { failNext = false; return route.fulfill({ status: 502, json: { error: '连不上 Milo Cloud，请检查服务地址和网络' } }) }
       return route.fulfill({ json: configured ? { configured: true, account: 'alice@example.com', usage: report(Number(url.searchParams.get('days'))) } : { configured: false } })
     }
     if (url.pathname === '/api/inference') return route.fulfill({ json: { url: '', has_token: false, managed: false } })
@@ -47,7 +47,7 @@ async function openUsage(page: Page, width: number, configured: boolean) {
 }
 
 for (const width of [1280, 390]) {
-  test(`用量页显示推理服务的用量 ${width}`, async ({ page }) => {
+  test(`用量页显示 Milo Cloud 的用量 ${width}`, async ({ page }) => {
     const { queries, failOnce } = await openUsage(page, width, true)
     await expect(page.getByRole('heading', { name: '用量', level: 1 })).toBeVisible()
     await expect(page.getByText('账号 alice@example.com')).toBeVisible()
@@ -84,7 +84,7 @@ for (const width of [1280, 390]) {
     // 读取失败时说明原因，可以重试。
     failOnce()
     await page.getByRole('radio', { name: '90 天' }).click()
-    await expect(page.getByRole('alert')).toContainText('连不上推理服务')
+    await expect(page.getByRole('alert')).toContainText('连不上 Milo Cloud')
     await page.getByRole('button', { name: '重试' }).click()
     await expect(page.getByRole('alert')).toHaveCount(0)
     await expect(page.locator('.usage-tile').first()).toBeVisible()
@@ -94,10 +94,10 @@ for (const width of [1280, 390]) {
   })
 }
 
-test('没连接推理服务时引导去连接', async ({ page }) => {
+test('没连接 Milo Cloud 时引导去连接', async ({ page }) => {
   await openUsage(page, 1280, false)
-  await expect(page.getByText('还没有连接 Milo 推理服务')).toBeVisible()
+  await expect(page.getByText('还没有连接 Milo Cloud')).toBeVisible()
   await page.getByRole('button', { name: '去连接' }).click()
   await expect(page.getByRole('heading', { name: '通用', level: 1 })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '推理服务' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Milo Cloud' })).toBeVisible()
 })

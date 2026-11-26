@@ -62,7 +62,7 @@ export type InboxController = ReturnType<typeof useInbox>
 
 // ---- 话题的数据：按来源任务把群聊里的记录、任务里的消息和收件箱归组 ----
 
-export type Who = { name: string; glyph: string; color?: string; owner?: boolean; you?: boolean }
+export type Who = { name: string; glyph: string; color?: string; image?: string; owner?: boolean; you?: boolean }
 // kind：you 你说的、owner 群主说的、member 成员答你的（这三种是消息），ask / permission / stopped 是 @你 等你做的。
 export type TopicReply = { key: string; at: number; since?: string; who: Who; kind: 'you' | 'owner' | 'member' | 'ask' | 'permission' | 'stopped' | 'done'; text?: string; to?: string; item?: InboxItem; event?: TaskEvent; taskId?: string; results?: TaskOutput[]; artifacts?: TaskArtifact[] }
 export type Topic = { id: string; title: string; root: TaskEvent; intro?: string; replies: TopicReply[]; pending: TopicReply[] }
@@ -76,7 +76,7 @@ export function buildTopics(events: TaskEvent[], items: InboxItem[], messages: R
   const you: Who = { name: ctx.zh ? '你' : 'You', glyph: ctx.zh ? '你' : 'Me', you: true }
   const member = (origin: { id: string; title: string }): Who => {
     const role = ctx.roles.find(item => item.id === origin.id)
-    return { name: role?.name || origin.title, glyph: role?.avatar.glyph || [...origin.title][0] || '?', color: role?.avatar.color }
+    return { name: role?.name || origin.title, glyph: role?.avatar.glyph || [...origin.title][0] || '?', color: role?.avatar.color, image: role?.avatar.image }
   }
   let intro = ''
   for (const event of events) {
@@ -146,7 +146,7 @@ export function pendingText(reply: TopicReply, zh: boolean) {
 function Faces({ replies }: { replies: TopicReply[] }) {
   const seen = new Map<string, Who>()
   for (const reply of replies) if (!seen.has(reply.who.name)) seen.set(reply.who.name, reply.who)
-  return <span className="team-stack is-xs" aria-hidden="true">{[...seen.values()].slice(0, 4).map(who => <RoleAvatar key={who.name} glyph={who.glyph} color={who.color} owner={who.owner} size="xs" />)}</span>
+  return <span className="team-stack is-xs" aria-hidden="true">{[...seen.values()].slice(0, 4).map(who => <RoleAvatar key={who.name} glyph={who.glyph} color={who.color} image={who.image} owner={who.owner} size="xs" />)}</span>
 }
 
 // 长消息折三行，点“展开全文”再看；超不超过三行由浏览器量（内容高度 > 可见高度）。
@@ -194,7 +194,7 @@ function ReplyRow({ reply, zh, inbox, replyInTopic, openTask, full, expand }: { 
   }
   const clickable = reply.kind === 'done' && !!expand
   return <div className={`team-reply is-${reply.kind}${item ? ' is-pending' : ''}${clickable ? ' is-clickable' : ''}`} data-reply={reply.key} role={clickable ? 'button' : undefined} tabIndex={clickable ? 0 : undefined} onClick={clickable ? expand : undefined} onKeyDown={clickable ? event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); expand!() } } : undefined}>
-    <RoleAvatar glyph={who.glyph} color={who.color} owner={who.owner} size="xs" />
+    <RoleAvatar glyph={who.glyph} color={who.color} image={who.image} owner={who.owner} size="xs" />
     <div className="team-reply-body"><b className="team-reply-who">{who.name}</b>{body}{extra}{error && <p className="composer-tab-error" role="alert">{error}</p>}</div>
     <time className="team-reply-age" dateTime={reply.since}>{full ? clock(reply.since) : ageText(reply.since, zh)}</time>
   </div>
@@ -245,7 +245,7 @@ export function MentionJump({ topics, zh, go }: { topics: Topic[]; zh: boolean; 
     <button type="button" className="team-jump-pill" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}><span className="team-mention is-you">@{zh ? '你' : 'you'}</span>{zh ? `${items.length} 条` : `${items.length}`}<ChevronUp size={14} aria-hidden="true" /></button>
     {open && <div className="team-jump-menu" role="dialog" aria-label={zh ? '@你 的清单' : 'Mentions'}>
       <h3>{zh ? `@你 · ${items.length} 条` : `@you · ${items.length}`}</h3>
-      {items.map(({ topic, reply }) => <button type="button" key={reply.key} className="team-jump-row" onClick={() => { setOpen(false); go(topic.id) }}><RoleAvatar glyph={reply.who.glyph} color={reply.who.color} owner={reply.who.owner} size="xs" /><span className="team-jump-text"><span>{pendingText(reply, zh)}</span><small>{zh ? `话题「${topic.title}」` : `Topic “${topic.title}”`}</small></span><small className="team-jump-age">{ageText(reply.since, zh)}</small></button>)}
+      {items.map(({ topic, reply }) => <button type="button" key={reply.key} className="team-jump-row" onClick={() => { setOpen(false); go(topic.id) }}><RoleAvatar glyph={reply.who.glyph} color={reply.who.color} image={reply.who.image} owner={reply.who.owner} size="xs" /><span className="team-jump-text"><span>{pendingText(reply, zh)}</span><small>{zh ? `话题「${topic.title}」` : `Topic “${topic.title}”`}</small></span><small className="team-jump-age">{ageText(reply.since, zh)}</small></button>)}
       <p className="team-muted">{zh ? '答过的自动从清单里消失；按时间从旧到新。' : 'Answered items leave the list; oldest first.'}</p>
     </div>}
   </div>

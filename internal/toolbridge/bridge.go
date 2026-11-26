@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/milo-dev/milo/internal/executor"
 )
@@ -34,7 +35,15 @@ type Session struct {
 type ServerDir struct {
 	Dir    string
 	Policy executor.PathPolicy
+	// MaxBytes、MaxFiles 是目录里文件的总大小和个数上限（0 为不限）：写满后拒绝新的写入，免得把服务器磁盘写满。
+	MaxBytes int64
+	MaxFiles int
+	// rejected 是被拒绝的操作次数（越界、超出配额、执行命令），用于风控记录。
+	rejected atomic.Int64
 }
+
+// Rejected 返回被拒绝的操作次数。
+func (d *ServerDir) Rejected() int64 { return d.rejected.Load() }
 
 // NewServerDir 开放推理服务器上的 dir，目录不存在时创建。
 func NewServerDir(dir string) (*ServerDir, error) {

@@ -121,3 +121,7 @@
   .welcome-stage.has-card{padding:16px 16px 200px}
   .welcome-stage.has-guide{padding:0 16px 16px}
 }
+/* 运行时行用官方标志：底座自带底色，外层不再铺灰底 */
+.onboarding-row-icon.is-brand{background:none}
+.onboarding-row-icon.is-brand>*{width:100% !important;height:100% !important}
+.onboarding-row-icon.is-brand .runtime-icon>svg{width:62%;height:62%}
