@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 [-Arch x64|arm64] [-SkipFrontend]
 # 可选环境变量（与 package-mac.sh 相同）：
 #   MILO_OUT_DIR           输出目录，默认 build/
-#   MILO_SERVER_URL        默认的团队推理服务地址，连接推理服务时预先填好；是否需要登录由服务端决定
+#   MILO_SERVER_URL        内置的推理服务入口，界面不显示也不能改；是否需要登录由服务端决定
 #   MILO_UPDATE_URL / MILO_UPDATER_PUBKEY / TAURI_SIGNING_PRIVATE_KEY(_PATH) / MILO_RELEASE_NOTES
 #                          自动更新，含义同 package-mac.sh；客户端从 <目录>/windows-<arch>.json 查询新版本
 # 飞书应用的 App ID / App Secret 是用户自己的本地数据，不打进安装包。

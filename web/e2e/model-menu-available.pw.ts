@@ -23,7 +23,7 @@ for (const width of [1440, 390]) test(`模型菜单只列可用的运行时，�
     if (path === '/api/settings/onboarding') return route.fulfill({ json: { completed_at: '2026-11-20T08:12:00Z', runtime: 'claude-code' } })
     if (path === '/api/inference') return route.fulfill({ json: { url: 'http://127.0.0.1:8800', has_token: true } })
     // 推理服务登录过期：目录接口 401。
-    if (path === '/api/inference/models') return route.fulfill({ status: 401, json: { error: '登录已过期，请重新登录推理服务' } })
+    if (path === '/api/inference/models') return route.fulfill({ status: 401, json: { error: '登录已过期，请重新登录 Milo Cloud' } })
     if (path === '/api/model-settings') return route.fulfill({ json: { runtimes: [] } })
     if (path === '/api/model-settings/claude-code/models') return route.fulfill({ json: catalog('default', 'Default (recommended)') })
     if (path === '/api/model-settings/codex/models') return route.fulfill({ json: catalog('gpt-5.6', 'GPT-5.6') })
@@ -40,14 +40,13 @@ for (const width of [1440, 390]) test(`模型菜单只列可用的运行时，�
   const menu = page.locator('.model-catalog')
   // 打开时停在当前运行时的模型列表；返回第一级只看到三个可用的本机运行时。
   await expect(menu.getByRole('button', { name: 'Default (recommended)', exact: true })).toBeVisible()
-  await menu.getByRole('button', { name: '返回运行时列表' }).click()
-  const rows = menu.locator('.model-runtime-row')
+  const rows = menu.locator('.model-rail-button')
   await expect(rows).toHaveCount(3)
   await expect(menu.getByRole('button', { name: 'Claude Code（本机）' })).toBeVisible()
   await expect(menu.getByRole('button', { name: 'Codex（本机）' })).toBeVisible()
   await expect(menu.getByRole('button', { name: 'DeepSeek（本机）' })).toBeVisible()
   await expect(menu.getByRole('button', { name: 'Grok（本机）' })).toHaveCount(0)
-  await expect(menu.getByRole('button', { name: 'Milo 推理服务', exact: true })).toHaveCount(0)
+  await expect(menu.getByRole('button', { name: 'Milo Cloud', exact: true })).toHaveCount(0)
   // 菜单里不出现任何警告、登录或安装按钮。
   await expect(menu.locator('.model-row-warning, .model-row-action')).toHaveCount(0)
   await expect(menu).not.toContainText('登录已过期')
@@ -62,7 +61,7 @@ for (const width of [1440, 390]) test(`模型菜单只列可用的运行时，�
   expect(grokCatalog).toEqual([])
 
   // 底部只有一个入口：管理运行时 → 设置 → 通用 → 运行时，这里列出全部，包括没装的和登录过期的。
-  const footer = menu.locator('.model-catalog-footer button')
+  const footer = menu.locator('.model-catalog-footer > button')
   await expect(footer).toHaveCount(1)
   await footer.click()
   await expect(menu).toHaveCount(0)
@@ -70,6 +69,6 @@ for (const width of [1440, 390]) test(`模型菜单只列可用的运行时，�
   await expect(card.getByRole('heading', { name: '运行时' })).toBeInViewport()
   await expect(card).toContainText('Grok')
   await expect(card).toContainText('PATH 里没有 grok 命令，所以检测不到')
-  await expect(card).toContainText('Milo 推理服务')
+  await expect(card).toContainText('Milo Cloud')
   await page.screenshot({ path: info.outputPath(`settings-${width}.png`) })
 })

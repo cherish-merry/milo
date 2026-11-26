@@ -91,6 +91,8 @@ func TestGatewayModelRunner(t *testing.T) {
 	if _, _, err := gatewayModelRunner(ModelGateway{}, "flash", nil, nil); err == nil {
 		t.Fatal("missing gateway should fail")
 	}
+	t.Setenv("MILO_SERVER_SECRET_FOR_TEST", "do-not-leak")
+	t.Setenv("LC_ALL", "C.UTF-8")
 	recorder := &recordingRunner{}
 	tools := &ProxiedTools{MemoryDir: "/data/users/alice/memory/ws-1234"}
 	runner, cleanup, err := gatewayModelRunner(ModelGateway{URL: "http://gateway:8790", Token: "server-token", ContextWindow: 128000}, "flash", tools.settings(), recorder)
@@ -107,7 +109,7 @@ func TestGatewayModelRunner(t *testing.T) {
 		}
 	}
 	// 推理服务器上：技能里的动态命令不执行，自动记忆读同步来的副本。
-	if recorder.settings["disableSkillShellExecution"] != true || recorder.settings["autoMemoryDirectory"] != "/data/users/alice/memory/ws-1234" {
+	if recorder.settings["disableSkillShellExecution"] != true || recorder.settings["disableAllHooks"] != true || recorder.settings["autoMemoryDirectory"] != "/data/users/alice/memory/ws-1234" {
 		t.Fatalf("settings = %v", recorder.settings)
 	}
 	if _, present := env["ANTHROPIC_API_KEY"]; present {
@@ -121,6 +123,10 @@ func TestGatewayModelRunner(t *testing.T) {
 	joined := strings.Join(recorder.env, "\n")
 	if !strings.Contains(joined, "ANTHROPIC_AUTH_TOKEN=server-token") || strings.Contains(joined, "ANTHROPIC_API_KEY=") {
 		t.Fatalf("process env should carry the gateway token and drop API keys:\n%s", joined)
+	}
+	// 服务器进程环境里的其他变量不带给 Claude Code，运行必需的（PATH、语言区域）保留。
+	if strings.Contains(joined, "do-not-leak") || !strings.Contains(joined, "LC_ALL=C.UTF-8") || !strings.Contains(joined, "PATH=") {
+		t.Fatalf("process env should keep only what Claude Code needs:\n%s", joined)
 	}
 	settingsPath := recorder.args[1]
 	cleanup()

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Folder, LockKeyhole, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, LockKeyhole, Plus, Search, X } from 'lucide-react'
+import { FolderIcon as Folder } from '../ui/MiloIcons'
 import { request } from '../api'
 import { pathExample } from '../platform'
 import './workspace-picker.css'

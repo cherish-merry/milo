@@ -65,9 +65,9 @@ func CheckRuntimeModel(runtime, model string) error {
 	_, service := ServiceModelID(model)
 	switch {
 	case runtime == ServiceRuntime && !service:
-		return errors.New("这个任务在推理服务器上运行，只能使用推理服务的模型；本机模型需要新建任务使用")
+		return errors.New("这个任务在云端服务器上运行，只能使用 Milo Cloud 的模型；本机模型需要新建任务使用")
 	case runtime != ServiceRuntime && service:
-		return errors.New("这个任务在本机运行，推理服务的模型需要新建任务使用")
+		return errors.New("这个任务在本机运行，Milo Cloud 的模型需要新建任务使用")
 	}
 	return nil
 }
@@ -85,7 +85,7 @@ func ServiceModelID(model string) (string, bool) {
 	return id, ok && id != ""
 }
 
-var ErrInferenceServiceUnset = errors.New("还没有连接 Milo 推理服务：请在设置里用 Google 登录或填写令牌")
+var ErrInferenceServiceUnset = errors.New("还没有连接 Milo Cloud：请在设置里用 Google 登录或填写令牌")
 
 type inferenceServiceDisk struct {
 	URL            string `json:"url"`
@@ -168,7 +168,7 @@ func (s ModelSettingsStore) SaveInferenceService(input InferenceServiceUpdate) (
 		return InferenceService{}, settingsValidation("service URL changed; enter the token again")
 	}
 	if input.URL != "" && token == "" {
-		return InferenceService{}, settingsValidation("the inference service requires a token")
+		return InferenceService{}, settingsValidation("Milo Cloud requires a token")
 	}
 	disk := inferenceServiceDisk{URL: input.URL, Secret: token}
 	// 沿用原令牌时账号不变；换成填写的令牌后不再是 Google 登录。
@@ -181,7 +181,7 @@ func (s ModelSettingsStore) SaveInferenceService(input InferenceServiceUpdate) (
 // SaveInferenceLogin 保存 Google 登录换来的令牌和账号资料。
 func (s ModelSettingsStore) SaveInferenceLogin(serviceURL, token string, account ServiceAccount) (InferenceService, error) {
 	if !ValidInferenceServiceURL(serviceURL) || token == "" || !validServiceSecret(token) || !account.valid() {
-		return InferenceService{}, settingsValidation("invalid inference service login")
+		return InferenceService{}, settingsValidation("invalid Milo Cloud login")
 	}
 	dir, unlock, err := s.lockInferenceService()
 	if err != nil {
@@ -195,7 +195,7 @@ func (s ModelSettingsStore) SaveInferenceLogin(serviceURL, token string, account
 // 只在保存的令牌还是 token 时更新：期间退出或换了账号就不动。
 func (s ModelSettingsStore) SaveInferenceAccount(token string, account ServiceAccount) error {
 	if !account.valid() {
-		return settingsValidation("invalid inference service account")
+		return settingsValidation("invalid Milo Cloud account")
 	}
 	dir, unlock, err := s.lockInferenceService()
 	if err != nil {
@@ -305,14 +305,14 @@ func FetchServiceCatalog(ctx context.Context, service InferenceService, fresh bo
 	request.Header.Set("Authorization", "Bearer "+service.Token)
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return ServiceCatalog{}, errors.New("连不上推理服务，请检查服务地址和网络")
+		return ServiceCatalog{}, errors.New("暂时连不上 Milo Cloud，请检查网络后重试")
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {
-		return ServiceCatalog{}, errors.New("推理服务拒绝了令牌（登录可能已过期），请在设置里重新登录或填写令牌")
+		return ServiceCatalog{}, errors.New("Milo Cloud 拒绝了令牌（登录可能已过期），请在设置里重新登录或填写令牌")
 	}
 	if response.StatusCode != http.StatusOK {
-		return ServiceCatalog{}, fmt.Errorf("推理服务返回 %d", response.StatusCode)
+		return ServiceCatalog{}, fmt.Errorf("Milo Cloud 返回 %d", response.StatusCode)
 	}
 	var raw struct {
 		Models []struct {
@@ -326,7 +326,7 @@ func FetchServiceCatalog(ctx context.Context, service InferenceService, fresh bo
 		DefaultModel string `json:"default_model"`
 	}
 	if err = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&raw); err != nil {
-		return ServiceCatalog{}, errors.New("推理服务返回的模型目录无法解析")
+		return ServiceCatalog{}, errors.New("Milo Cloud 返回的模型目录无法解析")
 	}
 	catalog := ServiceCatalog{Models: []ServiceModel{}}
 	for _, item := range raw.Models {
@@ -378,7 +378,7 @@ func gatewayModelRunner(gateway ModelGateway, model string, extra map[string]any
 		runner = OSProcessRunner{}
 	}
 	if gateway.URL == "" || gateway.Token == "" {
-		return nil, nil, errors.New("推理服务器没有配置模型网关")
+		return nil, nil, errors.New("云端服务器没有配置模型网关")
 	}
 	env := modelProcessEnvironment{
 		"ANTHROPIC_BASE_URL":   gateway.URL,
@@ -407,6 +407,13 @@ func gatewayModelRunner(gateway ModelGateway, model string, extra map[string]any
 	for _, key := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
 		env[key] = ""
 	}
+	// 推理服务器上的 Claude Code 只拿到运行必需的环境变量：服务器进程环境里的其他东西（部署时注入的配置、密钥）一律不带过去。
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		if _, set := env[key]; !set && !gatewayProcessKeeps(key) {
+			env[key] = ""
+		}
+	}
 	dir, err := os.MkdirTemp("", "milo-gateway-")
 	if err != nil {
 		return nil, nil, err
@@ -417,4 +424,15 @@ func gatewayModelRunner(gateway ModelGateway, model string, extra map[string]any
 		return nil, nil, err
 	}
 	return modelConfiguredRunner{runner: runner, env: env, prefix: []string{"--settings", filepath.Join(dir, "settings.json")}, secret: gateway.Token}, cleanup, nil
+}
+
+// gatewayProcessKeeps 是推理服务器上的 Claude Code 保留的环境变量：运行时、语言区域、临时目录、证书和代理。
+func gatewayProcessKeeps(key string) bool {
+	switch key {
+	case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TZ", "TMPDIR", "TMP", "TEMP",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+		"CLAUDE_CODE_PROMPT_CACHE_TTL", "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ComSpec", "PATHEXT":
+		return true
+	}
+	return strings.HasPrefix(key, "LC_") || strings.HasPrefix(key, "XDG_")
 }

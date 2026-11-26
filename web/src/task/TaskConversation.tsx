@@ -16,14 +16,14 @@ import { describePermission } from './permissionText'
 import { taskAPI, type PermissionDecision } from './api'
 import { fallbackName } from './ModelSelector'
 import { permissionConversation } from './permissionConversation'
-import { ArrowRight, Bell, CalendarClock, ChevronRight, Info, ListChecks } from 'lucide-react'
+import { ArrowRight, CalendarClock, ChevronRight, Info, ListChecks } from 'lucide-react'
 import { RoleAvatar, Speaker } from './TeamViews'
-import { useNotificationPrompt } from './attention'
+import { MiloMark } from '../ui/BrandIcons'
 
 export type ConversationActions = { approve?: () => void; resume?: () => void; setCheck?: (id: string, status: string) => void; startNewTask?: () => void; dismissNewTask?: () => void; applySnapshot?: (snapshot: TaskSnapshot) => void }
 
 // 群里的对话多带的东西：替任务说话的是谁、任务卡怎么画、角色表、打 @ 的候选。
-export type ConversationTeam = { owner: { name: string; glyph: string; color?: string }; groupOwner?: { name: string; glyph: string; color?: string }; card: (id: string, title: string, topic?: { inTopic: boolean; onMain: () => void; expanded: boolean }) => React.ReactNode; roles: import('./team').Role[]; mentions?: MentionItem[] }
+export type ConversationTeam = { owner: { name: string; glyph: string; color?: string; image?: string }; groupOwner?: { name: string; glyph: string; color?: string; image?: string }; card: (id: string, title: string, topic?: { inTopic: boolean; onMain: () => void; expanded: boolean }) => React.ReactNode; roles: import('./team').Role[]; mentions?: MentionItem[] }
 
 // 输入框的去向：回复某个任务（话送进那个任务的群主）或 @ 某个成员（话送进它正在跑的子任务）。
 type Target = { id: string; kind: 'task' | 'member'; name: string; glyph?: string; color?: string }
@@ -50,13 +50,13 @@ function runtimeSwitchLabel(event: TaskEvent, zh: boolean) {
 const teamOrigins = ['member', 'task', 'owner', 'review']
 // 群主和成员之间的话按对话显示（用户 11-21：不要做成“看交代”的形式）：成员页里群主的说明和中途的话是群主说的，
 // 群主页里成员的交代是成员说的；谁说的带头像，长的折三行“展开全文”。早期“任务做好了”的转达仍收成一行。
-function TeamMessage({ event, zh, roles, groupOwner, openTask }: { event: TaskEvent; zh: boolean; openTask?: (id: string) => void; roles?: import('./team').Role[]; groupOwner?: { name: string; glyph: string; color?: string } }) {
+function TeamMessage({ event, zh, roles, groupOwner, openTask }: { event: TaskEvent; zh: boolean; openTask?: (id: string) => void; roles?: import('./team').Role[]; groupOwner?: { name: string; glyph: string; color?: string; image?: string } }) {
   const origin = event.origin!
   const role = origin.kind === 'member' ? roles?.find(item => item.id === origin.id) : undefined
   const text = (event.text || '').replace(/^群主交给你的说明：\s*/, '').replace(/^【成员交代】/, '')
   if (origin.kind === 'task') return <details className="team-report"><summary><b>{zh ? `任务「${origin.title}」做好了` : `Task “${origin.title}” is done`}</b><em>{zh ? '看交代' : 'Details'}<ChevronRight size={13} aria-hidden="true" /></em></summary><p>{event.text}</p></details>
   const who = origin.kind === 'member'
-    ? { name: role?.name || origin.title, glyph: role?.avatar.glyph || [...origin.title][0] || '?', color: role?.avatar.color }
+    ? { name: role?.name || origin.title, glyph: role?.avatar.glyph || [...origin.title][0] || '?', color: role?.avatar.color, image: role?.avatar.image }
     : groupOwner || { name: zh ? '群主' : 'Owner', glyph: zh ? '主' : 'O', color: undefined }
   // 成员交回的交代（Milo 拼给群主看的）：用户默认只看一行“C 交回了「哪一项」”，点开才看它自己的话；各项结果、中途的话、子任务 id 都不摊开
   // （用户 11-21：太长了，实际用户不会看；信息量太大、内部细节直接透传）。
@@ -72,15 +72,15 @@ function TeamMessage({ event, zh, roles, groupOwner, openTask }: { event: TaskEv
   }
   // 群主的验收意见（origin review）：通过的只是记一笔，带“验收”标签；要改的会把成员叫起来接着做。
   const tag = origin.kind === 'review' ? (zh ? '验收' : 'Review') : undefined
-  return <article className="assistant-message team-message"><div className="assistant-body"><Speaker glyph={who.glyph} color={who.color} owner={!who.color} name={who.name} tag={tag} /><div className="team-message-text"><MessageText text={text} zh={zh} /></div></div></article>
+  return <article className="assistant-message team-message"><div className="assistant-body"><Speaker glyph={who.glyph} color={who.color} image={who.image} owner={!who.color} name={who.name} tag={tag} /><div className="team-message-text"><MessageText text={text} zh={zh} /></div></div></article>
 }
 
 // 父任务页里群主怎么指挥成员（Milo 记的 coordination 事件）：派给谁、交代了什么；中途对它说了什么；验收通过还是要改。
 // 用户关心的 B（群主指导各角色的过程）就是这几行，点“看过程”进成员自己的页面看 C。
-function CoordinationRow({ event, zh, roles, groupOwner, openTask }: { event: TaskEvent; zh: boolean; roles?: import('./team').Role[]; groupOwner?: { name: string; glyph: string; color?: string }; openTask?: (id: string) => void }) {
+function CoordinationRow({ event, zh, roles, groupOwner, openTask }: { event: TaskEvent; zh: boolean; roles?: import('./team').Role[]; groupOwner?: { name: string; glyph: string; color?: string; image?: string }; openTask?: (id: string) => void }) {
   const origin = event.origin!
   const role = roles?.find(item => item.id === origin.id)
-  const member = { name: role?.name || origin.title, glyph: role?.avatar.glyph || [...(origin.title || '?')][0] || '?', color: role?.avatar.color }
+  const member = { name: role?.name || origin.title, glyph: role?.avatar.glyph || [...(origin.title || '?')][0] || '?', color: role?.avatar.color, image: role?.avatar.image }
   const owner = groupOwner || { name: zh ? '群主' : 'Owner', glyph: zh ? '主' : 'O', color: undefined }
   const lines = (event.text || '').split('\n')
   const item = origin.kind === 'delegate' ? /^「(.+)」$/.exec(lines[0] || '')?.[1] : undefined
@@ -90,7 +90,7 @@ function CoordinationRow({ event, zh, roles, groupOwner, openTask }: { event: Ta
   // 一行一件事：“G 派给 C「…」”“G 对 C 说”“G 验收 C 通过”；交代原文、说的话、验收意见都折着，点开才看（用户 11-21：内部细节不要直接透传）。
   const verb = origin.kind === 'delegate' ? (zh ? '派给' : 'assigned to') : origin.kind === 'review' ? (zh ? '验收' : 'reviewed') : (zh ? '对' : 'to')
   const head = <>
-    <RoleAvatar glyph={owner.glyph} color={owner.color} owner={!owner.color} size="xs" /><b>{owner.name}</b><span className="team-coordination-verb">{verb}</span><RoleAvatar glyph={member.glyph} color={member.color} size="xs" /><b>{member.name}</b>
+    <RoleAvatar glyph={owner.glyph} color={owner.color} image={owner.image} owner={!owner.color} size="xs" /><b>{owner.name}</b><span className="team-coordination-verb">{verb}</span><RoleAvatar glyph={member.glyph} color={member.color} image={member.image} size="xs" /><b>{member.name}</b>
     {origin.kind === 'message' && <span className="team-coordination-verb">{zh ? '说' : ''}</span>}{item && <small>「{item}」</small>}
     {origin.kind === 'review' && <em className={passed ? 'is-pass' : 'is-wait'}>{passed ? (zh ? '通过' : 'passed') : (zh ? '要改' : 'revise')}</em>}
   </>
@@ -98,14 +98,14 @@ function CoordinationRow({ event, zh, roles, groupOwner, openTask }: { event: Ta
 }
 
 // 父任务页上的一行：默认只有头部（谁对谁做了什么），点头部展开正文；preview 为真时头部后面带正文的前一句。
-function FoldRow({ who, label, item, head, className, body, preview, zh, link }: { who?: { name: string; glyph: string; color?: string }; label?: string; item?: string; head?: React.ReactNode; className?: string; body: string; preview?: boolean; zh: boolean; link?: { text: string; go: () => void } }) {
+function FoldRow({ who, label, item, head, className, body, preview, zh, link }: { who?: { name: string; glyph: string; color?: string; image?: string }; label?: string; item?: string; head?: React.ReactNode; className?: string; body: string; preview?: boolean; zh: boolean; link?: { text: string; go: () => void } }) {
   const [open, setOpen] = useState(false)
   // 第一句：到第一个句末标点（含）或第一个换行为止。不用后行断言：macOS 12 / 13 早期的 WebKit 不认，整个脚本会解析失败。
   const first = body.match(/^[^\n。！？!?；;]*[。！？!?；;]?/)?.[0]?.trim() || ''
   const hint = preview && !open && first ? (first.length > 48 ? `${first.slice(0, 47)}…` : first) : ''
   return <article className={`assistant-message team-message team-fold${open ? ' is-open' : ''}${className ? ` ${className}` : ''}`}><div className="assistant-body">
     <p className="team-speaker team-fold-head" role={body ? 'button' : undefined} tabIndex={body ? 0 : undefined} aria-expanded={body ? open : undefined} onClick={() => body && setOpen(!open)} onKeyDown={event => { if (body && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setOpen(!open) } }}>
-      {head ?? <><RoleAvatar glyph={who!.glyph} color={who!.color} size="xs" /><b>{who!.name}</b>{label && <span className="team-coordination-verb">{label}</span>}{item && <small>「{item}」</small>}</>}
+      {head ?? <><RoleAvatar glyph={who!.glyph} color={who!.color} image={who!.image} size="xs" /><b>{who!.name}</b>{label && <span className="team-coordination-verb">{label}</span>}{item && <small>「{item}」</small>}</>}
       {hint && <span className="team-fold-hint">{hint}</span>}
       {body && <ChevronRight size={13} aria-hidden="true" className="team-fold-chevron" />}
     </p>
@@ -125,7 +125,7 @@ function RelayMessage({ event, zh, openTask, roles }: { event: TaskEvent; zh: bo
   const origin = event.origin!
   const role = origin.kind === 'member' ? roles?.find(item => item.id === origin.id) : undefined
   const label = origin.kind === 'member'
-    ? <><RoleAvatar glyph={role?.avatar.glyph || [...origin.title][0] || '?'} color={role?.avatar.color} size="xs" />@{role?.name || origin.title}</>
+    ? <><RoleAvatar glyph={role?.avatar.glyph || [...origin.title][0] || '?'} color={role?.avatar.color} image={role?.avatar.image} size="xs" />@{role?.name || origin.title}</>
     : <>{zh ? `回复任务「${origin.title}」` : `To task “${origin.title}”`}</>
   return <div className="user-message is-relay"><div>{origin.kind === 'task' && openTask ? <button type="button" className="team-relay-to" onClick={() => openTask(origin.id)}>{label}</button> : <span className="team-relay-to">{label}</span>}{answerText(event.text || '')}</div></div>
 }
@@ -279,7 +279,7 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
   const openLocal = task ? (path: string) => taskAPI.openPath(task.id, path, zh ? 'zh-CN' : 'en') : null
   // 已登记的产出只在成果区给入口，对话正文里指向它的链接显示成文字。
   const registered = task ? registeredOutputMatcher(task.outputs, task.workspace?.path) : null
-  return <MarkdownLinkContext.Provider value={openLocal}><RegisteredOutputContext.Provider value={registered}><section className="chat task-chat" aria-label={zh ? '任务对话' : 'Task conversation'}>
+  return <MarkdownLinkContext.Provider value={openLocal}><RegisteredOutputContext.Provider value={registered}><section className={`chat task-chat${!task && !team ? ' is-home' : ''}`} aria-label={zh ? '任务对话' : 'Task conversation'}>
     {task ? <div className="message-list" ref={messages} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120 }}>
       {rows.map((event, index) => {
         if (!Array.isArray(event) && event.kind === 'failed' && permissionBlocked && permissionEvents.some(item => item.seq === event.seq) && /^(工具授权被运行时拒绝|这一步未获运行时许可)/.test(event.text || '')) return null
@@ -287,7 +287,7 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
           // 群聊只放对话：群主的执行过程不展示，正在做时只有一行“在处理”。
           if (hideProcess) return null
           const next = rows[index + 1]
-          return <TaskActivity key={event[0].seq} events={event} taskID={task.id} cwd={task.workspace?.path} who={team ? <span className="activity-who"><RoleAvatar glyph={team.owner.glyph} color={team.owner.color} owner={!team.owner.color} size="xs" />{team.owner.name}</span> : undefined} finalText={next && !Array.isArray(next) && next.kind === 'proposal' ? next.text : undefined} active={active && index === rows.length - 1 && !task.events.some(item => item.seq > event[event.length - 1].seq && ['failed', 'completed', 'stopped', 'cancelled', 'paused'].includes(item.kind))} completedAt={task.events.find(item => item.seq > event[event.length - 1].seq && ['proposal', 'failed', 'completed', 'stopped', 'cancelled', 'paused', 'user', 'started'].includes(item.kind))?.time} />
+          return <TaskActivity key={event[0].seq} events={event} taskID={task.id} cwd={task.workspace?.path} who={team ? <span className="activity-who"><RoleAvatar glyph={team.owner.glyph} color={team.owner.color} image={team.owner.image} owner={!team.owner.color} size="xs" />{team.owner.name}</span> : undefined} finalText={next && !Array.isArray(next) && next.kind === 'proposal' ? next.text : undefined} active={active && index === rows.length - 1 && !task.events.some(item => item.seq > event[event.length - 1].seq && ['failed', 'completed', 'stopped', 'cancelled', 'paused'].includes(item.kind))} completedAt={task.events.find(item => item.seq > event[event.length - 1].seq && ['proposal', 'failed', 'completed', 'stopped', 'cancelled', 'paused', 'user', 'started'].includes(item.kind))?.time} />
         }
         if (event.kind === 'queued') return <div className="task-step-divider task-run-queued" key={event.seq} role="note"><b>{event.text}</b></div>
         // Agent 请求的定时检查已创建：点击打开那条自动化，可以查看或停用。
@@ -320,29 +320,17 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
         if (!event.text) return null
         // Agent 的回复原样展示，不按关键词整条替换：讨论登录本身的回复也会命中关键词，替换后就和原话对不上。
         const text = event.kind === 'failed' && /tool evidence|tool_use IDs/.test(event.text) ? (zh ? '执行进度未能核验，已有产物已保留。请先检查结果，需要继续时在对话中说明。' : 'Execution progress could not be verified. Existing results were retained. Review them before continuing.') : activitySummary(event.text, false)
-        return <article className="assistant-message" key={event.seq}><div className="assistant-body">{team && event.kind === 'proposal' && <Speaker glyph={team.owner.glyph} color={team.owner.color} owner={!team.owner.color} name={team.owner.name} />}<MarkdownContent>{text}</MarkdownContent>{event.kind === 'failed' && /tool evidence|tool_use IDs/.test(event.text) && <details><summary>{zh ? '诊断详情' : 'Diagnostic details'}</summary><pre>{task.events.filter(e => e.kind === 'verification_diagnostic' && e.seq < event.seq).at(-1)?.text || event.text}</pre></details>}</div></article>
+        return <article className="assistant-message" key={event.seq}><div className="assistant-body">{team && event.kind === 'proposal' && <Speaker glyph={team.owner.glyph} color={team.owner.color} image={team.owner.image} owner={!team.owner.color} name={team.owner.name} />}<MarkdownContent>{text}</MarkdownContent>{event.kind === 'failed' && /tool evidence|tool_use IDs/.test(event.text) && <details><summary>{zh ? '诊断详情' : 'Diagnostic details'}</summary><pre>{task.events.filter(e => e.kind === 'verification_diagnostic' && e.seq < event.seq).at(-1)?.text || event.text}</pre></details>}</div></article>
       })}
       {/* 成员需要你时以自己的身份说一句，标明在哪个任务里；回答在输入框上的标签页。 */}
       {inbox.pending.filter(item => item.kind === 'question' && item.question && !(chat && topics?.byId.has(item.parent_id))).map(item => <article className="assistant-message team-member-ask" key={inbox.key(item)}><div className="assistant-body"><Speaker glyph={item.glyph || [...(item.name || '?')][0] || '?'} color={item.color} owner={!item.color} name={item.name || ''} note={chat ? (zh ? `在任务「${item.parent_name}」` : `in “${item.parent_name}”`) : undefined} tag={zh ? '等你' : 'Needs you'} /><p>{item.question!.questions[0]?.question}</p></div></article>)}
       {(queued || []).map((message, index) => message.origin?.kind === 'system' ? <SystemMessage key={`queued-${index}`} title={message.origin.title} text={message.text} zh={zh} /> : <div className="user-message task-queued-message" key={`queued-${index}`}><div>{message.text}<MessageAttachments files={message.files} zh={zh} /><small>{zh ? '这一轮结束后转达' : 'Sent when this turn ends'}</small></div></div>)}
       {permissionBlocked && <article className="assistant-message"><div className="assistant-body">{denials.map(event => <p key={event.seq}>{permissionConversation(event, permissionEvents, zh)}</p>)}</div></article>}
       {active && !liveActivity && !topicBusy && <div className="thinking" role="status"><span>{hideProcess && team ? <ChatBusyLine task={task} owner={team.owner.name} zh={zh} /> : (zh ? '正在开始' : 'Starting')}</span><i /><i /><i /></div>}
-    </div> : <div className={`welcome-stage${onboarding?.card ? ' has-card' : onboarding?.guide ? ' has-guide' : ''}`}><div className="welcome"><h1>{zh ? '你想完成什么？' : 'What would you like to accomplish?'}</h1><p>{zh ? '直接说目标。小事直接答，大事列成清单逐项交付，每一项都能自己验收。' : 'Start with a goal. Small things get a direct answer; bigger ones become a checklist you can verify, delivered one item at a time.'}</p></div>{onboarding?.card ?? onboarding?.guide}</div>}
+    </div> : <div className={`welcome-stage${task ? '' : ' is-home'}${onboarding?.card ? ' has-card' : onboarding?.guide ? ' has-guide' : ''}`}><div className="welcome">{!task && <div className="welcome-mark"><MiloMark size={56} /></div>}{!task && <span className="welcome-hello">{greeting(zh)}</span>}<h1>{zh ? '你想完成什么？' : 'What would you like to accomplish?'}</h1><p>{zh ? '说出你要的结果，Milo 会拆成一项项能看、能试的交付。' : 'Describe the result you want; Milo breaks it into deliverables you can see and try.'}</p></div>{onboarding?.card ?? onboarding?.guide}</div>}
     {chat && topics && <MentionJump topics={[...topics.byId.values()]} zh={zh} go={id => setFocus({ id, nonce: Date.now() })} />}
-    <ComposerArea error={error || relayError} hideAction={active || busy}>{!task && onboarding?.notice}{team && <NotificationPrompt zh={zh} />}<ChatComposer conversationId={`task:${task?.id || 'new'}`} runtimeControl={runtimeControl} modelControl={modelControl} workspaceControl={workspaceControl} permissionControl={permissionControl} connectorControl={connectorControl} contextControl={contextControl} tabs={strip} tabPanel={panel} placeholder={!task && onboarding?.blocked ? (zh ? '接上运行时后就能发消息' : 'Connect a runtime to start messaging') : placeholder} target={target ? { id: `${target.kind}:${target.id}`, label: targetLabel, clear: () => { setTarget(undefined); setRelayError('') } } : undefined} mentions={mentions} send={submit} streaming={(active || busy) && !target} queueWhileStreaming={active && !!task} blocked={!task && !!onboarding?.blocked} stop={stop} /></ComposerArea>
+    <ComposerArea error={error || relayError} hideAction={active || busy}>{!task && onboarding?.notice}<ChatComposer conversationId={`task:${task?.id || 'new'}`} runtimeControl={runtimeControl} modelControl={modelControl} workspaceControl={workspaceControl} permissionControl={permissionControl} connectorControl={connectorControl} contextControl={contextControl} tabs={strip} tabPanel={panel} placeholder={!task && onboarding?.blocked ? (zh ? '接上运行时后就能发消息' : 'Connect a runtime to start messaging') : placeholder} target={target ? { id: `${target.kind}:${target.id}`, label: targetLabel, clear: () => { setTarget(undefined); setRelayError('') } } : undefined} mentions={mentions} send={submit} streaming={(active || busy) && !target} queueWhileStreaming={active && !!task} blocked={!task && !!onboarding?.blocked} stop={stop} /></ComposerArea>
   </section></RegisteredOutputContext.Provider></MarkdownLinkContext.Provider>
-}
-
-// 群聊里的系统通知说明条：先讲清楚用途，点「开启」才让浏览器弹授权框。
-function NotificationPrompt({ zh }: { zh: boolean }) {
-  const prompt = useNotificationPrompt()
-  if (!prompt.show) return null
-  return <section className="flow-update-notice notification-prompt" aria-label={zh ? '开启系统通知' : 'Turn on notifications'}>
-    <Bell size={14} aria-hidden="true" />
-    <div><b>{zh ? '开启系统通知？' : 'Turn on notifications?'}</b><span>{zh ? '群里有人等你决定、任务停了或做好了时提醒你，切到别的窗口也能看到。' : 'Get a heads-up when someone in the group needs you or a task stops or finishes, even in another window.'}</span></div>
-    <button type="button" className="notification-prompt-later" onClick={prompt.dismiss}>{zh ? '暂不' : 'Not now'}</button>
-    <button type="button" onClick={() => void prompt.enable()}>{zh ? '开启' : 'Turn on'}</button>
-  </section>
 }
 
 // 群聊里群主正在做时的那一行：过程不展示，但要让人知道它在干什么、到第几步、多久了（用户 11-20 夜：“G在处理”卡太久体验差）。
@@ -361,4 +349,11 @@ function ChatBusyLine({ task, owner, zh }: { task: Task; owner: string; zh: bool
     : (zh ? `在用 ${last!.progress!.Tool || '工具'}` : `using ${last!.progress!.Tool || 'a tool'}`) + (kind === 'tool_progress' && summary ? ` ${summary.slice(0, 32)}${summary.length > 32 ? '…' : ''}` : '')
   const elapsed = since < 60000 ? (zh ? `${Math.max(1, Math.round(since / 1000))} 秒` : `${Math.max(1, Math.round(since / 1000))}s`) : (zh ? `${Math.round(since / 60000)} 分钟` : `${Math.round(since / 60000)} min`)
   return <>{[zh ? `${owner}在处理` : `${owner} is on it`, doing, steps ? (zh ? `第 ${steps} 步` : `step ${steps}`) : '', elapsed].filter(Boolean).join(' · ')}</>
+}
+
+// 首页标题上方的一句问候，按本机时间。
+function greeting(zh: boolean) {
+  const hour = new Date().getHours()
+  if (zh) return hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
+  return hour < 5 ? 'Working late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
 }

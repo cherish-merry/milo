@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 // 推理服务的模型不区分 Claude Code 和 Codex：和本机各运行时的模型列在同一个菜单里，选中即可开始对话；
 // 新任务以 service:<id> 在远程运行时创建，不需要工作目录。
 for (const width of [1440, 390]) {
- test(`推理服务模型可以直接开始对话 ${width}`, async ({ page }) => {
+ test(`Milo Cloud 模型可以直接开始对话 ${width}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 })
   await page.addInitScript(() => {
    localStorage.setItem('milo.locale', 'zh-CN')
@@ -37,9 +37,8 @@ for (const width of [1440, 390]) {
   const menu = page.locator('.model-catalog')
   // 打开时停在当前运行时（Claude Code）的模型列表；返回第一级再进入推理服务。
   await expect(menu.getByRole('button', { name: 'Default (recommended)', exact: true })).toBeVisible()
-  await menu.getByRole('button', { name: '返回运行时列表' }).click()
-  await expect(menu.getByRole('button', { name: 'Milo 推理服务', exact: true })).toContainText('2 个模型')
-  await menu.getByRole('button', { name: 'Milo 推理服务', exact: true }).click()
+  await expect(menu.getByRole('button', { name: 'Milo Cloud', exact: true })).toHaveAttribute('title', /2 个模型/)
+  await menu.getByRole('button', { name: 'Milo Cloud', exact: true }).click()
   await expect(menu.getByRole('button', { name: 'Claude Sonnet 5.5', exact: true })).toBeVisible()
   await expect(menu.getByText('$$', { exact: true })).toBeVisible()
   await expect(menu.getByText('1M', { exact: true })).toBeVisible()
@@ -47,17 +46,17 @@ for (const width of [1440, 390]) {
   expect(bounds!.x).toBeGreaterThanOrEqual(0)
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width)
   // 选本机 Codex：即使只有一个模型，点运行时也先进入它的模型列表，再选模型；按钮标出运行时。再搜索换成推理服务的模型：只显示模型名。
-  await menu.getByRole('button', { name: '返回运行时列表' }).click()
   await menu.getByRole('button', { name: 'Codex（本机）', exact: true }).click()
   await menu.getByRole('button', { name: 'GPT-5.6', exact: true }).click()
   await expect(trigger).toContainText('GPT-5.6')
   await expect(page.locator('.model-trigger-runtime')).toHaveText('Codex')
-  await trigger.click()
+  // 选完模型面板不收起（强度、权限还在同一个面板里），直接接着搜索。
   await menu.getByRole('textbox', { name: '搜索模型' }).fill('flash')
   await expect(menu.getByRole('button', { name: 'Claude Sonnet 5.5', exact: true })).toHaveCount(0)
   await menu.getByRole('button', { name: 'DeepSeek V4 Flash', exact: true }).click()
   await expect(trigger).toContainText('DeepSeek V4 Flash')
   await expect(page.locator('.model-trigger-runtime')).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page.getByRole('textbox').first().fill('你好')
   await page.keyboard.press('Enter')
   await expect.poll(() => created.length).toBe(1)

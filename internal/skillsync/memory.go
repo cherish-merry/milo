@@ -50,7 +50,7 @@ func (s *Store) MaterializeMemory(user, dir string) error {
 	if marked, _ := os.ReadFile(s.memoryMarker(user)); string(marked) == digest {
 		return nil
 	}
-	if err = s.replaceDir(user, filepath.Dir(dir), dir, bundle); err != nil {
+	if _, err = s.replaceDir(user, filepath.Dir(dir), dir, bundle); err != nil {
 		return err
 	}
 	if err = os.Chmod(dir, 0o700); err != nil {

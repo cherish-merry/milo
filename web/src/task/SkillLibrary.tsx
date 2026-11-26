@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeft, Check, Download, LayoutGrid, List, Package, Search, Trash2, Upload, X } from 'lucide-react'
+import { ArrowLeft, Check, Download, Search, Trash2, Upload, X } from 'lucide-react'
+import { RuntimeIcon, RuntimeStack, initials } from '../ui/BrandIcons'
 import { ApiError, deleteSkill, exportSkill, shareAllSkills, shareSkill, getSkill, importSkill, listSkills, type InstalledSkill, type SkillTarget } from '../api'
 import { useConfirmation } from '../Confirmation'
 import { MarkdownPreview } from '../MarkdownField'
-import { SkillListView } from './SkillSync'
-import { savePreference } from './PanelResize'
+import { ProjectSkillGroups, SkillStatusStrip, SyncControl, userKey, useSkillSyncState } from './SkillSync'
 import './skill-runtimes.css'
 
 // 技能由各运行时自己加载；筛选按「这个运行时实际会加载」算（见后端 skill_runtimes.go）。
@@ -14,13 +14,11 @@ const runtimeFilters = ['all', ...allRuntimes] as const
 type RuntimeFilter = typeof runtimeFilters[number]
 
 // 技能由运行器 CLI 自己装载；这里展示已安装的技能，支持导入、导出和删除（删除进回收站）。
-// 本地技能可以切换卡片和列表两种视图；连接了推理服务时，列表视图逐行管理哪些技能同步过去供远程执行使用。
+// 只有卡片一种视图；连上 Milo Cloud 后，卡片底部右边是同步状态和开关，项目级技能单独成组（见 SkillSync.tsx）。
 export function SkillLibrary({ zh }: { zh: boolean }) {
   const [skills, setSkills] = useState<InstalledSkill[]>([]), [roots, setRoots] = useState<string[]>([])
   const [query, setQuery] = useState(''), [runtime, setRuntime] = useState<RuntimeFilter>('all')
   const [selected, setSelected] = useState<InstalledSkill>(), [detail, setDetail] = useState<InstalledSkill>()
-  const [view, setView] = useState<'grid' | 'list'>(() => { try { return localStorage.getItem('milo.skills.view') === 'list' ? 'list' : 'grid' } catch { return 'grid' } })
-  const chooseView = (value: 'grid' | 'list') => { setView(value); savePreference('milo.skills.view', value) }
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [retry, setRetry] = useState(0)
   const [importing, setImporting] = useState(false), [busy, setBusy] = useState(false), [notice, setNotice] = useState('')
   const { confirm, confirmation } = useConfirmation()
@@ -63,6 +61,7 @@ export function SkillLibrary({ zh }: { zh: boolean }) {
   }, [selected, query, retry, zh])
   const visible = skills.filter(skill => runtime === 'all' || runtimes(skill).includes(runtime))
   const partial = skills.filter(skill => !skill.builtin && runtimes(skill).length < allRuntimes.length)
+  const sync = useSkillSyncState(query, runtime === 'all' || runtime === 'claude-code' || runtime === 'grok')
   return <section className="task-skill-library" aria-label={zh ? '技能' : 'Skills'}>
     {confirmation}
     {!selected && <div className="task-skill-toolbar"><div className="task-skill-search"><Search size={16} aria-hidden="true"/><input aria-label={zh ? '搜索技能' : 'Search skills'} value={query} onChange={event => setQuery(event.target.value)} placeholder={zh ? '搜索技能' : 'Search skills'}/>{!!query && <button type="button" className="task-skill-clear" aria-label={zh ? '清除搜索' : 'Clear search'} onClick={() => setQuery('')}><X size={14}/></button>}</div><button type="button" className="skill-import-button" onClick={() => { setNotice(''); setImporting(true) }}><Upload size={15}/>{zh ? '导入技能' : 'Import skill'}</button></div>}
@@ -74,13 +73,11 @@ export function SkillLibrary({ zh }: { zh: boolean }) {
         <div className="task-skill-bar">
           <h2 className="task-skill-heading">{zh ? '已安装' : 'Installed'}<span>{visible.length}</span></h2>
           <div className="task-skill-bar-tools">
-            <div className="task-skill-filters" role="group" aria-label={zh ? '按运行时筛选' : 'Filter by runtime'}>{runtimeFilters.map(value => <button key={value} type="button" aria-pressed={runtime === value} onClick={() => setRuntime(value)}>{filterLabel(value, zh)}<small>{value === 'all' ? skills.length : skills.filter(skill => runtimes(skill).includes(value)).length}</small></button>)}</div>
-            <div className="task-skill-views" role="group" aria-label={zh ? '视图' : 'View'}><button type="button" aria-pressed={view === 'grid'} aria-label={zh ? '卡片视图' : 'Card view'} title={zh ? '卡片视图' : 'Card view'} onClick={() => chooseView('grid')}><LayoutGrid size={16} aria-hidden="true"/></button><button type="button" aria-pressed={view === 'list'} aria-label={zh ? '列表视图（管理同步到推理服务的技能）' : 'List view (manage skills synced to the inference service)'} title={zh ? '列表视图：管理同步到推理服务的技能' : 'List view: manage skills synced to the inference service'} onClick={() => chooseView('list')}><List size={16} aria-hidden="true"/></button></div>
+            <div className="task-skill-filters" role="group" aria-label={zh ? '按运行时筛选' : 'Filter by runtime'}>{runtimeFilters.map(value => <button key={value} type="button" aria-pressed={runtime === value} onClick={() => setRuntime(value)}>{value !== 'all' && <RuntimeIcon runtime={value} size={18} />}{filterLabel(value, zh)}<small>{value === 'all' ? skills.length : skills.filter(skill => runtimes(skill).includes(value)).length}</small></button>)}</div>
           </div>
         </div>
-        {partial.length > 0 && <div className="skill-align-banner" role="note"><p>{zh ? `${partial.length} 个技能只有部分运行时能用。` : `${partial.length} skills only work on some runtimes.`}</p><button type="button" className="flow-card-action" disabled={busy} onClick={() => void share()}><Check size={15}/>{zh ? '全部改成所有运行时可用' : 'Make all work everywhere'}</button></div>}
-        {visible.length && view === 'list' ? <SkillListView zh={zh} skills={visible} query={query} includeProject={runtime === 'all' || runtime === 'claude-code' || runtime === 'grok'} open={setSelected}/>
-        : visible.length ? <div className="task-flow-grid">{visible.map(skill => <article className="flow-library-card" key={`${skill.source}/${skill.id}`}><button className="flow-card-main" onClick={() => setSelected(skill)} aria-label={`${zh ? '查看技能' : 'View skill'} · ${skill.name}`}><Package size={22}/><h3>{skill.name}</h3><p>{skill.description || (zh ? '该技能没有填写说明。' : 'This skill has no description.')}</p><RuntimeChips skill={skill} zh={zh}/></button><div className="flow-card-actions"><button className="flow-card-action" disabled={busy} onClick={() => void download(skill)}><Download size={15}/>{zh ? '导出' : 'Export'}</button>{!skill.builtin && <button className="flow-card-action" disabled={busy} onClick={() => void remove(skill)}><Trash2 size={15}/>{zh ? '删除' : 'Delete'}</button>}</div></article>)}</div>
+        <SkillStatusStrip zh={zh} sync={sync} partial={partial.length} aligning={busy} align={() => void share()} />
+        {visible.length ? <><div className="task-flow-grid">{visible.map(skill => { const item = sync.byKey.get(userKey(skill.id)); return <article className={`flow-library-card${sync.showSync && item?.state === 'excluded' ? ' is-sync-off' : ''}`} key={`${skill.source}/${skill.id}`}><button className="flow-card-main" onClick={() => setSelected(skill)} aria-label={`${zh ? '查看技能' : 'View skill'} · ${skill.name}`}><span className="skill-card-head"><span className="skill-glyph" aria-hidden="true">{initials(skill.name)}</span><span className="skill-card-title"><h3>{skill.name}</h3>{skill.version && <small>{skill.version}</small>}</span></span><p>{skill.description || (zh ? '该技能没有填写说明。' : 'This skill has no description.')}</p><RuntimeChips skill={skill} zh={zh}/></button><div className="flow-card-actions"><button className="flow-card-action" disabled={busy} onClick={() => void download(skill)}><Download size={15}/>{zh ? '导出' : 'Export'}</button>{!skill.builtin && <button className="flow-card-action" disabled={busy} onClick={() => void remove(skill)}><Trash2 size={15}/>{zh ? '删除' : 'Delete'}</button>}{sync.showSync && <SyncControl zh={zh} name={skill.name} item={item} toggle={sync.toggle} />}</div></article> })}</div><ProjectSkillGroups zh={zh} sync={sync} /></>
           : <div className="task-skill-empty"><p>{zh ? `${filterLabel(runtime, zh)} 下没有已安装的技能。` : `No skills installed for ${filterLabel(runtime, zh)}.`}</p></div>}
       </>
       : <div className="task-skill-empty"><p>{query ? (zh ? '没有匹配的技能。' : 'No matching skills.') : (zh ? '本机还没有已安装的技能。可以点「导入技能」安装，或由运行器 CLI 自行安装。' : 'No skills installed on this machine. Use Import skill, or install them with the runner CLI.')}</p>{!query && !!roots.length && <ul>{roots.map(root => <li key={root}><code>{root}</code></li>)}</ul>}</div>}
@@ -158,7 +155,8 @@ function runtimes(skill: InstalledSkill) { return skill.runtimes || [] }
 // 每个技能标出四个运行时各自能不能用：能用的实心，不能用的淡显。
 function RuntimeChips({ skill, zh }: { skill: InstalledSkill; zh: boolean }) {
   const on = runtimes(skill)
-  return <span className="skill-runtime-chips" aria-label={zh ? `能用的运行时：${on.map(r => sourceLabel(r, zh)).join('、') || '无'}` : `Works on: ${on.map(r => sourceLabel(r, zh)).join(', ') || 'none'}`}>{allRuntimes.map(r => <span key={r} className={on.includes(r) ? 'on' : 'off'} aria-hidden="true">{sourceLabel(r, zh)}</span>)}</span>
+  const label = zh ? `能用的运行时：${on.map(r => sourceLabel(r, zh)).join('、') || '无'}` : `Works on: ${on.map(r => sourceLabel(r, zh)).join(', ') || 'none'}`
+  return <span className="skill-runtime-chips">{on.length ? <RuntimeStack runtimes={allRuntimes.filter(r => on.includes(r))} label={label} /> : <span className="skill-runtime-none" aria-label={label}>{zh ? '暂无运行时可用' : 'No runtime'}</span>}<span className="skill-runtime-count" aria-hidden="true">{on.length === allRuntimes.length ? (zh ? '所有运行时' : 'Every runtime') : on.map(r => sourceLabel(r, zh)).join(' · ')}</span></span>
 }
 
 function filterLabel(value: RuntimeFilter, zh: boolean) { return value === 'all' ? (zh ? '全部' : 'All') : sourceLabel(value, zh) }

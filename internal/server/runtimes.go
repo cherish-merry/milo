@@ -31,7 +31,7 @@ func (s *Service) taskProvidersFresh(_ context.Context, refresh bool) task.TaskP
 		wired[id] = provider
 	}
 	// 远程推理：Agent 在推理服务器上运行，文件和命令回到本机执行；连上推理服务后可用。
-	remote := task.RuntimeInfo{ID: runner.ServiceRuntime, Name: "Milo 推理服务", TaskCapable: true}
+	remote := task.RuntimeInfo{ID: runner.ServiceRuntime, Name: "Milo Cloud", TaskCapable: true}
 	if service, err := settings.LoadInferenceService(); err == nil && service.URL != "" && service.Token != "" {
 		remote.Installed, remote.Available = true, true
 	} else {

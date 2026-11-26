@@ -115,6 +115,7 @@ func New(dataDir, projectRoot string) *Service {
 
 func NewWithAgent(dataDir, projectRoot string, agent runner.Agent) *Service {
 	prepareBuiltinLarkCLI(dataDir)
+	pinInferenceService(dataDir)
 	settings := &runner.ModelSettingsStore{Root: dataDir}
 	agent = runner.WithAgentModelSettings(agent, settings)
 	service := &Service{modelSettings: settings, DataDir: dataDir, ProjectRoot: projectRoot, Agent: agent, Store: task.NewStore(dataDir), Now: time.Now, NewID: newUUID, active: map[string]bool{}, turns: &turnRegistry{jobs: map[string]context.CancelCauseFunc{}}, permissions: newPermissionRegistry(), auth: newAuthRegistry(), larkAuthCommand: runLarkAuthCommand}

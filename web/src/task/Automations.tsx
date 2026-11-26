@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { CalendarClock, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CircleX, ExternalLink, Folder, LoaderCircle, Moon, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CircleX, ExternalLink, Folder, LoaderCircle, Moon, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { Automation as CalendarClock } from '../ui/MiloIcons'
 import { useConfirmation } from '../Confirmation'
 import { MarkdownContent } from '../MarkdownContent'
 import { AutomationForm, AutomationTemplates } from './AutomationForm'
@@ -67,7 +68,7 @@ export function AutomationPage({ zh, tasks, focus, openTask, toggle }: { zh: boo
   if (data.loading && !data.items.length) return <>{header}<section className="automation-page"><p className="automation-loading" role="status">{zh ? '正在加载…' : 'Loading…'}</p></section></>
   if (!data.items.length) return <>{header}{form}{confirmation}<section className="automation-page automation-empty">
     {data.error ? <div role="alert" className="automation-empty-hero"><p>{data.error}</p><button type="button" className="automation-ghost" onClick={data.refresh}>{zh ? '重试' : 'Retry'}</button></div> : <>
-      <div className="automation-empty-hero"><span className="automation-empty-mark"><CalendarClock size={26} aria-hidden="true" /></span><h2>{zh ? '让 Agent 按时替你跑' : 'Let agents run on a schedule'}</h2><p>{zh ? '定时巡检、每日晨报、周报草稿……设好计划后，Milo 在后台按时运行，结果留在任务里，需要时再推送到群里。' : 'Checks, morning briefs, weekly drafts… Milo runs them in the background, keeps results in tasks and can post to your group chat.'}</p><button type="button" className="skill-primary" onClick={() => setEditing({})}><Plus size={16} aria-hidden="true" />{zh ? '新建自动化' : 'New automation'}</button></div>
+      <div className="automation-empty-hero"><span className="automation-empty-mark"><CalendarClock size={26} aria-hidden="true" /></span><h2>{zh ? '让 Agent 按时替你跑' : 'Let agents run on a schedule'}</h2><p>{zh ? '定时巡检、每日晨报、周报草稿……设好计划后，Milo 在后台按时运行，结果留在任务里随时查看。' : 'Checks, morning briefs, weekly drafts… Milo runs them in the background, keeps results in tasks and can post to your group chat.'}</p><button type="button" className="skill-primary" onClick={() => setEditing({})}><Plus size={16} aria-hidden="true" />{zh ? '新建自动化' : 'New automation'}</button></div>
       <h3 className="automation-empty-heading">{zh ? '从模板开始' : 'Start from a template'}</h3>
       <AutomationTemplates zh={zh} compact pick={template => setEditing({ template })} />
     </>}

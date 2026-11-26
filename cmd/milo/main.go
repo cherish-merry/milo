@@ -116,6 +116,9 @@ func serve(args []string, out io.Writer) error {
 	if fs.NArg() != 0 || *port < 0 || *port > 65535 {
 		return errors.New("serve accepts no arguments and requires a valid port")
 	}
+	// 从脚本、launchd 或 IDE 启动时继承的 PATH 往往是精简过的，装在 ~/.local/bin、~/.grok/bin 这类目录里的
+	// 运行时 CLI（dsh、grok）会被误判成没装；和桌面客户端一样先并入登录 shell 的 PATH。
+	adoptLoginShellPath()
 	token := os.Getenv("MILO_AGENT_TOKEN")
 	if *remote && token == "" {
 		return errors.New("-remote needs MILO_AGENT_TOKEN, the shared secret agentd connects with")

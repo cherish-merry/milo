@@ -1,0 +1,186 @@
+/*
+ * 层次 v2（设计稿：一张抬起的纸）。在 polish.css 之后加载。
+ * 侧栏直接坐在窗口底（--milo-canvas）上，主工作区是一整张浮起的纸（--milo-sheet，e2 阴影）；
+ * 主区里把 --milo-page 换成纸面色，原来按「页面色」画的对话、插件页自动落在纸上，卡片和浮层再逐级抬高。
+ */
+
+/* ---------- 外壳 ---------- */
+.task-app { background: var(--milo-canvas); }
+.task-app .task-sidebar { background: transparent; }
+.task-app .task-sidebar-divider { background: transparent; }
+.task-app .task-sidebar-divider:after { background: transparent; }
+.task-app .task-sidebar-divider:hover:after, .task-app .task-sidebar-divider:focus-visible:after { background: var(--milo-accent); }
+.task-app .task-main {
+  --milo-page: var(--milo-sheet);
+  /* 不裁切：工具条上的菜单、弹层可以伸出纸面；圆角靠下面几层改成透明来保住 */
+  position: relative; overflow: visible; min-height: 0;
+  margin: var(--milo-space-2) var(--milo-space-2) var(--milo-space-2) 0;
+  border-radius: var(--milo-r-md);
+  background: var(--milo-sheet);
+  box-shadow: var(--milo-e2);
+}
+.task-app.task-sidebar-closed .task-main { margin-left: var(--milo-space-2); }
+.task-app .task-main :is(.task-workspace, .task-conversation-column, .chat, .task-plugin-body, .composer-wrap) { background: transparent; }
+.task-app .task-main .chat .composer-wrap { background: transparent; }
+@media (max-width: 800px) {
+  .task-app .task-main { margin: 0; border-radius: 0; box-shadow: none; }
+}
+
+/* ---------- 侧栏：品牌 ---------- */
+.task-app .task-sidebar header { padding: 0 var(--milo-space-1) 0 var(--milo-space-2); justify-content: space-between; }
+.task-app .task-sidebar header b::before { content: none; }
+.task-app .task-sidebar header b { gap: 10px; }
+
+/* ---------- 侧栏：Milo Cloud 卡片 ---------- */
+.sidebar-cloud {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
+  width: 100%; min-height: 52px; padding: var(--milo-space-3); border: 0; border-radius: var(--milo-r-md);
+  background: var(--milo-raised); color: var(--milo-text); text-align: left; font: inherit;
+  box-shadow: var(--milo-e1), var(--milo-highlight);
+  transition: box-shadow var(--milo-motion-fast) var(--milo-ease-out), translate var(--milo-motion-fast) var(--milo-ease-out);
+}
+.sidebar-cloud:hover { box-shadow: var(--milo-e3), var(--milo-highlight); translate: 0 -1px; }
+.sidebar-cloud:active { translate: 0 0; transition-duration: var(--milo-motion-instant); }
+.sidebar-cloud:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.sidebar-cloud-text { display: grid; min-width: 0; line-height: 1.3; }
+.sidebar-cloud-text b { font-size: var(--milo-fs-sm); font-weight: 600; color: var(--milo-text-strong); }
+.sidebar-cloud-text small { font-size: var(--milo-fs-xs); color: var(--milo-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-cloud > svg { color: var(--milo-text-4); }
+.sidebar-cloud-action { height: 24px; padding: 0 var(--milo-space-2); border-radius: var(--milo-r-pill); background: var(--milo-accent-soft); color: var(--milo-accent-text); font-size: var(--milo-fs-xs); font-weight: 600; line-height: 24px; }
+.task-app .task-sidebar-footer { border-top: 0; padding-top: var(--milo-space-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-cloud, .sidebar-cloud:hover { transition: none; translate: none; }
+}
+
+/* ---------- 模型菜单：官方运行时图标 + 本机 / 云端分组 ---------- */
+.task-app .model-catalog { border-radius: var(--milo-r-lg); box-shadow: var(--milo-e4); border-color: transparent; }
+.task-app .model-runtime-icon { display: inline-grid; flex: none; color: inherit; }
+.task-app .model-runtime-row .model-row-title b { font-weight: 600; }
+.task-app .model-trigger .runtime-icon, .task-app .model-trigger .milo-mark { flex: none; }
+.task-app .model-trigger .runtime-icon { border-radius: 6px; }
+.task-app .model-trigger .runtime-icon > svg { width: 12px; height: 12px; }
+/* 窄屏上按钮要尽量短，菜单才不会超出屏幕：去掉按钮里的运行时图标 */
+@media (max-width: 600px) { .task-app .model-trigger :is(.runtime-icon, .milo-mark) { display: none; } }
+
+/* ---------- 输入框与发送：输入框是纸面上最高的一层（e3），发送键用品牌渐变 ---------- */
+.task-app .chat .composer { border-color: transparent; box-shadow: var(--milo-e3), var(--milo-highlight); }
+.task-app .chat .composer:focus-within { border-color: var(--milo-accent-line); box-shadow: 0 0 0 4px var(--milo-accent-softer), var(--milo-e3); }
+.task-app .send-button:not(:disabled):not(.is-steer) { background-image: var(--milo-brand-grad); box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), 0 2px 6px -1px var(--milo-accent-glow); }
+.task-app .send-button:not(:disabled):not(.is-steer):hover { filter: brightness(1.06); }
+
+/* ---------- 首页（新任务）：标志光晕 → 标题 → 输入框 → 可用运行时 → 示例卡，整体居中 ---------- */
+.task-app .chat.task-chat.is-home { position: relative; justify-content: center; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; isolation: isolate; }
+/* 顶部一团品牌色光晕 + 淡点阵，替代大片空白 */
+.task-app .chat.task-chat.is-home::before { content: ''; position: absolute; z-index: -1; left: 50%; top: -280px; width: min(900px, 100%); height: 560px; translate: -50% 0; background: radial-gradient(closest-side, rgb(110 99 255 / .13), transparent 72%); pointer-events: none; }
+.task-app .chat.task-chat.is-home::after { content: ''; position: absolute; z-index: -1; inset: 0; background-image: radial-gradient(var(--milo-line) 1px, transparent 1px); background-size: 24px 24px; -webkit-mask-image: radial-gradient(ellipse 60% 40% at 50% 12%, #000 20%, transparent 75%); mask-image: radial-gradient(ellipse 60% 40% at 50% 12%, #000 20%, transparent 75%); pointer-events: none; }
+:root[data-theme=dark] .task-app .chat.task-chat.is-home::before { background: radial-gradient(closest-side, rgb(110 99 255 / .22), transparent 72%); }
+.task-app .chat.task-chat.is-home .welcome-stage { display: contents; }
+.task-app .chat.task-chat.is-home .welcome { order: 1; flex: none; align-self: center; width: min(760px, 100%); max-width: none; margin: 0 auto; padding: var(--milo-space-6) var(--milo-space-6) var(--milo-space-8); text-align: center; }
+.task-app .chat.task-chat .welcome::before { content: none; }
+.task-app .chat.task-chat.is-home .composer-wrap { order: 2; flex: none; width: min(760px, 100%); margin: 0 auto; padding: 0 var(--milo-space-5); background: transparent; }
+.task-app .chat.task-chat.is-home :is(.onboarding-card, .welcome-guide) { order: 3; flex: none; margin: var(--milo-space-6) auto 0; width: min(720px, calc(100% - var(--milo-space-10))); }
+.task-app .chat.task-chat.is-home .welcome-guide { padding-bottom: var(--milo-space-8); }
+.welcome-mark { position: relative; width: 56px; height: 56px; margin: 0 auto var(--milo-space-5); animation: milo-rise-in var(--milo-motion-enter) var(--milo-ease-out) both; }
+.welcome-mark::after { content: ''; position: absolute; z-index: -1; inset: -12px; border-radius: 24px; background: var(--milo-brand-grad); filter: blur(20px); opacity: .35; }
+.welcome-mark .milo-mark { border-radius: 16px; }
+.welcome-hello { display: block; margin-bottom: var(--milo-space-2); font-size: var(--milo-fs-sm); font-weight: 550; color: var(--milo-text-3); animation: milo-rise-in var(--milo-motion-enter) var(--milo-ease-out) 30ms both; }
+.task-app .chat.task-chat.is-home .welcome h1 { font-size: 36px; line-height: 1.15; font-weight: 700; letter-spacing: -.025em; margin: 0; }
+.task-app .chat.task-chat.is-home .welcome p { margin: var(--milo-space-3) 0 0; font-size: var(--milo-fs-lg); }
+
+.welcome-runtimes { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--milo-space-2) var(--milo-space-4); margin: 0 0 var(--milo-space-8); font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.welcome-runtimes > span { display: inline-flex; align-items: center; gap: 6px; }
+.welcome-runtimes .runtime-icon { border-radius: 5px; }
+.welcome-runtimes .runtime-icon > svg { width: 12px; height: 12px; }
+.welcome-runtimes .milo-mark { border-radius: 5px; }
+.task-app .welcome-samples-title { margin: 0; font-weight: 600; color: var(--milo-text-4); letter-spacing: .02em; }
+.task-app .welcome-samples { margin-top: var(--milo-space-3); }
+.task-app .welcome-sample { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: var(--milo-space-4); border: 0; border-radius: var(--milo-r-lg); background: var(--milo-raised); box-shadow: var(--milo-e1), var(--milo-highlight); color: var(--milo-text-3); font-size: var(--milo-fs-sm); line-height: 1.55; text-align: left; transition: box-shadow var(--milo-motion-fast) var(--milo-ease-out), translate var(--milo-motion-fast) var(--milo-ease-out); }
+.task-app .welcome-sample:hover { box-shadow: var(--milo-e3), var(--milo-highlight); transform: none; translate: 0 -2px; }
+.task-app .welcome-sample:active { translate: 0 0; transition-duration: var(--milo-motion-instant); }
+.task-app .welcome-sample b { margin: var(--milo-space-3) 0 var(--milo-space-1); font-size: var(--milo-fs-md); color: var(--milo-text-strong); }
+.welcome-sample-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; font-style: normal; }
+.welcome-sample-icon.is-0 { background: var(--milo-accent-soft); color: var(--milo-accent-text); }
+.welcome-sample-icon.is-1 { background: rgb(14 165 233 / .12); color: #0369a1; }
+.welcome-sample-icon.is-2 { background: rgb(234 88 12 / .1); color: #c2410c; }
+:root[data-theme=dark] .welcome-sample-icon.is-1 { color: #7dd3fc; }
+:root[data-theme=dark] .welcome-sample-icon.is-2 { color: #fdba74; }
+.task-app .chat.task-chat.is-home .welcome-hints { color: var(--milo-text-4); }
+
+@media (max-width: 800px) {
+  .task-app .chat.task-chat.is-home { justify-content: flex-start; }
+  .task-app .chat.task-chat.is-home .welcome h1 { font-size: var(--milo-fs-3xl); }
+}
+@media (max-height: 760px) {
+  .task-app .chat.task-chat.is-home { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-mark, .welcome-hello { animation: none; }
+  .task-app .welcome-sample, .task-app .welcome-sample:hover { transition: none; translate: none; }
+}
+
+/* ---------- 插件 → 技能 ---------- */
+/* 卡片三列，1px 描边阴影 + 顶部高光；悬停抬到 e3 */
+.task-app .task-skill-library .task-flow-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.task-app .task-skill-library .task-flow-grid .flow-library-card { border-color: transparent !important; box-shadow: var(--milo-e1), var(--milo-highlight); padding: var(--milo-space-4) var(--milo-space-4) var(--milo-space-3) !important; border-radius: var(--milo-r-lg) !important; }
+.task-app .task-skill-library .task-flow-grid .flow-library-card:hover { border-color: transparent !important; box-shadow: var(--milo-e3), var(--milo-highlight); }
+.skill-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; }
+.skill-card-title { display: grid; min-width: 0; }
+.task-app .skill-card-title h3 { margin: 0 !important; font: 600 13.5px/1.3 var(--milo-font-mono) !important; letter-spacing: -.01em; color: var(--milo-text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-card-title small { font-size: 11px; line-height: 1.3; color: var(--milo-text-4); }
+.skill-glyph { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px; background: var(--milo-accent-soft); color: var(--milo-accent-text); font: 600 13px/1 var(--milo-font-mono); }
+.task-app .task-skill-library .flow-card-main p { margin: var(--milo-space-3) 0 0 !important; min-height: 3.2em; color: var(--milo-text-3) !important; }
+.task-app .skill-runtime-chips { display: flex; align-items: center; gap: var(--milo-space-2); margin-top: var(--milo-space-3); flex-wrap: nowrap; min-width: 0; }
+.task-app .skill-runtime-chips > span { padding: 0; border: 0; background: none; text-decoration: none; }
+.task-app .skill-runtime-chips .skill-runtime-count { font-size: var(--milo-fs-xs); color: var(--milo-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-app .skill-runtime-chips .skill-runtime-none { font-size: var(--milo-fs-xs); color: var(--milo-warning); }
+.runtime-icon-stack .runtime-icon > svg { width: 64%; height: 64%; }
+/* 运行时筛选：带官方图标的分段 */
+.task-app .task-skill-filters button { display: inline-flex; align-items: center; gap: 6px; }
+.task-app .task-skill-filters .runtime-icon { border-radius: 5px; }
+.task-app .task-skill-filters .runtime-icon > svg { width: 12px; height: 12px; }
+
+.skill-sync-ring { --p: 0%; display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: conic-gradient(var(--milo-accent) var(--p), var(--milo-fill) 0); }
+.skill-sync-ring > span { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--milo-raised); font-size: 11px; font-weight: 650; color: var(--milo-text-strong); font-variant-numeric: tabular-nums; }
+
+.task-app .skill-runtime-chips .runtime-icon { padding: 0; border-radius: 6px; }
+
+/* ---------- 插件 → 连接器 ---------- */
+.task-app .connector-grid { grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); gap: var(--milo-space-3); }
+.task-app .connector-card { border-color: transparent !important; box-shadow: var(--milo-e1), var(--milo-highlight); }
+.task-app .connector-card:hover { border-color: transparent !important; box-shadow: var(--milo-e3), var(--milo-highlight); }
+.task-app .connector-card-icon { border: 0; border-radius: var(--milo-r-md); background: var(--milo-raised); box-shadow: inset 0 0 0 1px var(--milo-line-strong); }
+.task-app .connector-card-text small { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.5; color: var(--milo-text-3); }
+.task-app .connector-dot { box-shadow: 0 0 0 3px var(--milo-success-soft); }
+
+/* ---------- 连接 Milo Cloud 弹窗：标志 + 标题 + 三条要点，Google 登录是主操作 ---------- */
+.cloud-connect-dialog { width: min(520px, calc(100vw - 32px)); min-height: 0; padding: 0; border: 0; border-radius: var(--milo-r-2xl); background: var(--milo-overlay); box-shadow: var(--milo-e4); overflow: auto; animation: milo-dialog-in var(--milo-motion-slow) var(--milo-ease-out); }
+.cloud-connect-dialog::backdrop { background: rgb(12 12 20 / .32); backdrop-filter: blur(2px); animation: milo-scrim-in var(--milo-motion-base) var(--milo-ease-out); }
+:root[data-theme=dark] .cloud-connect-dialog::backdrop { background: rgb(0 0 0 / .55); }
+.cloud-connect-dialog form { display: flex; flex-direction: column; }
+.cloud-connect-dialog header.cloud-connect-hero { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0; padding: var(--milo-space-8) var(--milo-space-8) var(--milo-space-6); text-align: center; background: radial-gradient(80% 100% at 50% 0%, rgb(110 99 255 / .14), transparent 70%); }
+.cloud-connect-hero .model-dialog-close { position: absolute; top: var(--milo-space-4); right: var(--milo-space-4); }
+.cloud-connect-hero .milo-mark { border-radius: 16px; }
+.cloud-connect-dialog .cloud-connect-hero h2 { margin: var(--milo-space-4) 0 var(--milo-space-1); font-size: 22px; line-height: 1.3; letter-spacing: -.015em; color: var(--milo-text-strong); }
+.cloud-connect-dialog .cloud-connect-lead { margin: 0; font-size: var(--milo-fs-md); color: var(--milo-text-3); }
+.cloud-connect-facts { display: flex; flex-direction: column; gap: var(--milo-space-1); margin: 0; padding: 0 var(--milo-space-8); list-style: none; }
+.cloud-connect-facts li { display: grid; grid-template-columns: 32px 1fr; gap: var(--milo-space-3); padding: var(--milo-space-3); border-radius: var(--milo-r-md); background: var(--milo-inset); box-shadow: inset 0 0 0 1px var(--milo-line); }
+.cloud-connect-facts li > span { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--milo-raised); box-shadow: var(--milo-e1); color: var(--milo-accent-text); }
+.cloud-connect-facts b { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: var(--milo-text-strong); }
+.cloud-connect-facts small { display: block; font-size: 12.5px; line-height: 1.5; color: var(--milo-text-3); }
+.cloud-connect-dialog fieldset { padding: var(--milo-space-6) var(--milo-space-8) 0; }
+.cloud-connect-dialog fieldset > p:first-child { margin-top: 0; }
+.cloud-connect-dialog > form > .model-settings-error { margin: var(--milo-space-3) var(--milo-space-8) 0; }
+.cloud-connect-dialog .cloud-connect-note { margin: var(--milo-space-4) var(--milo-space-8) 0; font-size: var(--milo-fs-xs); text-align: center; color: var(--milo-text-3); }
+.cloud-connect-dialog footer { padding: var(--milo-space-5) var(--milo-space-8) var(--milo-space-6); }
+@media (prefers-reduced-motion: reduce) { .cloud-connect-dialog, .cloud-connect-dialog::backdrop { animation: none; } }
+.cloud-connect-dialog .account-google { border-color: transparent !important; border-radius: var(--milo-r-md) !important; box-shadow: var(--milo-e2), var(--milo-highlight); font-weight: 600; }
+.cloud-connect-hero .model-dialog-close { background: transparent; border-radius: var(--milo-r-sm); color: var(--milo-text-3); }
+
+/* 首页的输入框在页面中间：上方空间不够放下菜单，工具条上的弹层改为向下展开（纸面裁切外溢内容） */
+.task-app .chat.task-chat.is-home .composer-wrap :is(.model-menu, .runtime-menu, .permission-mode-menu, .workspace-popover, .context-popover) { top: calc(100% + var(--milo-space-2)); bottom: auto; }
+.task-app .chat.task-chat.is-home .composer-wrap .flow-command-menu { top: calc(100% + var(--milo-space-2)); bottom: auto; }
+/* 首页没有结果面板，工作区不用裁切，好让向下展开的菜单完整露出 */
+.task-app .task-workspace:has(.chat.task-chat.is-home), .task-app .task-workspace:has(.chat.task-chat.is-home) .task-conversation-column { overflow: visible; }
+.task-app .chat.task-chat.is-home:has(.composer-wrap [aria-expanded=true]) { overflow: visible; }
+.task-app .chat.task-chat.is-home .composer-wrap .model-menu.model-catalog:not(.model-panel) { max-height: min(480px, 44dvh); }

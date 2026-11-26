@@ -7,18 +7,20 @@
     <style>
       :root { color-scheme: light dark; }
       body {
-        margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-        background: #f7f7f5; color: #1f1e1b;
+        margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        background: #ededf2; color: #0f0f1a;
         font: 14px/1.6 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
       }
-      @media (prefers-color-scheme: dark) { body { background: #1f1e1b; color: #f7f7f5; } }
+      @media (prefers-color-scheme: dark) { body { background: #0b0b11; color: #f4f4f8; } }
       main { text-align: center; max-width: 30rem; padding: 2rem; }
       h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 .5rem; }
       p { margin: 0; opacity: .7; white-space: pre-wrap; }
       .failed h1 { color: #b4342a; }
+      .mark { display: block; width: 56px; height: 56px; margin: 0 auto -8px; filter: drop-shadow(0 8px 20px rgb(91 79 240 / .35)); }
     </style>
   </head>
   <body>
+    <svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8a7dff"/><stop offset=".48" stop-color="#5b4ff0"/><stop offset="1" stop-color="#3a2fc4"/></linearGradient></defs><rect width="512" height="512" rx="120" fill="url(#bg)"/><g transform="translate(0 -20)" fill="none" stroke="#fff" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"><path d="M150 364V256a53 53 0 0 1 106 0v108"/><path d="M256 256a53 53 0 0 1 106 0"/></g><circle cx="362" cy="340" r="30" fill="#fff"/></svg>
     <main id="status">
       <h1>正在启动 Milo…</h1>
       <p>首次启动需要几秒。</p>

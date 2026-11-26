@@ -355,7 +355,7 @@ func (s *Store) collectGarbage(user string, used map[string]bool) {
 func validate(bundles []Bundle) error {
 	keys := map[string]bool{}
 	var total int64
-	files := 0
+	files, skills := 0, 0
 	for _, b := range bundles {
 		switch {
 		case b.Kind == KindSkill && (b.Source == SourceUser && b.Workspace == "" || b.Source == SourceProject && b.Workspace != ""):
@@ -373,6 +373,7 @@ func validate(bundles []Bundle) error {
 			return fmt.Errorf("%w: duplicated bundle %s", ErrInvalid, b.Dir)
 		}
 		keys[b.Key()] = true
+		var size int64
 		paths := map[string]bool{}
 		for _, f := range b.Files {
 			// 清理后不变、不是绝对路径、不以 .. 开头，才一定落在技能目录内。
@@ -386,7 +387,17 @@ func validate(bundles []Bundle) error {
 			}
 			paths[clean] = true
 			total += f.Size
+			size += f.Size
 			files++
+		}
+		if b.Kind == KindSkill {
+			// 技能配额：单个技能不超过 MaxSkillSize，每个账号不超过 MaxSkillsPerUser 个（客户端扫描时已按同样的数字挡下）。
+			if size > MaxSkillSize {
+				return fmt.Errorf("%w: skill %s is %d bytes, over the %d MB limit", ErrInvalid, b.Dir, size, MaxSkillSize>>20)
+			}
+			if skills++; skills > MaxSkillsPerUser {
+				return fmt.Errorf("%w: more than %d skills", ErrInvalid, MaxSkillsPerUser)
+			}
 		}
 	}
 	if total > maxUserSize || files > maxUserFiles {

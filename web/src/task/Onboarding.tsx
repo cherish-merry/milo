@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Cloud, LoaderCircle } from 'lucide-react'
+import { Bug, Check, Compass, FileText, LoaderCircle, ScanSearch, Sparkles, Table2 } from 'lucide-react'
+import { MiloMark, RuntimeIcon } from '../ui/BrandIcons'
 import { request } from '../api'
 import { GoogleSignIn } from '../Account'
 import { isWindows } from '../platform'
-import { preferServiceModel, serviceRuntime, useInferenceConnection, useServiceModels } from './InferenceService'
+import { preferServiceModel, serviceRuntime, useInferenceConnection, useServiceModels, type ServiceSettings } from './InferenceService'
 import type { RuntimeController } from './RuntimeSettings'
 import { baseRuntimeStatus, cancelRuntimeAction, linkRuntime, openModelMenu, openRuntimeSettings, fetchRuntimeLog, localRuntimeOrder, managedRuntimes, runtimeBinary, runtimeDot, runtimeName, runtimeReady, runtimeRowAction, runtimeStatus, runtimeStatusText, runtimeVendor, startRuntimeAction, submitRuntimeCode, type RuntimeActionKind, type RuntimeInfo, type RuntimeStatus, type StatusDot } from './runtimeStatus'
 import './onboarding.css'
@@ -13,12 +14,10 @@ import './onboarding.css'
 // 之后的启动里当前运行时失效时，只在输入框上方出一条提示，不重新展开卡片。
 
 export type OnboardingSettings = { completed_at?: string; runtime?: string }
-type ServiceSettings = { url: string; has_token: boolean; account?: string; default_url?: string }
-// 推理服务一行的状态：not_configured 没有地址；default_url 有地址（打包内置或填过）还没登录；ready 已登录且目录读得到；expired 读目录失败。
+// 推理服务一行的状态：not_configured 这个版本没有内置推理服务；default_url 内置了、还没登录；ready 已登录且目录读得到；expired 读目录失败。
 export type ServiceStatus = 'checking' | 'not_configured' | 'default_url' | 'ready' | 'expired'
 
-const host = (value?: string) => { if (!value) return ''; try { return new URL(value).host } catch { return value } }
-const serviceName = (zh: boolean) => zh ? 'Milo 推理服务' : 'Milo inference service'
+const serviceName = (zh: boolean) => 'Milo Cloud'
 
 // fresh：任务列表读到后是否一个任务都没有（新用户）；还没读到时为 undefined。新用户首次启动弹出全屏启动引导（StartupGuide），
 // 老用户（已经有任务）不弹，沿用原来的静默完成。
@@ -42,12 +41,12 @@ export function useOnboarding({ runtimes, currentRuntime, chooseRuntime, fresh }
   useEffect(() => {
     const abort = new AbortController()
     // 读不到（旧后端、网络错）按没配置处理，推理服务一行的状态才能定下来。
-    request<ServiceSettings>('/api/inference', { signal: abort.signal }).then(value => { if (!abort.signal.aborted) setService(value) }).catch(() => { if (!abort.signal.aborted) setService(current => current || { url: '', has_token: false }) })
+    request<ServiceSettings>('/api/inference', { signal: abort.signal }).then(value => { if (!abort.signal.aborted) setService(value) }).catch(() => { if (!abort.signal.aborted) setService(current => current || { available: false, connected: false, has_token: false }) })
     return () => abort.abort()
   }, [serviceTick])
   const refreshService = () => { setServiceTick(n => n + 1); catalog.refresh() }
   // 重读目录的那一瞬间保持上一次的状态，卡片不闪。
-  const computed: ServiceStatus = !service || catalog.loading ? 'checking' : catalog.error && service.url ? 'expired' : catalog.configured ? 'ready' : service.default_url || service.url ? 'default_url' : 'not_configured'
+  const computed: ServiceStatus = !service || catalog.loading ? 'checking' : catalog.error && service.connected ? 'expired' : catalog.configured ? 'ready' : service.available ? 'default_url' : 'not_configured'
   const lastStatus = useRef<ServiceStatus>('checking')
   if (computed !== 'checking') lastStatus.current = computed
   const serviceStatus = computed === 'checking' ? lastStatus.current : computed
@@ -128,6 +127,8 @@ function orderRows(local: RuntimeInfo[], serviceStatus: ServiceStatus) {
   if (loginRequired) main = [asRow(loginRequired), ...(serviceFirst ? [service] : []), ...managed.filter(item => item.id !== loginRequired.id).map(asRow), ...(serviceFirst ? [] : [service])]
   else if (serviceFirst) main = [service, ...managed.map(asRow)]
   else main = [...managed.map(asRow), service]
+  // 这个版本没有内置推理服务：没有可连的入口，不显示这一行。
+  if (serviceStatus === 'not_configured') main = main.filter(item => item.id !== serviceRuntime)
   return { main, more: manual.filter(item => item.id !== loginRequired?.id).map(asRow), recommended: main[0]?.id || '' }
 }
 
@@ -245,7 +246,7 @@ function LocalRow({ info, zh, ob, index, recommended, compact, pick, panel, open
     : collapsible ? <button type="button" className="onboarding-btn is-ghost is-sm" onClick={close}>{zh ? '收起' : 'Collapse'}</button>
     : action ? <button type="button" className={`onboarding-btn${action.tone === 'ghost' ? ' is-ghost is-sm' : recommended ? ' is-primary' : ''}${compact || status === 'install_failed' || status === 'login_failed' ? ' is-sm' : ''}`} onClick={click}>{action.label}</button> : null
   return <div className={`onboarding-row${recommended ? ' is-recommended' : ''}`} data-runtime={info.id} style={{ animationDelay: `${index * 60}ms` }}>
-    <div className="onboarding-row-icon is-mono" aria-hidden="true">&gt;_</div>
+    <div className="onboarding-row-icon is-brand" aria-hidden="true"><RuntimeIcon runtime={info.id} size={36} /></div>
     <div className="onboarding-row-main">
       <div className="onboarding-row-name">{name}<small>{[zh ? '本机' : 'local', info.version].filter(Boolean).join(' · ')}</small>{recommended && !compact && <span className="onboarding-rec">{zh ? '推荐' : 'Recommended'}</span>}</div>
       <div className={`onboarding-row-sub${runtimeDot(status) === 'warn' ? ' is-warn' : ''}`}><Dot kind={runtimeDot(status)} />{runtimeStatusText(info, zh)}</div>
@@ -271,22 +272,21 @@ function CodeField({ zh, submit }: { zh: boolean; submit: (code: string) => Prom
 }
 
 function ServiceRow({ zh, ob, index, recommended, compact, pick, isOpen, open, close }: { zh: boolean; ob: OnboardingController; index: number; recommended: boolean; compact?: boolean; pick?: RowPick; isOpen: boolean; open: () => void; close: () => void }) {
-  const { serviceStatus, service, catalog } = ob
-  const address = host(service?.url || service?.default_url)
+  const { serviceStatus, catalog } = ob
   const dot: StatusDot = serviceStatus === 'ready' ? 'ok' : serviceStatus === 'expired' ? 'warn' : 'none'
   const sub = serviceStatus === 'ready' ? (catalog.account ? (zh ? `已登录 · ${catalog.account}` : `Signed in · ${catalog.account}`) : (zh ? '已登录' : 'Signed in'))
     : serviceStatus === 'expired' ? (zh ? '登录已过期' : 'Sign-in expired')
-    : serviceStatus === 'default_url' ? (zh ? '团队共用的模型，本机不用装任何东西 · 还没登录' : 'Shared team models, nothing to install here · not signed in')
+    : serviceStatus === 'default_url' ? (zh ? 'Milo 官方云端服务，订阅即用，本机不用装任何东西 · 还没登录' : 'Milo’s cloud service, ready with a subscription, nothing to install · not signed in')
     : serviceStatus === 'checking' ? (zh ? '正在检查…' : 'Checking…')
-    : (zh ? '有团队的服务地址就填进来，用团队共用的模型' : 'Have a team service URL? Enter it to use shared models')
-  const label = serviceStatus === 'not_configured' ? (zh ? '连接' : 'Connect') : serviceStatus === 'expired' ? (zh ? '重新登录' : 'Sign in again') : (zh ? '登录' : 'Sign in')
+    : (zh ? '这个版本没有配置 Milo Cloud' : 'Not available in this build')
+  const label = serviceStatus === 'expired' ? (zh ? '重新登录' : 'Sign in again') : (zh ? '登录' : 'Sign in')
   const button = serviceStatus === 'ready' ? (pick ? <PickButton id={serviceRuntime} name={serviceName(zh)} pick={pick} zh={zh} /> : <span className="onboarding-done"><i><Check size={12} aria-hidden="true" /></i>{zh ? '已就绪' : 'Ready'}</span>)
     : isOpen ? <button type="button" className="onboarding-btn is-ghost is-sm" onClick={close}>{zh ? '收起' : 'Collapse'}</button>
     : <button type="button" className={`onboarding-btn${recommended ? ' is-primary' : ''}${compact ? ' is-sm' : ''}`} disabled={serviceStatus === 'checking'} onClick={open}>{label}</button>
   return <div className={`onboarding-row${recommended ? ' is-recommended' : ''}`} data-runtime={serviceRuntime} style={{ animationDelay: `${index * 60}ms` }}>
-    <div className="onboarding-row-icon" aria-hidden="true"><Cloud size={16} /></div>
+    <div className="onboarding-row-icon is-brand" aria-hidden="true"><MiloMark size={36} /></div>
     <div className="onboarding-row-main">
-      <div className="onboarding-row-name">{serviceName(zh)}{address && <small>{address}</small>}{recommended && !compact && <span className="onboarding-rec">{zh ? '推荐' : 'Recommended'}</span>}</div>
+      <div className="onboarding-row-name">{serviceName(zh)}{recommended && !compact && <span className="onboarding-rec">{zh ? '推荐' : 'Recommended'}</span>}</div>
       <div className={`onboarding-row-sub${dot === 'warn' ? ' is-warn' : ''}`}><Dot kind={dot} />{sub}</div>
     </div>
     <div className="onboarding-row-act">{button}</div>
@@ -299,22 +299,19 @@ function InferencePanel({ zh, ob }: { zh: boolean; ob: OnboardingController }) {
   const c = useInferenceConnection({ zh, saved: result => { if (result.default_model) preferServiceModel(result.default_model); ob.refreshService() } })
   const desktop = c.session?.account.desktop
   return <div className="onboarding-panel">
-    {c.loading ? <p>{zh ? '正在读取…' : 'Loading…'}</p> : !c.ready ? <>
-      <form className="onboarding-field is-first" onSubmit={event => { event.preventDefault(); void c.check() }}>
-        <input type="url" value={c.url} onChange={event => c.setURL(event.target.value)} placeholder="https://milo.example.com" aria-label={zh ? '服务地址' : 'Service URL'} autoComplete="off" spellCheck={false} />
-        <button type="submit" className="onboarding-btn is-primary" disabled={c.checking || !c.url.trim()}>{c.checking ? (zh ? '正在检查…' : 'Checking…') : (zh ? '下一步' : 'Next')}</button>
-      </form>
-      <p className="onboarding-or">{zh ? '向管理员要地址。不连接也能用本机的运行时。' : 'Ask your administrator for the URL. Local runtimes work without it.'}</p>
+    {c.loading || c.checking ? <p>{zh ? '正在连接 Milo Cloud…' : 'Connecting to Milo Cloud…'}</p> : !c.current.available ? <p>{zh ? '这个版本的 Milo 没有配置 Milo Cloud。不连接也能用本机的运行时。' : 'This Milo build has no Milo Cloud. Local runtimes work without it.'}</p> : !c.ready ? <>
+      <div className="onboarding-btns"><button type="button" className="onboarding-btn is-primary is-sm" onClick={() => void c.check()}>{zh ? '重试' : 'Retry'}</button></div>
+      <p className="onboarding-or">{zh ? '不连接也能用本机的运行时。' : 'Local runtimes work without it.'}</p>
     </> : <>
-      <p>{zh ? `Agent 在团队的推理服务器上运行，读写文件和执行命令仍在这台电脑上。${c.methods!.google && desktop ? '登录会在系统浏览器里进行。' : ''}` : `The agent runs on your team’s inference server; files and commands stay on this computer.${c.methods!.google && desktop ? ' Sign-in happens in your system browser.' : ''}`}</p>
-      {c.methods!.google && <GoogleSignIn zh={zh} url={c.checked} desktop={desktop} notice={c.session?.account.notice} disabled={c.saving} done={() => void c.googleDone()} />}
-      {c.methods!.google && c.methods!.token && <p className="onboarding-or">{zh ? '或者填管理员分配的令牌' : 'Or enter a token from your administrator'}</p>}
+      <p>{zh ? `Agent 在 Milo Cloud 的云端服务器上运行，读写文件和执行命令仍在这台电脑上。${c.methods!.google && desktop ? '登录会在系统浏览器里进行。' : ''}` : `The agent runs on Milo Cloud’s servers; files and commands stay on this computer.${c.methods!.google && desktop ? ' Sign-in happens in your system browser.' : ''}`}</p>
+      {c.methods!.google && <GoogleSignIn zh={zh} desktop={desktop} notice={c.session?.account.notice} disabled={c.saving} done={() => void c.googleDone()} />}
+      {c.methods!.google && c.methods!.token && <p className="onboarding-or">{zh ? '或者填写访问令牌' : 'Or enter an access token'}</p>}
       {c.methods!.token && <form className="onboarding-field" onSubmit={event => void c.submit(event)}>
-        <input type="password" value={c.token} onChange={event => c.setToken(event.target.value)} placeholder={zh ? '输入管理员给你的令牌' : 'Enter the token you were given'} aria-label={zh ? '令牌' : 'Token'} autoComplete="new-password" spellCheck={false} />
+        <input type="password" value={c.token} onChange={event => c.setToken(event.target.value)} placeholder={zh ? '输入 Milo Cloud 访问令牌' : 'Enter the token you were given'} aria-label={zh ? '令牌' : 'Token'} autoComplete="new-password" spellCheck={false} />
         <button type="submit" className={`onboarding-btn${c.methods!.google ? '' : ' is-primary'}`} disabled={c.saving}>{c.saving ? (zh ? '正在连接…' : 'Connecting…') : (zh ? '连接' : 'Connect')}</button>
       </form>}
-      {c.none && <p className="is-warn" role="alert">{zh ? '这个推理服务现在没有开放任何认证方式，请联系管理员。' : 'This service does not accept any sign-in method right now. Contact your administrator.'}</p>}
-      <div className="onboarding-btns"><button type="button" className="onboarding-btn is-ghost is-sm" onClick={c.reset}>{zh ? '换个地址' : 'Change URL'}</button><span className="hint">{host(c.checked)}</span></div>
+      {c.none && <p className="is-warn" role="alert">{zh ? 'Milo Cloud 暂时没有开放登录，请稍后再试。' : 'Milo Cloud is not accepting sign-ins right now. Try again later.'}</p>}
+      <p className="onboarding-or">{zh ? '登录后在「设置 → 订阅与用量」订阅即可使用。' : 'After signing in, subscribe under Settings → Subscription to start.'}</p>
     </>}
     {c.error && <p className="is-warn" role="alert">{c.error}</p>}
   </div>
@@ -322,28 +319,33 @@ function InferencePanel({ zh, ob }: { zh: boolean; ob: OnboardingController }) {
 
 // 新任务页的引导（没有就绪卡时常驻）：三条示例加一行现有功能的提示。示例点了只填进输入框，不发送；
 // 工作目录为空（默认私有目录）时换成不依赖已有文件的三条。
-export function WelcomeSamples({ zh, fill, workspaceEmpty }: { zh: boolean; fill: (text: string) => void; workspaceEmpty: boolean }) {
-  const samples = workspaceEmpty ? (zh ? [
-    { title: '写点东西', text: '给一个两周的新功能排期写一份简短的计划，列出风险。' },
-    { title: '做个小工具', text: '写一个脚本，把文件夹里的图片按日期归档，给我一个能直接运行的文件。' },
-    { title: '问个问题', text: '解释一下 git rebase 和 merge 的区别，什么时候用哪个。' },
+export function WelcomeSamples({ zh, fill, workspaceEmpty, runtimes = [] }: { zh: boolean; fill: (text: string) => void; workspaceEmpty: boolean; runtimes?: RuntimeInfo[] }) {
+  // 输入框下面一行：现在能用哪些运行时（就绪的本机运行时 + 已连接的 Milo Cloud），用官方图标。
+  const service = useServiceModels()
+  const ready = runtimes.filter(info => info.id !== serviceRuntime && runtimeReady(info))
+  // 示例从用户最常交给 Milo 的事出发：没选工作空间时是日常办公，选了代码目录时是开发里的常见活。点一下填进输入框，用户改完再发。
+  const samples: { title: string; text: string; icon: typeof FileText }[] = workspaceEmpty ? (zh ? [
+    { title: '写本周周报', text: '把我这周在飞书里的会议、文档和消息整理成一份周报：按项目分组，写清进展、风险和下周计划。', icon: FileText },
+    { title: '整理一份表格', text: '把这份 Excel 按月汇总成对比表，算出环比，把异常的数字标出来并说明可能的原因。', icon: Table2 },
+    { title: '调研并做对比', text: '对比三款主流的团队协作工具：价格、核心功能、适合多大的团队，给我一张对比表和推荐。', icon: Compass },
   ] : [
-    { title: 'Write something', text: 'Draft a short two-week plan for a new feature and list the risks.' },
-    { title: 'Build a small tool', text: 'Write a script that files the images in a folder by date, and give me a file I can run as is.' },
-    { title: 'Ask a question', text: 'Explain the difference between git rebase and merge, and when to use each.' },
+    { title: 'Write my weekly report', text: 'Turn this week’s meetings, docs and messages into a weekly report grouped by project: progress, risks and next week’s plan.', icon: FileText },
+    { title: 'Tidy up a spreadsheet', text: 'Summarize this Excel file by month into a comparison table, compute month-over-month change, and flag the odd numbers with likely reasons.', icon: Table2 },
+    { title: 'Research and compare', text: 'Compare three popular team collaboration tools on price, core features and team size fit; give me a table and a recommendation.', icon: Compass },
   ]) : (zh ? [
-    { title: '看看这个项目', text: '读一遍工作目录，用一段话说明它是做什么的、怎么跑起来。' },
-    { title: '改一处代码', text: '挑一处最值得改的代码改好，改完跑一遍测试，告诉我怎么验收。' },
-    { title: '查一件事', text: '最近一周改过哪些文件，每个文件的改动是为了什么。' },
+    { title: '修一个 bug', text: '页面上点「保存」没反应，帮我找到原因并修好，补一条能复现它的测试，告诉我怎么验证。', icon: Bug },
+    { title: '加一个小功能', text: '给列表页加上按名称搜索和按时间排序，改完跑一遍测试，截图给我看效果。', icon: Sparkles },
+    { title: '审一遍改动', text: '看看我还没提交的改动，指出可能的 bug、遗漏的边界情况和可以简化的地方，按严重程度排好。', icon: ScanSearch },
   ] : [
-    { title: 'Look at this project', text: 'Read the working directory and explain in a paragraph what it does and how to run it.' },
-    { title: 'Change some code', text: 'Pick the one change most worth making, make it, run the tests, and tell me how to verify it.' },
-    { title: 'Find something out', text: 'Which files changed in the last week, and what was each change for?' },
+    { title: 'Fix a bug', text: 'Clicking “Save” on the page does nothing. Find the cause, fix it, add a test that reproduces it, and tell me how to verify.', icon: Bug },
+    { title: 'Add a small feature', text: 'Add search by name and sort by date to the list page, run the tests, and show me a screenshot of the result.', icon: Sparkles },
+    { title: 'Review my changes', text: 'Go through my uncommitted changes and point out likely bugs, missed edge cases and things to simplify, ordered by severity.', icon: ScanSearch },
   ])
   return <div className="welcome-guide">
-    <p className="welcome-samples-title">{zh ? '不知道从哪开始？试试这些' : 'Not sure where to start? Try one of these'}</p>
-    <div className="welcome-samples">{samples.map((sample, index) => <button type="button" className="welcome-sample" key={sample.title} style={{ animationDelay: `${index * 60}ms` }} onClick={() => fill(sample.text)}><b>{sample.title}</b>{sample.text}</button>)}</div>
-    <p className="welcome-hints">{zh ? '要几个角色一起做，在左栏建一个群；要定时做，放进自动化。' : 'Need several roles on it? Create a group in the sidebar. Scheduled runs go under Automations.'}</p>
+    {(ready.length > 0 || service.configured) && <p className="welcome-runtimes"><span>{zh ? '可用' : 'Ready'}</span>{ready.map(info => <span key={info.id}><RuntimeIcon runtime={info.id} size={18} />{info.name}</span>)}{service.configured && <span><MiloMark size={18} />Milo Cloud</span>}</p>}
+    <p className="welcome-samples-title">{zh ? '大家常让 Milo 做的事' : 'What people often ask Milo for'}</p>
+    <div className="welcome-samples">{samples.map((sample, index) => { const Glyph = sample.icon; return <button type="button" className="welcome-sample" key={sample.title} style={{ animationDelay: `${index * 60}ms` }} onClick={() => fill(sample.text)}><i className={`welcome-sample-icon is-${index % 3}`} aria-hidden="true"><Glyph size={16} /></i><b>{sample.title}</b>{sample.text}</button> })}</div>
+    <p className="welcome-hints">{zh ? '每周都要做的事放进自动化；需要几个人分工的，在左栏拉一个群。' : 'Put recurring work in Automations; for work that needs several people, start a group in the sidebar.'}</p>
   </div>
 }
 
@@ -384,7 +386,7 @@ export function RuntimeOverviewSettings({ zh, ob }: { zh: boolean; ob: Onboardin
     setBusy(true); setError('')
     try { await ob.reset() } catch (e) { setError((e as Error).message || (zh ? '没能重置，请重试。' : 'Could not reset. Retry.')) } finally { setBusy(false) }
   }
-  return <section id="settings-runtimes"><h2>{zh ? '运行时' : 'Runtimes'}</h2><p>{zh ? 'Milo 自己不带模型，靠本机的 CLI 或团队的推理服务跑 Agent。这里和首次启动的引导看到的是同一份检测结果。' : 'Milo ships without a model; agents run on a local CLI or your team’s inference service. This is the same detection the first-run guide shows.'}</p>
+  return <section id="settings-runtimes"><h2>{zh ? '运行时' : 'Runtimes'}</h2><p>{zh ? 'Milo 自己不带模型，靠本机的 CLI 或订阅 Milo 官方的 Milo Cloud 跑 Agent。这里和首次启动的引导看到的是同一份检测结果。' : 'Milo ships without a model; agents run on a local CLI or a Milo Cloud subscription. This is the same detection the first-run guide shows.'}</p>
     <div className="settings-card onboarding-settings">
       <OnboardingRows ob={ob} zh={zh} rows={rows} recommended="" compact />
       <div className="onboarding-settings-foot"><span>{ob.completed ? (zh ? `首次引导${date ? ` · ${date}` : ''} 已完成` : `First-run guide${date ? ` · ${date}` : ''} completed`) : (zh ? '首次引导 · 还没完成' : 'First-run guide · not finished')}{error && <b role="alert"> · {error}</b>}</span><span className="onboarding-notice-actions"><button type="button" className="onboarding-btn is-ghost is-sm" disabled={ob.runtimes.loading} onClick={ob.runtimes.refresh}>{zh ? '重新检测' : 'Detect again'}</button><button type="button" className="onboarding-btn is-ghost is-sm" disabled={busy || !ob.completed} onClick={() => void reset()}>{zh ? '重新显示引导' : 'Show the guide again'}</button></span></div>

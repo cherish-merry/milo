@@ -8,7 +8,7 @@ export type AutomationNotify = { feishu_webhook?: string; feishu_secret?: string
 export type AutomationMode = 'agent' | 'script'
 export type AutomationSession = 'new' | 'continue' | 'bind'
 export type Automation = { id: string; title: string; mode: AutomationMode; prompt?: string; script?: string; trigger: 'schedule' | 'manual'; cron?: string; once?: boolean; session: AutomationSession; task_id?: string; quiet?: boolean; precheck?: string; notify: AutomationNotify; workspace?: TaskWorkspaceDirectory; runtime?: string; model?: string; permission_mode?: TaskPermissionMode; flow_id?: string; enabled: boolean; next_run_at?: string; run_count: number; created_at: string; updated_at: string; runs: AutomationRun[] }
-export type AutomationInput = { title: string; mode: AutomationMode; prompt: string; script: string; trigger: 'schedule' | 'manual'; cron: string; once: boolean; session: AutomationSession; task_id: string; quiet: boolean; precheck: string; notify: AutomationNotify; workspace_id: string; runtime: string; model: string; permission_mode: TaskPermissionMode; flow_id: string; enabled?: boolean }
+export type AutomationInput = { title: string; mode: AutomationMode; prompt: string; script: string; trigger: 'schedule' | 'manual'; cron: string; once: boolean; session: AutomationSession; task_id: string; quiet: boolean; precheck: string; notify: AutomationNotify; workspace_id: string; runtime: string; model: string; permission_mode: TaskPermissionMode; enabled?: boolean }
 
 // 带工作目录的写操作需要本机同源标记，与任务接口一致。
 function call<T>(path: string, method: string, body?: unknown, signal?: AbortSignal) {
@@ -27,7 +27,7 @@ export const automationAPI = {
 }
 
 export function automationInput(value?: Automation): AutomationInput {
-  return { title: value?.title || '', mode: value?.mode || 'agent', prompt: value?.prompt || '', script: value?.script || '', trigger: value?.trigger || 'schedule', cron: value?.cron || '0 9 * * *', once: !!value?.once, session: value?.session || 'new', task_id: value?.session === 'bind' ? value.task_id || '' : '', quiet: !!value?.quiet, precheck: value?.precheck || '', notify: { ...value?.notify }, workspace_id: value?.workspace?.id || '', runtime: value?.runtime || '', model: value?.model || '', permission_mode: value?.permission_mode || 'auto', flow_id: value?.flow_id || '' }
+  return { title: value?.title || '', mode: value?.mode || 'agent', prompt: value?.prompt || '', script: value?.script || '', trigger: value?.trigger || 'schedule', cron: value?.cron || '0 9 * * *', once: !!value?.once, session: value?.session || 'new', task_id: value?.session === 'bind' ? value.task_id || '' : '', quiet: !!value?.quiet, precheck: value?.precheck || '', notify: { ...value?.notify }, workspace_id: value?.workspace?.id || '', runtime: value?.runtime || '', model: value?.model || '', permission_mode: value?.permission_mode || 'auto' }
 }
 
 // 计划编辑器：常用频率用表单选，其余直接写 Cron。表单与 Cron 双向转换，编辑时能还原成原来的选项。

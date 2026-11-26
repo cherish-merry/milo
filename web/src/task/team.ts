@@ -3,7 +3,7 @@ import { ApiError, request } from '../api'
 
 // 角色：名字、头像、职责一句、绑定（运行时 · 模型 · 推理强度），别的不配。见 docs/delegation.md。
 export type RoleBinding = { runtime: string; model?: string; effort?: string }
-export type Role = { id: string; name: string; enabled: boolean; avatar: { glyph: string; color: string }; job: string; binding: RoleBinding; unavailable?: string; working?: { task_id: string; parent_id: string; name: string; status: string }[]; groups?: number }
+export type Role = { id: string; name: string; enabled: boolean; avatar: { glyph: string; color: string; image?: string }; job: string; binding: RoleBinding; unavailable?: string; working?: { task_id: string; parent_id: string; name: string; status: string }[]; groups?: number }
 export type Group = { id: string; name: string; workspace?: { id?: string; name?: string; path?: string; device?: string }; owner: RoleBinding; owner_role?: string; members: string[]; chat_task?: string; created_at: string; updated_at: string }
 export type RoleDraft = Pick<Role, 'name' | 'avatar' | 'job' | 'binding'> & { enabled?: boolean }
 

@@ -5,8 +5,8 @@ import './account.css'
 
 // 账号就是推理服务的 Google 登录：不登录也能使用 Milo 的本机功能，只有连接推理服务时才要认证，
 // 用什么方式（Google 登录 / 管理员分配的令牌）由推理服务决定。signed_in 表示用 Google 账号连着推理服务；
-// server 是当前连接的（或默认的）推理服务地址；desktop 表示在桌面外壳里，Google 登录要在系统浏览器里进行。
-export type AccountView = { signed_in: boolean; account?: string; name?: string; picture?: string; server?: string; notice?: string; desktop?: boolean }
+// desktop 表示在桌面外壳里，Google 登录要在系统浏览器里进行。
+export type AccountView = { signed_in: boolean; account?: string; name?: string; picture?: string; notice?: string; desktop?: boolean }
 type LoginStatus = { status: 'pending' | 'done' | 'failed'; error?: string; account?: string }
 
 const AccountContext = createContext<{ account: AccountView; refresh: () => Promise<void>; signOut: () => Promise<void> } | null>(null)
@@ -53,9 +53,9 @@ function GoogleMark() {
 // GoogleSignIn 用 Google 账号登录（或注册）一个推理服务，用在「连接推理服务」里。
 // 浏览器里在当前标签页跳到 Google，完成后回到 Milo；桌面端在系统浏览器里登录（Google 不允许在内嵌网页里登录），
 // 完成后外壳把窗口切回前台，这里轮询到结果后调用 done。
-export function GoogleSignIn({ zh, url, desktop, notice, disabled, done }: { zh: boolean; url: string; desktop?: boolean; notice?: string; disabled?: boolean; done: () => void }) {
+export function GoogleSignIn({ zh, desktop, notice, disabled, done }: { zh: boolean; desktop?: boolean; notice?: string; disabled?: boolean; done: () => void }) {
   const [login, setLogin] = useState<{ id: string; url: string } | null>(null)
-  const [starting, setStarting] = useState<'' | 'login' | 'register'>(''), [error, setError] = useState('')
+  const [starting, setStarting] = useState<'' | 'login'>(''), [error, setError] = useState('')
   const failed = zh ? 'Google 登录没有完成，请重试。' : 'Google sign-in did not finish. Try again.'
   // done 每次渲染都可能是新函数，放进 ref，免得轮询被重新开始。
   const finished = useRef(done)
@@ -80,13 +80,14 @@ export function GoogleSignIn({ zh, url, desktop, notice, disabled, done }: { zh:
     timer = window.setTimeout(poll, 1500)
     return () => { stopped = true; window.clearTimeout(timer) }
   }, [login, failed])
-  async function start(intent: 'login' | 'register') {
+  // 没有单独的注册：Milo Cloud 在第一次 Google 登录时自动建账号。
+  async function start(intent: 'login') {
     if (login || starting) return
     setError('')
     setStarting(intent)
     const redirect = !desktop
     try {
-      const started = await request<{ id: string; login_url: string }>('/api/account/login', { method: 'POST', body: JSON.stringify({ url, register: intent === 'register', redirect }) })
+      const started = await request<{ id: string; login_url: string }>('/api/account/login', { method: 'POST', body: JSON.stringify({ register: false, redirect }) })
       if (redirect) { window.location.assign(started.login_url); return }
       setLogin({ id: started.id, url: started.login_url })
       // 桌面端把新窗口交给系统浏览器；下面始终留着登录链接，以防没有打开。
@@ -104,7 +105,7 @@ export function GoogleSignIn({ zh, url, desktop, notice, disabled, done }: { zh:
       {starting === 'login' || login ? <LoaderCircle size={18} className="account-spin" aria-hidden="true" /> : <GoogleMark />}
       <span>{login ? (zh ? '等待在浏览器中完成登录…' : 'Waiting for sign-in in your browser…') : starting === 'login' ? (zh ? '正在打开 Google 登录…' : 'Opening Google sign-in…') : (zh ? '使用 Google 账号登录' : 'Sign in with Google')}</span>
     </button>
-    {!login && <p className="account-register">{zh ? '第一次使用这个推理服务？' : 'New to this service?'} <button type="button" className="account-link-button" disabled={disabled || waiting} aria-busy={starting === 'register'} onClick={() => void start('register')}>{starting === 'register' ? (zh ? '正在打开 Google 注册…' : 'Opening Google sign-up…') : (zh ? '使用 Google 账号注册' : 'Register with Google')}</button></p>}
+    {!login && <p className="account-register">{zh ? '第一次用 Google 登录会自动创建 Milo Cloud 账号。' : 'First-time Google sign-in creates your Milo Cloud account.'}</p>}
     {login && <p className="account-hint" role="status">{zh ? '已在浏览器中打开 Google 登录页面，登录完成后自动连接。' : 'Google sign-in opened in your browser. Milo connects when you finish.'} <a href={login.url} target="_blank" rel="noreferrer">{zh ? '没有打开？打开登录页面' : 'Not opened? Open the sign-in page'}<ExternalLink size={14} aria-hidden="true" /></a> <button type="button" className="account-link-button" onClick={() => setLogin(null)}>{zh ? '取消登录' : 'Cancel sign-in'}</button></p>}
     {error && <p className="account-message account-error" role="alert"><CircleAlert size={16} aria-hidden="true" /><span>{error}</span></p>}
   </div>

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -15,8 +16,9 @@ import (
 	"github.com/milo-dev/milo/internal/runner"
 )
 
-// builtinServerURL 是打包时内置的默认推理服务地址，由打包脚本通过 -ldflags -X 注入（MILO_SERVER_URL）。
-// 它只是连接推理服务时预先填好的地址，用户可以改。
+// builtinServerURL 是打包时内置的推理服务入口（调度服务）地址，由打包脚本通过 -ldflags -X 注入（MILO_SERVER_URL）。
+// 客户端只连这一个入口：界面不显示、也不让用户填写地址；登录、模型目录、订阅、技能同步地址都向它要。
+// 本机开发时可以用环境变量 MILO_SERVER_URL 覆盖（见 serviceURL）。
 //
 // 不登录也能使用 Milo 的本机功能；只有连接推理服务时才要认证。用什么方式认证（Google 登录 / 管理员分配的令牌）
 // 由推理服务决定：连接前读它的 /api/auth/methods，客户端照着显示，本机不决定要不要登录。
@@ -31,11 +33,38 @@ const (
 	accountCheckInterval = 5 * time.Minute
 )
 
+// errNoService：这个版本没有内置推理服务入口（开发构建没设 MILO_SERVER_URL）。
+var errNoService = errors.New("这个版本的 Milo 没有配置 Milo Cloud，只能使用本机运行时")
+
 // ActivateWindowLine 是登录完成后后端写给桌面外壳的一行：外壳读到后把 Milo 窗口切到前台。
 const ActivateWindowLine = "Milo: bring the window to the front"
 
-// defaultServiceURL 是连接推理服务时预先填好的地址。
-func defaultServiceURL() string { return strings.TrimSuffix(strings.TrimSpace(builtinServerURL), "/") }
+// serviceURL 是推理服务入口的地址：环境变量 MILO_SERVER_URL（本机开发用）优先，否则用打包内置的地址。
+// 为空表示这个版本没有内置推理服务，只能用本机运行时。
+func serviceURL() string {
+	value := os.Getenv("MILO_SERVER_URL")
+	if strings.TrimSpace(value) == "" {
+		value = builtinServerURL
+	}
+	return strings.TrimSuffix(strings.TrimSpace(value), "/")
+}
+
+// pinInferenceService 在启动时丢掉连着别的地址的旧连接（以前允许用户自己填地址）：
+// 那个令牌属于另一个服务，不再使用，用户按内置入口重新登录。没有内置入口时不动。
+func pinInferenceService(dataDir string) {
+	target := serviceURL()
+	if target == "" {
+		return
+	}
+	store := runner.ModelSettingsStore{Root: dataDir}
+	saved, err := store.LoadInferenceService()
+	if err != nil || saved.URL == "" || saved.URL == target {
+		return
+	}
+	if _, err := store.SaveInferenceService(runner.InferenceServiceUpdate{}); err == nil {
+		revokeInferenceLogin(saved)
+	}
+}
 
 // accountLogin 是进行中的 Google 登录；同一时间只保留最近一次，新的登录替换旧的。
 type accountLogin struct {
@@ -66,7 +95,6 @@ type accountView struct {
 	Account  string `json:"account,omitempty"`
 	Name     string `json:"name,omitempty"`
 	Picture  string `json:"picture,omitempty"`
-	Server   string `json:"server,omitempty"`
 	Notice   string `json:"notice,omitempty"`
 	// Desktop 表示界面在桌面外壳里：Google 登录要在系统浏览器里进行（Google 不允许在内嵌网页里登录）。
 	Desktop bool `json:"desktop,omitempty"`
@@ -94,11 +122,8 @@ func (s *Service) getAccount(w http.ResponseWriter, r *http.Request) {
 // accountView 返回登录状态；距上次核对超过 accountCheckInterval 时先向服务端核对令牌。
 // 服务端明确拒绝时断开推理服务（本机功能照常可用），下次连接时重新认证；连不上服务端（离线）时保持连接。
 func (s *Service) accountView(ctx context.Context) accountView {
-	view := accountView{Server: defaultServiceURL(), Desktop: s.Desktop}
+	view := accountView{Desktop: s.Desktop}
 	service, ok := s.session()
-	if ok {
-		view.Server = service.URL
-	}
 	s.account.mu.Lock()
 	stale := ok && s.Now().Sub(s.account.checked) >= accountCheckInterval
 	if stale {
@@ -152,8 +177,6 @@ func (s *Service) startAccountLogin(w http.ResponseWriter, r *http.Request) {
 		Register bool `json:"register"`
 		// Redirect 为 true 时登录在界面所在的标签页里进行，完成后回到 Milo。
 		Redirect bool `json:"redirect"`
-		// URL 是要登录的推理服务地址；留空时用当前连接的服务，再没有就用内置的默认地址。
-		URL string `json:"url"`
 	}
 	if r.ContentLength != 0 {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
@@ -165,15 +188,9 @@ func (s *Service) startAccountLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	store := runner.ModelSettingsStore{Root: s.DataDir}
 	previous, _ := store.LoadInferenceService()
-	target := strings.TrimSuffix(strings.TrimSpace(input.URL), "/")
+	target := serviceURL()
 	if target == "" {
-		target = previous.URL
-	}
-	if target == "" {
-		target = defaultServiceURL()
-	}
-	if !runner.ValidInferenceServiceURL(target) {
-		writeError(w, http.StatusBadRequest, errors.New("请填写有效的推理服务地址"))
+		writeError(w, http.StatusConflict, errNoService)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -258,7 +275,7 @@ func (s *Service) finishAccountLogin(w http.ResponseWriter, r *http.Request) {
 	if s.Activate != nil {
 		message = fmt.Sprintf("账号 %s 已登录，已切回 Milo 窗口。这个页面可以关闭。", result.Email)
 	}
-	remoteturn.WriteLoginPage(w, http.StatusOK, "已登录推理服务", message)
+	remoteturn.WriteLoginPage(w, http.StatusOK, "已登录 Milo Cloud", message)
 }
 
 func (s *Service) completeAccountLogin(ctx context.Context, current *accountLogin, code, failure string) (remoteturn.LoginResult, error) {

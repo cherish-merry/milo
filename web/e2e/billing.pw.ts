@@ -49,7 +49,7 @@ for (const width of [1280, 390]) {
     const state = { balance: 0 }
     const posted = await open(page, width, state)
     const panel = page.locator('.billing-panel')
-    await expect(panel.getByText('余额不足，推理服务已暂停')).toBeVisible()
+    await expect(panel.getByText('余额不足，Milo Cloud 已暂停')).toBeVisible()
     await expect(panel.locator('.billing-balance b')).toHaveText('US$0.00')
     if (shots) await page.screenshot({ path: `${shots}/billing-empty-${width}.png`, fullPage: true })
     await panel.getByRole('radio', { name: 'US$50.00' }).click()

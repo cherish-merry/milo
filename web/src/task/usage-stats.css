@@ -78,7 +78,7 @@
   .usage-bar>span,.usage-table tbody tr,.usage-empty button,.usage-error button{transition:none}
 }
 
-/* 余额与充值：余额一张卡片，下面是金额选项和付款按钮；流水沿用用量表格。 */
+/* 订阅：状态一张卡片，下面是套餐选项和付款按钮；订阅记录沿用用量表格。 */
 .billing-panel .usage-section-heading button.billing-refresh{display:inline-flex;align-items:center;gap:var(--milo-space-1);padding:var(--milo-space-1) var(--milo-space-3);border:1px solid var(--milo-line);border-radius:var(--milo-r-sm);background:transparent;color:var(--milo-text-2);font-size:var(--milo-fs-xs);cursor:pointer}
 .billing-panel .billing-refresh:hover{background:var(--milo-fill-hover)}
 .billing-card{display:grid;gap:var(--milo-space-4);padding:var(--milo-space-5);border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised)}
@@ -102,5 +102,16 @@
 .usage-stats .billing-waiting{display:flex;flex-wrap:wrap;align-items:center;gap:var(--milo-space-2);color:var(--milo-text-2)}
 .billing-waiting a{display:inline-flex;align-items:center;gap:2px;color:var(--milo-accent)}
 .usage-stats .billing-error{color:var(--milo-danger)}
+.quota-card{gap:var(--milo-space-4)}
+.quota-row{display:grid;gap:var(--milo-space-2)}
+.quota-label{display:flex;align-items:baseline;justify-content:space-between;gap:var(--milo-space-3)}
+.quota-label span{font-size:var(--milo-fs-sm);font-weight:500;line-height:1.6;color:var(--milo-text)}
+.quota-label b{font-size:var(--milo-fs-sm);font-weight:600;line-height:1.6;color:var(--milo-text-strong);font-variant-numeric:tabular-nums}
+.quota-bar{height:8px;border-radius:var(--milo-r-full,9999px);background:var(--milo-fill);overflow:hidden}
+.quota-bar>i{display:block;height:100%;background:var(--milo-accent);transform-origin:left center;transition:transform var(--milo-motion-base,220ms) cubic-bezier(.4,0,.2,1)}
+.quota-full .quota-bar>i{background:var(--milo-danger)}
+.quota-full .quota-label b{color:var(--milo-danger)}
+.quota-row small{font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-text-3)}
+@media (prefers-reduced-motion:reduce){.quota-bar>i{transition:none}}
 .billing-entries td.billing-detail{max-width:260px;overflow:hidden;text-overflow:ellipsis;text-align:left;color:var(--milo-text-3)}
 .billing-entries td.billing-positive{color:var(--milo-success,var(--milo-text-strong))}

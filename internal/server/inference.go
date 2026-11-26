@@ -22,7 +22,7 @@ func (s *Service) registerInference(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/inference/models", s.inferenceModels)
 	mux.HandleFunc("GET /api/inference/usage", s.inferenceUsage)
 	mux.HandleFunc("GET /api/inference/billing", s.inferenceBilling)
-	mux.HandleFunc("POST /api/inference/billing/topup", s.inferenceTopup)
+	mux.HandleFunc("POST /api/inference/billing/subscribe", s.inferenceSubscribe)
 	mux.HandleFunc("GET /api/inference/sync", s.skillSyncStatus)
 	mux.HandleFunc("POST /api/inference/sync", s.syncSkillsNow)
 	mux.HandleFunc("PUT /api/inference/sync/excluded", s.excludeSkill)
@@ -65,6 +65,8 @@ func (s *Service) excludeSkill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.skillSync.Status())
 }
 
+// getInference 返回连接状态，不返回地址：推理服务的地址由打包内置，不展示给用户。
+// available 表示这个版本内置了推理服务入口；connected 表示已经登录（或填了令牌）。
 func (s *Service) getInference(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	value, err := (runner.ModelSettingsStore{Root: s.DataDir}).LoadInferenceService()
@@ -72,20 +74,21 @@ func (s *Service) getInference(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	// default_url 是还没连接时预先填好的地址（打包时内置的默认推理服务）。
-	writeJSON(w, http.StatusOK, struct {
-		runner.InferenceService
-		DefaultURL string `json:"default_url,omitempty"`
-	}{value, defaultServiceURL()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"available": serviceURL() != "",
+		"connected": value.URL != "" && value.HasToken,
+		"has_token": value.HasToken,
+		"account":   value.Account,
+	})
 }
 
 // inferenceAuth 代为读取推理服务接受的认证方式：要不要登录、用 Google 还是令牌由服务端决定。
 // 不会告诉认证方式的旧版服务按两种都可能处理（legacy），由界面都显示出来。
 func (s *Service) inferenceAuth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	target := strings.TrimSuffix(strings.TrimSpace(r.URL.Query().Get("url")), "/")
-	if !runner.ValidInferenceServiceURL(target) {
-		writeError(w, http.StatusBadRequest, errors.New("请填写有效的推理服务地址"))
+	target := serviceURL()
+	if target == "" {
+		writeError(w, http.StatusConflict, errNoService)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -96,24 +99,38 @@ func (s *Service) inferenceAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err)
+		// 不把内部地址带给界面。
+		writeError(w, http.StatusBadGateway, errors.New("暂时连不上 Milo Cloud，请检查网络后重试"))
 		return
 	}
 	writeJSON(w, http.StatusOK, methods)
 }
 
+// putInference 用管理员分配的令牌连接（token），或断开（disconnect）。地址总是内置的入口，界面不能指定。
 func (s *Service) putInference(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	var input runner.InferenceServiceUpdate
+	var input struct {
+		Token      string `json:"token"`
+		Disconnect bool   `json:"disconnect"`
+	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		writeError(w, http.StatusBadRequest, errors.New("invalid inference service request"))
+		writeError(w, http.StatusBadRequest, errors.New("invalid Milo Cloud request"))
 		return
+	}
+	update := runner.InferenceServiceUpdate{}
+	if !input.Disconnect {
+		target := serviceURL()
+		if target == "" {
+			writeError(w, http.StatusConflict, errNoService)
+			return
+		}
+		update = runner.InferenceServiceUpdate{URL: target, Token: strings.TrimSpace(input.Token)}
 	}
 	store := runner.ModelSettingsStore{Root: s.DataDir}
 	old, _ := store.LoadInferenceService()
-	value, err := store.SaveInferenceService(input)
+	value, err := store.SaveInferenceService(update)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, runner.ErrModelSettingsValidation) {
@@ -126,9 +143,9 @@ func (s *Service) putInference(w http.ResponseWriter, r *http.Request) {
 	if value.Token != old.Token {
 		revokeInferenceLogin(old)
 	}
-	// 换了推理服务或令牌：立即按新的服务同步技能。
+	// 换了令牌：立即按新的身份同步技能。
 	s.skillSync.Wake()
-	writeJSON(w, http.StatusOK, value)
+	writeJSON(w, http.StatusOK, map[string]any{"available": true, "connected": value.URL != "" && value.HasToken, "has_token": value.HasToken, "account": value.Account})
 }
 
 func (s *Service) inferenceModels(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +164,7 @@ func (s *Service) inferenceModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "url": service.URL, "account": service.Account, "models": catalog.Models, "default_model": catalog.DefaultModel})
+	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "account": service.Account, "models": catalog.Models, "default_model": catalog.DefaultModel})
 }
 
 // inferenceUsage 代为读取当前用户在推理服务上的用量：用量由调度服务记账，令牌不经过浏览器。
@@ -173,7 +190,7 @@ func (s *Service) inferenceUsage(w http.ResponseWriter, r *http.Request) {
 	report, err := remoteturn.FetchUsage(ctx, service.URL, service.Token, query)
 	if err != nil {
 		if errors.Is(err, remoteturn.ErrTokenRejected) {
-			err = errors.New("推理服务拒绝了令牌（登录可能已过期），请重新登录或填写令牌")
+			err = errors.New("Milo Cloud 拒绝了令牌（登录可能已过期），请重新登录或填写令牌")
 		}
 		writeError(w, http.StatusBadGateway, err)
 		return
@@ -181,7 +198,7 @@ func (s *Service) inferenceUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "account": service.Account, "usage": report})
 }
 
-// inferenceBilling 代为读取当前用户在推理服务上的余额、流水和充值订单。
+// inferenceBilling 代为读取当前用户在 Milo Cloud 上的订阅状态、套餐、订阅记录和订单。
 func (s *Service) inferenceBilling(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	service, err := (runner.ModelSettingsStore{Root: s.DataDir}).LoadInferenceService()
@@ -207,16 +224,16 @@ func (s *Service) inferenceBilling(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "billing": billing})
 }
 
-// inferenceTopup 代为创建充值订单，返回收银台链接，由界面用系统浏览器打开。
-func (s *Service) inferenceTopup(w http.ResponseWriter, r *http.Request) {
+// inferenceSubscribe 代为按套餐创建订阅订单，返回收银台链接，由界面用系统浏览器打开。
+func (s *Service) inferenceSubscribe(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var input struct {
-		Amount string `json:"amount"`
+		Plan string `json:"plan"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || strings.TrimSpace(input.Amount) == "" {
-		writeError(w, http.StatusBadRequest, errors.New("请选择充值金额"))
+	if err := decoder.Decode(&input); err != nil || strings.TrimSpace(input.Plan) == "" {
+		writeError(w, http.StatusBadRequest, errors.New("请选择订阅套餐"))
 		return
 	}
 	service, err := (runner.ModelSettingsStore{Root: s.DataDir}).LoadInferenceService()
@@ -225,12 +242,12 @@ func (s *Service) inferenceTopup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if service.URL == "" || service.Token == "" {
-		writeError(w, http.StatusConflict, errors.New("请先连接推理服务并登录"))
+		writeError(w, http.StatusConflict, errors.New("请先连接 Milo Cloud 并登录"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	order, err := remoteturn.CreateTopup(ctx, service.URL, service.Token, strings.TrimSpace(input.Amount))
+	order, err := remoteturn.CreateSubscription(ctx, service.URL, service.Token, strings.TrimSpace(input.Plan))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, serviceError(err))
 		return
@@ -240,7 +257,7 @@ func (s *Service) inferenceTopup(w http.ResponseWriter, r *http.Request) {
 
 func serviceError(err error) error {
 	if errors.Is(err, remoteturn.ErrTokenRejected) {
-		return errors.New("推理服务拒绝了令牌（登录可能已过期），请重新登录或填写令牌")
+		return errors.New("Milo Cloud 拒绝了令牌（登录可能已过期），请重新登录或填写令牌")
 	}
 	return err
 }

@@ -1,0 +1,55 @@
+/*
+ * 精简后的自动化表单：标题区（图标 + 一句说明）→「做什么」卡（名字 + 提示词）→「什么时候运行」卡 → 底栏（目录、模型、按钮）。
+ * 卡片在浮层上用内凹底色 + 1px 内描边分层，输入框本身不再画框。
+ */
+.automation-dialog.is-simple { width: min(640px, calc(100vw - var(--milo-space-8))); border: 0 !important; border-radius: var(--milo-r-2xl); background: var(--milo-overlay); box-shadow: var(--milo-e4); overflow: visible; animation: milo-dialog-in var(--milo-motion-slow) var(--milo-ease-out); }
+.automation-dialog.is-simple::backdrop { background: rgb(12 12 20 / .32); backdrop-filter: blur(2px); }
+:root[data-theme=dark] .automation-dialog.is-simple::backdrop { background: rgb(0 0 0 / .55); }
+.automation-dialog.is-simple > form { border-radius: inherit; }
+
+.is-simple .automation-dialog-head { align-items: center; gap: var(--milo-space-3); padding: var(--milo-space-6) var(--milo-space-6) var(--milo-space-4); }
+.automation-dialog-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--milo-r-md); background: var(--milo-accent-soft); color: var(--milo-accent-text); }
+.automation-dialog-icon .mi-duo { color: var(--milo-accent); opacity: .3; }
+.is-simple .automation-dialog-head > div { flex: 1; min-width: 0; }
+.is-simple .automation-dialog-head h2 { font-size: var(--milo-fs-xl); line-height: 1.3; }
+.is-simple .automation-dialog-head p { margin: 2px 0 0; }
+
+.is-simple .automation-dialog-scroll { display: flex; flex-direction: column; gap: var(--milo-space-3); padding: 0 var(--milo-space-6) var(--milo-space-4); }
+.automation-card { border-radius: var(--milo-r-lg); background: var(--milo-inset); box-shadow: inset 0 0 0 1px var(--milo-line); }
+
+/* 做什么：名字像标题，提示词是正文，中间一条细线 */
+.automation-what { display: flex; flex-direction: column; overflow: hidden; background: var(--milo-raised); box-shadow: var(--milo-e1), var(--milo-highlight); transition: box-shadow var(--milo-motion-fast) var(--milo-ease-out); }
+.automation-what:focus-within { box-shadow: 0 0 0 1px var(--milo-accent-line), 0 0 0 4px var(--milo-accent-softer); }
+.automation-dialog.is-simple .automation-what :is(input, textarea) { width: 100%; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; color: var(--milo-text-strong); font: inherit; }
+.automation-dialog.is-simple .automation-name { height: 52px; padding: 0 var(--milo-space-4); border-bottom: 1px solid var(--milo-line) !important; font-size: var(--milo-fs-lg) !important; font-weight: 600 !important; }
+.automation-dialog.is-simple .automation-what textarea { min-height: 168px; padding: var(--milo-space-3) var(--milo-space-4) var(--milo-space-4); resize: vertical; font-size: var(--milo-fs-md); line-height: 1.7; }
+.automation-dialog.is-simple .automation-what textarea.is-code { font-family: var(--milo-font-mono); font-size: var(--milo-fs-sm); }
+
+/* 什么时候运行 */
+.automation-when { display: flex; flex-direction: column; gap: var(--milo-space-3); padding: var(--milo-space-4); }
+.automation-when > header { display: flex; align-items: center; justify-content: space-between; gap: var(--milo-space-3); }
+.automation-when h3 { margin: 0; font-size: var(--milo-fs-sm); font-weight: 600; color: var(--milo-text-strong); }
+.automation-when-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--milo-space-2) var(--milo-space-4); }
+.automation-when-note { margin: 0; font-size: var(--milo-fs-sm); color: var(--milo-text-3); }
+.is-simple .automation-when .automation-row { display: block; margin: 0; }
+.is-simple .automation-when .automation-row-label { display: none; }
+.is-simple .automation-when .automation-preview { display: inline-flex; margin: 0; padding: var(--milo-space-1) var(--milo-space-3); border-radius: var(--milo-r-pill); background: var(--milo-accent-softer); color: var(--milo-accent-text); font-size: var(--milo-fs-xs); font-variant-numeric: tabular-nums; }
+.is-simple .automation-when .automation-preview.is-error { background: var(--milo-danger-soft); color: var(--milo-danger); }
+.automation-dialog.is-simple .automation-when :is(select, input[type=time], input[type=number], .automation-cron) { background: var(--milo-raised); }
+
+.automation-legacy { margin: 0; padding: var(--milo-space-2) var(--milo-space-3); border-radius: var(--milo-r-sm); background: var(--milo-fill-hover); font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.is-simple .automation-warning { margin: 0; }
+
+/* 底栏：左边目录和模型，右边取消 / 创建 */
+.automation-dialog-foot { position: relative; display: flex; align-items: center; gap: var(--milo-space-2); padding: var(--milo-space-3) var(--milo-space-6) var(--milo-space-5); border-top: 1px solid var(--milo-line); }
+.automation-dialog-context { display: flex; flex: 1; align-items: center; gap: var(--milo-space-1); min-width: 0; }
+.automation-dialog-foot .automation-submit { min-width: 88px; }
+/* 模型面板在弹窗底部向上展开，靠左对齐，宽度不超过弹窗 */
+.automation-dialog-foot .model-menu.model-panel, .automation-dialog-foot .model-menu.model-panel.has-effort { left: 0; right: auto; bottom: calc(100% + var(--milo-space-2)); width: min(600px, calc(100vw - var(--milo-space-12))); }
+
+@media (max-width: 600px) {
+  .automation-dialog-foot { flex-wrap: wrap; padding: var(--milo-space-3) var(--milo-space-4) var(--milo-space-4); }
+  .automation-dialog-context { flex-basis: 100%; }
+  .is-simple .automation-dialog-scroll { padding: 0 var(--milo-space-4) var(--milo-space-4); }
+}
+@media (prefers-reduced-motion: reduce) { .automation-dialog.is-simple, .automation-what { animation: none; transition: none; } }

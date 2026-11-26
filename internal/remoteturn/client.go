@@ -72,7 +72,7 @@ func (c *syncDiscovery) resolve(serviceURL, token string) (string, error) {
 		err = skillsync.ErrSyncDisabled
 	default:
 		if syncURL, err = resolveServiceURL(serviceURL, config.SkillSync.URL); err != nil {
-			err = &skillsync.OfflineError{Reason: "推理服务下发的技能同步地址无效：" + err.Error()}
+			err = &skillsync.OfflineError{Reason: "Milo Cloud 下发的技能同步地址无效：" + err.Error()}
 			return "", err
 		}
 	}
@@ -83,7 +83,7 @@ func (c *syncDiscovery) resolve(serviceURL, token string) (string, error) {
 // steerReplyTimeout 是等推理服务器答复一条插话的上限。
 var steerReplyTimeout = 15 * time.Second
 
-var errConnectionLost = errors.New("与推理服务的连接中断，本轮没有完成；已有成果保留，可以继续执行")
+var errConnectionLost = errors.New("与 Milo Cloud 的连接中断，本轮没有完成；已有成果保留，可以继续执行")
 
 func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runner.AgentResponse, invokeErr error) {
 	// 没有收到推理服务的结果时，请求里的会话 ID 不算已建立的会话。
@@ -94,7 +94,7 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 	}()
 	model, ok := runner.ServiceModelID(r.Model)
 	if !ok {
-		return runner.AgentResponse{}, errors.New("远程推理需要选择推理服务的模型")
+		return runner.AgentResponse{}, errors.New("远程推理需要选择 Milo Cloud 的模型")
 	}
 	if r.Workspace == "" || !runner.UUIDPattern.MatchString(r.SessionID) {
 		return runner.AgentResponse{}, errors.New("workspace and valid UUID session are required")
@@ -135,9 +135,9 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 	if err != nil {
 		var upstream *UpstreamError
 		if errors.As(err, &upstream) {
-			return runner.AgentResponse{}, fmt.Errorf("推理服务拒绝了这一轮：%s", upstream.Message)
+			return runner.AgentResponse{}, fmt.Errorf("Milo Cloud 拒绝了这一轮：%s", upstream.Message)
 		}
-		return runner.AgentResponse{}, fmt.Errorf("连不上推理服务：%w", err)
+		return runner.AgentResponse{}, fmt.Errorf("连不上 Milo Cloud：%w", err)
 	}
 	link := newLink(reader, conn, conn)
 	defer link.close()

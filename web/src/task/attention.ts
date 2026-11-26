@@ -112,13 +112,11 @@ export function useTaskAttention(tasks: Task[], selectedId: string) {
 
 // ---- 群：有事等你时发系统通知 ----
 
-// 系统通知权限。客户端里由外壳的通知插件接管 window.Notification、走系统原生通知，不用向浏览器要权限；
-// 网页版不直接弹浏览器的授权框（只显示一串地址、不说为什么），先在群聊里用提示条说明用途，用户点「开启」才请求。
-export type NoticeState = 'granted' | 'default' | 'denied' | 'unsupported'
-const promptKey = 'milo.notify.prompt.dismissed'
-const noticeListeners = new Set<() => void>()
-function noticeChanged() { noticeListeners.forEach(listener => listener()) }
-function subscribeNotice(listener: () => void) { noticeListeners.add(listener); return () => { noticeListeners.delete(listener) } }
+// 系统通知一律用平台自己的：客户端里外壳的通知插件接管 window.Notification、走 macOS / Windows 原生通知，
+// 授权由系统自己管，不用向页面要；网页版用浏览器自己的通知和授权框，不再自己画说明条。
+// 浏览器只在用户操作里才肯弹授权框，所以在群里第一次点按或按键时请求一次，之后由浏览器记住结果（可在地址栏的站点设置里改）。
+type NoticeState = 'granted' | 'default' | 'denied' | 'unsupported'
+const askedKey = 'milo.notify.asked'
 
 function noticeState(): NoticeState {
   if (inDesktopShell()) return 'granted'
@@ -126,18 +124,22 @@ function noticeState(): NoticeState {
   return Notification.permission as NoticeState
 }
 
-function promptDismissed() { try { return localStorage.getItem(promptKey) === '1' } catch { return false } }
+function asked() { try { return localStorage.getItem(askedKey) === '1' } catch { return false } }
 
-// 群聊里要不要显示「开启系统通知」提示条：网页版、还没问过、用户没点过「暂不」。
-export function useNotificationPrompt() {
-  const state = useSyncExternalStore(subscribeNotice, noticeState)
-  const dismissed = useSyncExternalStore(subscribeNotice, promptDismissed)
-  return {
-    show: state === 'default' && !dismissed,
-    // 必须在用户的点击里调用，浏览器才会弹授权框。
-    enable: async () => { try { await Notification.requestPermission() } catch { /* 不支持就算了 */ } noticeChanged() },
-    dismiss: () => { try { localStorage.setItem(promptKey, '1') } catch { /* 存不下时只在本页有效 */ } noticeChanged() },
-  }
+// 有群时挂上：网页版还没授权也没问过，就在下一次用户操作里让浏览器弹它自己的授权框。
+function useBrowserNoticePermission(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled || noticeState() !== 'default' || asked()) return
+    const ask = () => {
+      remove()
+      try { localStorage.setItem(askedKey, '1') } catch { /* 存不下时下次打开再问 */ }
+      try { void Notification.requestPermission() } catch { /* 不支持就算了 */ }
+    }
+    const remove = () => { window.removeEventListener('pointerdown', ask, true); window.removeEventListener('keydown', ask, true) }
+    window.addEventListener('pointerdown', ask, true)
+    window.addEventListener('keydown', ask, true)
+    return remove
+  }, [enabled])
 }
 
 // 发一条系统通知。客户端里插件的通知没有点击回调，点通知会把 Milo 切到前台。
@@ -164,12 +166,13 @@ function groupSignals(task: GroupTask, zh: boolean): Array<{ key: string; title:
   return signals
 }
 
-// useGroupAttention 在任务工作区挂一次：群里出现新的“@你”时发系统通知，点开落到群聊里那个任务的话题。
+// useGroupAttention 在任务工作区挂一次：群里出现新的“@你”时发系统通知（网页版用浏览器通知，客户端用系统原生通知），点开落到群聊里那个任务的话题。
 // 打开页面后的第一份列表只作起点；正开着那个群聊且窗口在前台时不通知。
 export function useGroupAttention(tasks: GroupTask[], groups: GroupLike[], zh: boolean, selectedId: string, open: (chatId: string, taskId: string) => void) {
   const seen = useRef<Set<string> | null>(null)
   const current = useRef(selectedId), opener = useRef(open)
   current.current = selectedId; opener.current = open
+  useBrowserNoticePermission(groups.length > 0)
   useEffect(() => {
     if (!groups.length) return
     const next = new Set<string>()

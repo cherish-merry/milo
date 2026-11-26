@@ -4,7 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f7f5" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- 图标地址带版本号：浏览器按地址缓存标签页图标，换了图标不改地址就一直显示旧的。 -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
     <title>Milo</title>
     <script>
       // 界面兜底：主脚本在旧浏览器内核上解析失败、启动时抛错、或迟迟没有画出内容时，在窗口里说明原因和日志位置，
