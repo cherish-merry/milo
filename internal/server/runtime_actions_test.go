@@ -194,3 +194,24 @@ func TestOnboardingSettings(t *testing.T) {
 		t.Fatalf("put: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestLoginPageURLSkipsLocalCallbackAndSplitChunks(t *testing.T) {
+	state := &runtimeActionState{actions: map[string]*runtimeAction{}}
+	log, err := os.CreateTemp(t.TempDir(), "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	action := &runtimeAction{log: log}
+	w := &runtimeActionWriter{state: state, action: action}
+	// Codex 的真实输出：先是本机回调服务地址，登录页链接很长、可能被拆成两次写入。
+	for _, chunk := range []string{
+		"Starting local login server on http://localhost:1455.\r\nIf your browser did not open, navigate to this URL to authenticate:\r\n\r\nhttps://auth.openai.com/oauth/author",
+		"ize?client_id=abc&state=xyz\r\n",
+	} {
+		_, _ = w.Write([]byte(chunk))
+	}
+	if want := "https://auth.openai.com/oauth/authorize?client_id=abc&state=xyz"; action.URL != want {
+		t.Fatalf("url = %q, want %q", action.URL, want)
+	}
+}

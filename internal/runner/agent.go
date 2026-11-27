@@ -409,22 +409,7 @@ type claudeStreamEvent struct {
 		ToolUseID string          `json:"tool_use_id"`
 		ToolInput json.RawMessage `json:"tool_input"`
 	} `json:"permission_denials"`
-	Event struct {
-		Type  string `json:"type"`
-		Index int    `json:"index"`
-		Delta struct {
-			Type        string `json:"type"`
-			Text        string `json:"text"`
-			Thinking    string `json:"thinking"`
-			PartialJSON string `json:"partial_json"`
-		} `json:"delta"`
-		ContentBlock struct {
-			Type  string          `json:"type"`
-			ID    string          `json:"id"`
-			Name  string          `json:"name"`
-			Input json.RawMessage `json:"input"`
-		} `json:"content_block"`
-	} `json:"event"`
+	Event        claudeInnerEvent  `json:"event"`
 	ToolUseID    string            `json:"tool_use_id"`
 	ToolName     string            `json:"tool_name"`
 	Elapsed      float64           `json:"elapsed_time_seconds"`
@@ -436,6 +421,35 @@ type claudeStreamEvent struct {
 	ModelUsage map[string]struct {
 		ContextWindow int `json:"contextWindow"`
 	} `json:"modelUsage"`
+}
+
+// claudeInnerEvent 是 stream_event 里的 Anthropic 流事件。别的事件也可能带同名的 event 字段但不是对象
+// （如 system/ui_invalidate 的 "event":"ui.render"），这时忽略，不让整轮失败。
+type claudeInnerEvent struct {
+	Type  string `json:"type"`
+	Index int    `json:"index"`
+	Delta struct {
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		Thinking    string `json:"thinking"`
+		PartialJSON string `json:"partial_json"`
+	} `json:"delta"`
+	ContentBlock struct {
+		Type  string          `json:"type"`
+		ID    string          `json:"id"`
+		Name  string          `json:"name"`
+		Input json.RawMessage `json:"input"`
+	} `json:"content_block"`
+}
+
+func (e *claudeInnerEvent) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		*e = claudeInnerEvent{}
+		return nil
+	}
+	type plain claudeInnerEvent
+	return json.Unmarshal(trimmed, (*plain)(e))
 }
 
 // claudeCallUsage 是一次模型调用的用量：输入（含缓存读写）加输出，就是这次调用之后的上下文大小。

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BadgeCheck, CircleAlert, ExternalLink, LoaderCircle, RefreshCw } from 'lucide-react'
-import { inDesktopShell, openExternalURL, request } from '../api'
+import { request } from '../api'
+import { openInBrowser as openURL } from '../externalLink'
 
 // 设置 → 订阅与用量顶部：Milo Cloud 按订阅收费（不按 token 扣费），这里显示订阅状态、到期时间、套餐和订阅记录。
 // 订阅时由本机后端带着令牌向调度服务按套餐下单，拿到 Waffo 收银台链接后用系统浏览器打开；付款成功后调度服务收到回调延长订阅，
@@ -15,11 +16,6 @@ export type Billing = { enabled: boolean; exempt?: boolean; active: boolean; pla
 type BillingView = { configured: boolean; billing?: Billing }
 
 const POLL_MS = 5000, POLL_LIMIT_MS = 15 * 60 * 1000
-
-function openURL(url: string) {
-  if (inDesktopShell()) void openExternalURL(url).catch(() => window.open(url, '_blank', 'noopener'))
-  else window.open(url, '_blank', 'noopener')
-}
 
 export function BillingPanel({ zh }: { zh: boolean }) {
   const [view, setView] = useState<BillingView>(), [error, setError] = useState('')

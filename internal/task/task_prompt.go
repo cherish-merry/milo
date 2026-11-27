@@ -96,7 +96,13 @@ func taskInstructionBlocks(store *prompt.PromptStore, t *Task, workspace string,
 	if t.ChatOnly() {
 		rulesKey = "chat_rules"
 	}
-	rules := prompt.Text(store, rulesKey, "workspace", workspace, "task_dir", taskDir, "language", runner.LocaleName(locale), "codex", codex, "marker", marker)
+	// 群聊的群主不收「直接把事做完」「回复里写路径」这类单聊条目：实机 Haiku 群主读到它们，
+	// 把后面的群规则当成“消息里看得出是群聊才生效”，自己写了代码没派给成员。
+	solo, group := "true", ""
+	if t.GroupID != "" && t.ChatOnly() {
+		solo, group = "", "true"
+	}
+	rules := prompt.Text(store, rulesKey, "workspace", workspace, "task_dir", taskDir, "language", runner.LocaleName(locale), "codex", codex, "marker", marker, "solo", solo, "group", group)
 	blocks := []instructionBlock{{name: "contract", key: contextHash(rules)[:12], text: rules}}
 	if connectors != "" {
 		blocks = append(blocks, instructionBlock{name: "connectors", key: contextHash(connectors)[:12], text: connectors})

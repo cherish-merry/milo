@@ -20,9 +20,9 @@ import (
 // 客户端只连这一个入口：界面不显示、也不让用户填写地址；登录、模型目录、订阅、技能同步地址都向它要。
 // 本机开发时可以用环境变量 MILO_SERVER_URL 覆盖（见 serviceURL）。
 //
-// 不登录也能使用 Milo 的本机功能；只有连接推理服务时才要认证。用什么方式认证（Google 登录 / 管理员分配的令牌）
+// 不登录也能使用 Milo 的本机功能；只有连接推理服务时才要认证。用什么方式认证（Google 登录 / 微信登录 / 访问令牌）
 // 由推理服务决定：连接前读它的 /api/auth/methods，客户端照着显示，本机不决定要不要登录。
-// 这里的「账号」就是推理服务的 Google 登录：登录换来的令牌保存在推理服务设置里，退出登录就是断开推理服务。
+// 这里的「账号」就是推理服务的 Google 或微信登录：登录换来的令牌保存在推理服务设置里，退出登录就是断开推理服务。
 var builtinServerURL string
 
 const (
@@ -66,7 +66,7 @@ func pinInferenceService(dataDir string) {
 	}
 }
 
-// accountLogin 是进行中的 Google 登录；同一时间只保留最近一次，新的登录替换旧的。
+// accountLogin 是进行中的 Google 或微信登录；同一时间只保留最近一次，新的登录替换旧的。
 type accountLogin struct {
 	id      string
 	login   *remoteturn.GoogleLogin
@@ -89,12 +89,14 @@ type accountState struct {
 	notice string
 }
 
-// accountView 是推理服务的 Google 登录状态：SignedIn 表示用 Google 账号连着推理服务（填写令牌连接时为 false）。
+// accountView 是推理服务的登录状态：SignedIn 表示用 Google 或微信账号连着推理服务（填写令牌连接时为 false）。
+// Provider 为 wechat 时是微信登录，Account 是服务端的用户名而不是邮箱。
 type accountView struct {
 	SignedIn bool   `json:"signed_in"`
 	Account  string `json:"account,omitempty"`
 	Name     string `json:"name,omitempty"`
 	Picture  string `json:"picture,omitempty"`
+	Provider string `json:"provider,omitempty"`
 	Notice   string `json:"notice,omitempty"`
 	// Desktop 表示界面在桌面外壳里：Google 登录要在系统浏览器里进行（Google 不允许在内嵌网页里登录）。
 	Desktop bool `json:"desktop,omitempty"`
@@ -138,16 +140,16 @@ func (s *Service) accountView(ctx context.Context) accountView {
 		case errors.Is(err, remoteturn.ErrTokenRejected):
 			s.signOut(err.Error())
 			ok = false
-		case err == nil && profile.Email != "" && (profile.Email != service.Account || profile.Name != service.AccountName || profile.Picture != service.AccountPicture):
-			// 账号资料（姓名、头像）在 Google 那边改了：跟着更新。
-			account := runner.ServiceAccount{Email: profile.Email, Name: profile.Name, Picture: profile.Picture}
+		case err == nil && loginAccount(profile) != "" && (loginAccount(profile) != service.Account || profile.Name != service.AccountName || profile.Picture != service.AccountPicture || profile.Provider != service.AccountProvider):
+			// 账号资料（姓名、头像）在 Google 或微信那边改了：跟着更新。
+			account := runner.ServiceAccount{Email: loginAccount(profile), Name: profile.Name, Picture: profile.Picture, Provider: profile.Provider}
 			if (runner.ModelSettingsStore{Root: s.DataDir}).SaveInferenceAccount(service.Token, account) == nil {
-				service.Account, service.AccountName, service.AccountPicture = account.Email, account.Name, account.Picture
+				service.Account, service.AccountName, service.AccountPicture, service.AccountProvider = account.Email, account.Name, account.Picture, account.Provider
 			}
 		}
 	}
 	if ok && service.Account != "" {
-		view.SignedIn, view.Account, view.Name, view.Picture = true, service.Account, service.AccountName, service.AccountPicture
+		view.SignedIn, view.Account, view.Name, view.Picture, view.Provider = true, service.Account, service.AccountName, service.AccountPicture, service.AccountProvider
 		return view
 	}
 	s.account.mu.Lock()
@@ -168,7 +170,15 @@ func (s *Service) signOut(notice string) error {
 	return nil
 }
 
-// startAccountLogin 在推理服务登记一次 Google 注册或登录，返回浏览器要打开的登录地址。
+// loginAccount 是本机记下的账号标识：Google 登录是邮箱；微信账号没有邮箱，用服务端的用户名。
+func loginAccount(profile remoteturn.Profile) string {
+	if profile.Provider == remoteturn.ProviderWeChat {
+		return profile.User
+	}
+	return profile.Email
+}
+
+// startAccountLogin 在推理服务登记一次 Google 或微信的注册、登录，返回浏览器要打开的登录地址。
 // 回调地址用界面所在的本机地址（开发时是 Vite，它把 /api 转给后端），授权码只回到这台电脑。
 func (s *Service) startAccountLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -177,6 +187,8 @@ func (s *Service) startAccountLogin(w http.ResponseWriter, r *http.Request) {
 		Register bool `json:"register"`
 		// Redirect 为 true 时登录在界面所在的标签页里进行，完成后回到 Milo。
 		Redirect bool `json:"redirect"`
+		// Provider 是登录方式：空或 google 是 Google，wechat 是微信扫码。
+		Provider string `json:"provider"`
 	}
 	if r.ContentLength != 0 {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
@@ -193,9 +205,19 @@ func (s *Service) startAccountLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, errNoService)
 		return
 	}
+	if input.Provider != "" && input.Provider != "google" && input.Provider != remoteturn.ProviderWeChat {
+		writeError(w, http.StatusBadRequest, errors.New("invalid login request"))
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	login, err := remoteturn.StartGoogleLogin(ctx, target, "http://"+r.Host+accountLoginCallback, input.Register)
+	var login *remoteturn.GoogleLogin
+	var err error
+	if input.Provider == remoteturn.ProviderWeChat {
+		login, err = remoteturn.StartWeChatLogin(ctx, target, "http://"+r.Host+accountLoginCallback)
+	} else {
+		login, err = remoteturn.StartGoogleLogin(ctx, target, "http://"+r.Host+accountLoginCallback, input.Register)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
@@ -243,7 +265,7 @@ func (s *Service) finishAccountLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.account.mu.Unlock()
 	if !ok {
-		remoteturn.WriteLoginPage(w, http.StatusBadRequest, "登录链接已失效", "请回到 Milo，重新点击「使用 Google 账号登录」。")
+		remoteturn.WriteLoginPage(w, http.StatusBadRequest, "登录链接已失效", "请回到 Milo，重新点击登录。")
 		return
 	}
 	result, err := s.completeAccountLogin(r.Context(), current, query.Get("code"), query.Get("error"))
@@ -255,7 +277,7 @@ func (s *Service) finishAccountLogin(w http.ResponseWriter, r *http.Request) {
 			s.account.notice = "登录没有完成：" + err.Error()
 		}
 	} else {
-		current.status, current.account = "done", result.Email
+		current.status, current.account = "done", loginAccount(result.Profile)
 		s.account.notice, s.account.checked = "", s.Now()
 	}
 	s.account.mu.Unlock()
@@ -271,9 +293,13 @@ func (s *Service) finishAccountLogin(w http.ResponseWriter, r *http.Request) {
 		remoteturn.WriteLoginPage(w, http.StatusBadRequest, "登录没有完成", err.Error()+"。请回到 Milo 重试。")
 		return
 	}
-	message := fmt.Sprintf("账号 %s 已登录。现在可以关闭这个页面，回到 Milo。", result.Email)
+	who := result.Email
+	if result.Provider == remoteturn.ProviderWeChat {
+		who = "微信用户「" + result.Name + "」"
+	}
+	message := fmt.Sprintf("账号 %s 已登录。现在可以关闭这个页面，回到 Milo。", who)
 	if s.Activate != nil {
-		message = fmt.Sprintf("账号 %s 已登录，已切回 Milo 窗口。这个页面可以关闭。", result.Email)
+		message = fmt.Sprintf("账号 %s 已登录，已切回 Milo 窗口。这个页面可以关闭。", who)
 	}
 	remoteturn.WriteLoginPage(w, http.StatusOK, "已登录 Milo Cloud", message)
 }
@@ -294,7 +320,7 @@ func (s *Service) completeAccountLogin(ctx context.Context, current *accountLogi
 	if old.Token == "" {
 		old = current.previous
 	}
-	if _, err = store.SaveInferenceLogin(login.ServiceURL, result.Token, runner.ServiceAccount{Email: result.Email, Name: result.Name, Picture: result.Picture}); err != nil {
+	if _, err = store.SaveInferenceLogin(login.ServiceURL, result.Token, runner.ServiceAccount{Email: loginAccount(result.Profile), Name: result.Name, Picture: result.Picture, Provider: result.Provider}); err != nil {
 		return remoteturn.LoginResult{}, errors.New("保存登录失败")
 	}
 	if old.Token != result.Token {

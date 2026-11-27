@@ -37,9 +37,9 @@ type TaskRuntime struct {
 	// TeamNote 返回这一轮开始前只给 Agent 看的事实（群聊的群主：上次它说话之后群下任务的变化和现状）；
 	// 非空时附在这一轮消息的前面，不进对话记录。
 	TeamNote func(t *Task) string
-	// ToolUsed 非空时，每记录一次工具调用（tool_use）就调用，count 是这一轮到目前为止的次数；在锁外调用，不得阻塞。
-	// 群聊的群主用它盯：群聊只商量，用到第二次工具就插话让它开任务。
-	ToolUsed func(t *Task, count int)
+	// ToolUsed 非空时，每记录一次工具调用（tool_use）或它的参数（tool_progress）就调用，tools 是这一轮到目前为止的
+	// 这两类事件（副本）；在锁外调用，不得阻塞。
+	ToolUsed func(t *Task, tools []runner.AgentProgress)
 	// ShortMemory 非空且返回策略时，这个任务的会话按短记忆处理（见 ShortMemoryPolicy）：群聊的群主像人在群里一样，
 	// 只记最近几轮，更早的记录落在 history.md 里按需翻。
 	ShortMemory func(t *Task) *ShortMemoryPolicy

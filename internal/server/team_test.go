@@ -468,29 +468,67 @@ func TestDeleteGroupRemovesTasks(t *testing.T) {
 	}
 }
 
-// 群聊只商量：这一轮用了不止一次工具又没开任务才提醒；Milo 提醒开的那一轮、中途已插过提醒的不再提醒。
-func TestChatTurnTools(t *testing.T) {
-	tool := task.AutonomousEvent{Kind: "progress", Progress: &runner.AgentProgress{Kind: "tool_use", Tool: "Bash"}}
-	user := task.AutonomousEvent{Kind: "user", Text: "总结一下三个月的工作"}
-	started := task.AutonomousEvent{Kind: "started"}
-	nudge := task.AutonomousEvent{Kind: "user", Text: chatNudgeMid, Origin: miloOrigin()}
+// 群聊只商量：读写 task.json 不算；写别的文件一次、或查资料跑命令两次就算干活。Milo 提醒开的那一轮、中途已插过提醒的不再提醒。
+func TestChatTurnWork(t *testing.T) {
+	call := func(id, tool, detail string) []task.AutonomousEvent {
+		return []task.AutonomousEvent{
+			{Kind: "progress", Progress: &runner.AgentProgress{Kind: "tool_use", Tool: tool, ToolUseID: id}},
+			{Kind: "progress", Progress: &runner.AgentProgress{Kind: "tool_progress", Tool: tool, ToolUseID: id, Summary: tool + " " + detail, Detail: detail}},
+		}
+	}
+	join := func(parts ...[]task.AutonomousEvent) []task.AutonomousEvent {
+		var out []task.AutonomousEvent
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	user := []task.AutonomousEvent{{Kind: "user", Text: "帮忙写一个贪吃蛇"}}
+	started := []task.AutonomousEvent{{Kind: "started"}}
+	nudge := []task.AutonomousEvent{{Kind: "user", Text: chatNudgeMid, Origin: miloOrigin()}}
+	readTask := call("r", "Read", `{"file_path": "/w/.milo/task.json"}`)
+	writeTask := call("w", "Write", `{"file_path": "/w/.milo/task.json"}`)
+	writeSnake := call("s", "Write", `{"file_path": "/w/.milo/deliverables/snake.html"}`)
+	bash := call("b", "Bash", `{"command": "node --check /tmp/snake.js"}`)
+	bash2 := call("b2", "Bash", `{"command": "lark-cli docs search"}`)
 	cases := []struct {
 		name   string
 		events []task.AutonomousEvent
-		tools  int
+		nudge  bool
 		nudged bool
 	}{
-		{"没用工具", []task.AutonomousEvent{user, started, {Kind: "proposal", Text: "好"}}, 0, false},
-		{"用了三次", []task.AutonomousEvent{user, started, tool, tool, tool}, 3, false},
-		{"只数这一轮", []task.AutonomousEvent{user, started, tool, tool, {Kind: "paused"}, user, started, tool}, 1, false},
-		{"提醒开的轮", []task.AutonomousEvent{user, started, tool, tool, {Kind: "paused"}, nudge, started, tool, tool}, 2, true},
-		{"中途插过", []task.AutonomousEvent{user, started, tool, tool, nudge, tool}, 3, true},
+		{"没用工具", join(user, started, []task.AutonomousEvent{{Kind: "proposal", Text: "好"}}), false, false},
+		{"只开任务", join(user, started, readTask, writeTask), false, false},
+		{"开任务前查一次", join(user, started, bash, readTask, writeTask), false, false},
+		{"写贪吃蛇再检查（实机 2 次）", join(user, started, writeSnake, bash), true, false},
+		{"只写了别的文件", join(user, started, writeSnake), true, false},
+		{"查了两次", join(user, started, bash, bash2), true, false},
+		{"只数这一轮", join(user, started, writeSnake, []task.AutonomousEvent{{Kind: "paused"}}, user, started, bash), false, false},
+		{"提醒开的轮", join(user, started, bash, bash2, []task.AutonomousEvent{{Kind: "paused"}}, nudge, started, bash, bash2), true, true},
+		{"中途插过", join(user, started, writeSnake, nudge, bash), true, true},
+		{"没有参数的调用按干活算", join(user, started, []task.AutonomousEvent{{Kind: "progress", Progress: &runner.AgentProgress{Kind: "tool_use", Tool: "shell"}}, {Kind: "progress", Progress: &runner.AgentProgress{Kind: "tool_use", Tool: "shell"}}}), true, false},
 	}
 	for _, c := range cases {
-		tools, nudged := chatTurnTools(&task.Task{Events: c.events})
-		if tools != c.tools || nudged != c.nudged {
-			t.Errorf("%s: got tools=%d nudged=%v, want %d %v", c.name, tools, nudged, c.tools, c.nudged)
+		work, nudged := chatTurnWork(&task.Task{Events: c.events})
+		if work.needsNudge() != c.nudge || nudged != c.nudged {
+			t.Errorf("%s: got work=%+v nudged=%v, want nudge=%v nudged=%v", c.name, work, nudged, c.nudge, c.nudged)
 		}
+	}
+}
+
+// 中途提醒只在刚越线时插一次；Write 的参数还没到时不算（可能是写 task.json）。
+func TestClassifyChatToolsMidTurn(t *testing.T) {
+	use := runner.AgentProgress{Kind: "tool_use", Tool: "Write", ToolUseID: "w"}
+	if classifyChatTools([]runner.AgentProgress{use}, false).needsNudge() {
+		t.Fatal("Write without its input should not count yet")
+	}
+	toTask := runner.AgentProgress{Kind: "tool_progress", Tool: "Write", ToolUseID: "w", Detail: `{"file_path": "/w/.milo/tasks/x/task.json"}`}
+	if classifyChatTools([]runner.AgentProgress{use, toTask}, false).needsNudge() {
+		t.Fatal("writing task.json is not work")
+	}
+	toSnake := runner.AgentProgress{Kind: "tool_progress", Tool: "Write", ToolUseID: "w", Detail: `{"file_path": "/w/snake.html"}`}
+	if !classifyChatTools([]runner.AgentProgress{use, toSnake}, false).needsNudge() {
+		t.Fatal("writing another file is work")
 	}
 }
 

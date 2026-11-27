@@ -78,7 +78,7 @@ func (s *Service) getInference(w http.ResponseWriter, _ *http.Request) {
 		"available": serviceURL() != "",
 		"connected": value.URL != "" && value.HasToken,
 		"has_token": value.HasToken,
-		"account":   value.Account,
+		"account":   accountLabel(value),
 	})
 }
 
@@ -145,7 +145,7 @@ func (s *Service) putInference(w http.ResponseWriter, r *http.Request) {
 	}
 	// 换了令牌：立即按新的身份同步技能。
 	s.skillSync.Wake()
-	writeJSON(w, http.StatusOK, map[string]any{"available": true, "connected": value.URL != "" && value.HasToken, "has_token": value.HasToken, "account": value.Account})
+	writeJSON(w, http.StatusOK, map[string]any{"available": true, "connected": value.URL != "" && value.HasToken, "has_token": value.HasToken, "account": accountLabel(value)})
 }
 
 func (s *Service) inferenceModels(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +164,7 @@ func (s *Service) inferenceModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "account": service.Account, "models": catalog.Models, "default_model": catalog.DefaultModel})
+	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "account": accountLabel(service), "models": catalog.Models, "default_model": catalog.DefaultModel})
 }
 
 // inferenceUsage 代为读取当前用户在推理服务上的用量：用量由调度服务记账，令牌不经过浏览器。
@@ -195,7 +195,7 @@ func (s *Service) inferenceUsage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "account": service.Account, "usage": report})
+	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "account": accountLabel(service), "usage": report})
 }
 
 // inferenceBilling 代为读取当前用户在 Milo Cloud 上的订阅状态、套餐、订阅记录和订单。
@@ -260,4 +260,12 @@ func serviceError(err error) error {
 		return errors.New("Milo Cloud 拒绝了令牌（登录可能已过期），请重新登录或填写令牌")
 	}
 	return err
+}
+
+// accountLabel 是界面上显示的账号：Google 登录是邮箱；微信账号没有邮箱，显示微信昵称。
+func accountLabel(service runner.InferenceService) string {
+	if service.AccountProvider == remoteturn.ProviderWeChat && service.AccountName != "" {
+		return service.AccountName
+	}
+	return service.Account
 }

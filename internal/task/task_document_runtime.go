@@ -135,7 +135,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 			if event.Origin != nil && event.Origin.Kind == "automation" {
 				messages = append(messages, automationRunNote(rt.Prompts, event.Origin, event.Time))
 			}
-			messages = append(messages, event.Text)
+			messages = append(messages, groupChatMarker(t, event)+event.Text)
 			if note := chatFilesNote(rt.Prompts, event.Files); note != "" {
 				messages = append(messages, note)
 			}
@@ -375,4 +375,17 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		return finish("blocked", permissionDeniedError(denials))
 	}
 	return finish("paused", nil)
+}
+
+// groupChatMarker 给群聊里送到群主的用户原话加上「【群「X」】」：只靠系统提示，实机 Haiku 群主会因为
+// 消息里看不出是群聊而把它当单聊、自己动手。已带「【…】」前缀的（话题、Milo 的提醒）不重复加。
+func groupChatMarker(t *Task, event AutonomousEvent) string {
+	if t.GroupID == "" || !t.ChatOnly() || event.Kind != "user" || strings.HasPrefix(event.Text, "【") {
+		return ""
+	}
+	name := strings.TrimSpace(t.Name)
+	if name == "" {
+		return "【群聊】"
+	}
+	return "【群「" + name + "」】"
 }

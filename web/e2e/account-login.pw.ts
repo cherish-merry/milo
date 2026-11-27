@@ -2,8 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 
 // 不登录也能使用 Milo；连接推理服务时才认证，用 Google 还是令牌由推理服务决定（/api/inference/auth）。
 // 浏览器里在当前标签页往返 Google，桌面端在系统浏览器里登录。用 Google 登录后左下角和设置里显示头像。
-type Account = { signed_in: boolean; account?: string; name?: string; picture?: string; server?: string; notice?: string; desktop?: boolean }
-type Methods = { google: boolean; token: boolean }
+type Account = { signed_in: boolean; account?: string; name?: string; picture?: string; provider?: 'wechat'; server?: string; notice?: string; desktop?: boolean }
+type Methods = { google: boolean; wechat?: boolean; token: boolean }
 const server = 'https://milo.example.com'
 const alice: Account = { signed_in: true, account: 'alice@example.com', name: 'Alice Zhang', picture: 'https://lh3.googleusercontent.com/a/alice', server }
 // 1×1 的 PNG，代替 Google 的头像。
@@ -12,6 +12,9 @@ const models = [{ value: 'service:astra', id: 'astra', display_name: 'GPT-6 Astr
 
 type State = { account: Account; methods: Methods; starts: unknown[]; puts: unknown[]; polls: number; logouts: number; connected: boolean }
 const newState = (account: Account, methods: Methods): State => ({ account, methods, starts: [], puts: [], polls: 0, logouts: 0, connected: account.signed_in })
+
+// 后端给界面的账号：Google 是邮箱，微信是昵称（见 server/inference.go 的 accountLabel）。
+const label = (account: Account) => account.provider === 'wechat' ? account.name : account.account
 
 async function mockServer(page: Page, state: State) {
   await page.route('https://lh3.googleusercontent.com/**', route => route.fulfill({ contentType: 'image/png', body: pixel }))
@@ -40,8 +43,8 @@ async function mockServer(page: Page, state: State) {
       return route.fulfill({ json: state.methods })
     }
     if (pathname === '/api/inference' && method === 'PUT') { state.puts.push(route.request().postDataJSON()); state.connected = true; return route.fulfill({ json: { available: true, connected: true, has_token: true } }) }
-    if (pathname === '/api/inference') return route.fulfill({ json: state.connected ? { available: true, connected: true, has_token: true, account: state.account.account } : { available: true, connected: false, has_token: false } })
-    if (pathname === '/api/inference/models') return route.fulfill({ json: state.connected ? { configured: true, account: state.account.account, default_model: 'service:astra', models } : { configured: false, models: [] } })
+    if (pathname === '/api/inference') return route.fulfill({ json: state.connected ? { available: true, connected: true, has_token: true, account: label(state.account) } : { available: true, connected: false, has_token: false } })
+    if (pathname === '/api/inference/models') return route.fulfill({ json: state.connected ? { configured: true, account: label(state.account), default_model: 'service:astra', models } : { configured: false, models: [] } })
     if (pathname === '/api/runtimes' || pathname === '/api/model-settings') return route.fulfill({ json: { runtimes: [] } })
     return route.fulfill({ json: [] })
   })
@@ -77,10 +80,11 @@ for (const width of [1280, 390]) {
 
     // 没有单独的注册：第一次用 Google 登录就自动建账号；当前标签页跳到 Google，完成后回到 Milo，已经连上 Milo Cloud。
     await expect(dialog.getByRole('button', { name: '使用 Google 账号注册' })).toHaveCount(0)
-    await expect(dialog).toContainText('第一次用 Google 登录会自动创建 Milo Cloud 账号')
+    await expect(dialog).toContainText('第一次登录会自动创建 Milo Cloud 账号')
+    await expect(dialog.getByRole('button', { name: '使用微信登录' })).toHaveCount(0)
     await dialog.getByRole('button', { name: '使用 Google 账号登录' }).click()
     await expect(page.getByRole('heading', { name: '你想完成什么？' })).toBeVisible({ timeout: 10_000 })
-    expect(state.starts).toEqual([{ register: false, redirect: true }])
+    expect(state.starts).toEqual([{ register: false, redirect: true, provider: 'google' }])
 
     const entry = page.getByRole('button', { name: 'Alice Zhang · 设置' })
     // 窄屏上导航可能还收着（展开状态会记住）。
@@ -118,7 +122,7 @@ test('桌面端在系统浏览器里登录，完成后连上 Milo Cloud', async 
   await dialog.getByRole('button', { name: '使用 Google 账号登录' }).click()
   await expect(dialog.getByRole('status')).toContainText('已在浏览器中打开 Google 登录页面')
   await expect(dialog.getByRole('link', { name: '没有打开？打开登录页面' })).toHaveAttribute('href', `${server}/auth/google/start?login=abc`)
-  expect(state.starts).toEqual([{ register: false, redirect: false }])
+  expect(state.starts).toEqual([{ register: false, redirect: false, provider: 'google' }])
   expect(await page.evaluate(() => (window as unknown as { openedURLs: string[] }).openedURLs)).toEqual([`${server}/auth/google/start?login=abc`])
   await expect(dialog).toHaveCount(0, { timeout: 10_000 })
   await expect(page.getByText('已连接 · alice@example.com · 1 个模型')).toBeVisible()
@@ -158,4 +162,48 @@ test('没有头像时显示首字母；令牌被服务端拒绝时连接框里�
   await expect(page.getByRole('heading', { name: '你想完成什么？' })).toBeVisible()
   await openInferenceDialog(page, 1280)
   await expect(page.getByRole('dialog').getByRole('status')).toContainText('登录已过期')
+})
+
+// 服务开了微信登录：连接弹窗里 Google 下面多一个「使用微信登录」，桌面端在系统浏览器里打开扫码页；
+// 微信账号没有邮箱，左下角和设置里显示微信昵称和头像。
+test('服务开了微信登录时可以用微信扫码登录', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.addInitScript(() => {
+    localStorage.setItem('milo.locale', 'zh-CN')
+    const opened: string[] = []
+    Object.assign(window, { openedURLs: opened })
+    window.open = ((url: string) => { opened.push(url); return null }) as typeof window.open
+  })
+  const wang: Account = { signed_in: true, account: 'wechat-0123456789ab', name: '老王', picture: 'https://thirdwx.qlogo.cn/mmopen/wang/132', provider: 'wechat', server, desktop: true }
+  const state = newState({ signed_in: false, server, desktop: true }, { google: true, wechat: true, token: false })
+  await mockServer(page, state)
+  await page.route('https://thirdwx.qlogo.cn/**', route => route.fulfill({ contentType: 'image/png', body: pixel }))
+  await page.route('**/api/account/login', route => { state.starts.push(route.request().postDataJSON()); return route.fulfill({ json: { id: 'wx-1', login_url: `${server}/auth/wechat/start?login=abc` } }) })
+  await page.route('**/api/account/login/wx-1', route => {
+    if (++state.polls < 2) return route.fulfill({ json: { status: 'pending', error: '', account: '' } })
+    state.account = wang
+    state.connected = true
+    return route.fulfill({ json: { status: 'done', error: '', account: wang.account } })
+  })
+  await page.goto('/')
+  await openInferenceDialog(page, 1280)
+  const dialog = page.getByRole('dialog', { name: '连接 Milo Cloud' })
+  await expect(dialog.getByRole('button', { name: '使用 Google 账号登录' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '使用微信登录' })).toBeVisible()
+  await expect(dialog).toContainText('第一次登录会自动创建 Milo Cloud 账号')
+  await page.waitForTimeout(500)
+  await dialog.screenshot({ path: test.info().outputPath('wechat-connect-dialog.png') })
+  await dialog.getByRole('button', { name: '使用微信登录' }).click()
+  await expect(dialog.getByRole('status')).toContainText('已在浏览器中打开微信扫码页面')
+  expect(state.starts).toEqual([{ register: false, redirect: false, provider: 'wechat' }])
+  expect(await page.evaluate(() => (window as unknown as { openedURLs: string[] }).openedURLs)).toEqual([`${server}/auth/wechat/start?login=abc`])
+  await expect(dialog).toHaveCount(0, { timeout: 10_000 })
+  await expect(page.getByText('已连接 · 老王 · 1 个模型')).toBeVisible()
+  const identity = page.locator('.account-settings-identity')
+  await expect(identity).toContainText('老王')
+  await expect(identity).toContainText('微信登录')
+  await expect(identity).not.toContainText('wechat-0123456789ab')
+  await expect(identity.locator('img.account-avatar')).toHaveAttribute('src', wang.picture!)
+  await identity.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: test.info().outputPath('wechat-signed-in.png') })
 })
