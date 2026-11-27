@@ -1,5 +1,5 @@
 /*
- * 左栏：一种行给群、目录、任务三处共用，导航项是它的单行版。取值见 docs/sidebar-unify.md。
+ * 左栏：一种行给群、目录、任务三处共用，导航项是它的单行版。
  * 布局（宽度、移动端抽屉、分隔条）仍在 tasks.css；这里只管视觉。只用 theme.css 的语义 token。
  *
  * 结构：header（品牌）→ .task-sidebar-nav（导航项，固定）→ .task-sidebar-scroll（群段 + 任务段，一起滚）→ footer。

@@ -1,5 +1,5 @@
 /* 群聊是话题流：一个任务一个话题（任务卡是根）。群里只看摘要和结果，过程在任务页：点卡片展开的是任务本身（摘要、要你确认、结果），
-   卡下只挂对话；@你 的回复带按钮；右下角 @你 跳转。见 docs/delegation.md。 */
+   卡下只挂对话；@你 的回复带按钮；右下角 @你 跳转。 */
 
 .team-topic { position: relative; width: min(600px, 100%); margin: var(--milo-space-1) 0 var(--milo-space-5); }
 .team-topic .team-task-card { width: 100%; margin: 0; }
@@ -30,7 +30,7 @@
 .team-reply-form { margin-top: var(--milo-space-2); }
 .team-reply-form .task-question-card { margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; animation: none; }
 .team-reply-form .task-question-card .task-question-top { display: none; }
-/* 消息正文：默认折三行，“展开全文”再看；附件（做好了那条的产出）直接可预览、打开。见 docs/delegation.md。 */
+/* 消息正文：默认折三行，“展开全文”再看；附件（做好了那条的产出）直接可预览、打开。 */
 .team-reply-text.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .team-reply-more { display: block; margin-top: 2px; padding: 0; border: 0; background: transparent; font: inherit; font-size: var(--milo-fs-xs); color: var(--milo-accent-text, var(--milo-accent)); cursor: pointer; }
 .team-reply-more:hover { text-decoration: underline; text-underline-offset: 2px; }

@@ -29,3 +29,6 @@ docs/onboarding/
 docs/outcomes-redesign/
 docs/runtime-redesign/
 docs/sidebar-unify/
+
+# local benchmark output (scripts/bench)
+docs/perf/

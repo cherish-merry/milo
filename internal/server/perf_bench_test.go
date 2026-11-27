@@ -1,6 +1,6 @@
 package server
 
-// 服务端性能基准（scripts/bench/run.sh 统一运行，结果写进 docs/perf/）。只走 HTTP 接口和各版本都有的入口，
+// 服务端性能基准（scripts/bench/run.sh 统一运行）。只走 HTTP 接口和各版本都有的入口，
 // 同一份基准能在优化前后的代码上各跑一遍。全部使用临时数据目录，不碰用户的任务数据。
 
 import (

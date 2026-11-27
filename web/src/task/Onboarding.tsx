@@ -10,7 +10,7 @@ import type { RuntimeController } from './RuntimeSettings'
 import { baseRuntimeStatus, cancelRuntimeAction, linkRuntime, openModelMenu, openRuntimeSettings, fetchRuntimeLog, localRuntimeOrder, managedRuntimes, runtimeBinary, runtimeDot, runtimeName, runtimeReady, runtimeRowAction, runtimeStatus, runtimeStatusText, runtimeVendor, startRuntimeAction, submitRuntimeCode, type RuntimeActionKind, type RuntimeInfo, type RuntimeStatus, type StatusDot } from './runtimeStatus'
 import './onboarding.css'
 
-// 首次启动引导（docs/onboarding.md）：新任务页欢迎语下面一张就绪卡，列出能接的运行时和各自的状态，每行一个按钮；
+// 首次启动引导：新任务页欢迎语下面一张就绪卡，列出能接的运行时和各自的状态，每行一个按钮；
 // 安装、登录、连接都在行里完成。任一运行时就绪，引导结束（后端记在 settings/onboarding.json），回到普通的新任务页。
 // 之后的启动里当前运行时失效时，只在输入框上方出一条提示，不重新展开卡片。
 

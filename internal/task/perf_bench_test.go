@@ -1,6 +1,6 @@
 package task
 
-// 性能基准（scripts/bench/run.sh 统一运行，结果写进 docs/perf/）。只用各版本都有的公开入口，
+// 性能基准（scripts/bench/run.sh 统一运行）。只用各版本都有的公开入口，
 // 这样同一份基准可以在优化前后的代码上各跑一遍，对比每项优化的贡献。全部使用临时数据目录。
 
 import (

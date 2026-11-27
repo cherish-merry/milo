@@ -1,4 +1,4 @@
-/* 首次启动引导：就绪卡、失效提示、设置页的运行时卡，以及新任务页常驻的示例与功能提示（见 docs/onboarding.md）。
+/* 首次启动引导：就绪卡、失效提示、设置页的运行时卡，以及新任务页常驻的示例与功能提示。
    层次：页面是 --milo-page，卡片是 --milo-raised 加 1px 描边与 raised 阴影，行里展开的面板用 --milo-ink-50 做一级内凹。
    主操作用靛蓝（--milo-accent），不用黑色反相。动画只动 transform 和 opacity；时长走 --milo-motion-*，减少动态时自动归零。 */
 

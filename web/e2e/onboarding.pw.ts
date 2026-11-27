@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-// 首次启动引导（docs/onboarding.md）：新任务页的就绪卡、安装 / 登录的状态机、就绪即结束并回到带示例的新任务页、之后启动的失效提示。
+// 首次启动引导：新任务页的就绪卡、安装 / 登录的状态机、就绪即结束并回到带示例的新任务页、之后启动的失效提示。
 // 后端全部 mock：/api/runtimes 按轮询次数推进安装、登录的状态，和真实后端一样只在动作结束后翻状态。
 
 type Runtime = Record<string, any>
