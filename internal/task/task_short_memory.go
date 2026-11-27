@@ -85,8 +85,8 @@ func parkSession(t *Task) {
 	t.Session, t.ContextDelivery, t.Context = "", nil, nil
 }
 
-// chatHistoryRel 是 history.md 相对工作目录的路径，和会话规则里的 {{task_dir}} 一致。
-func chatHistoryRel(t *Task) string { return ".milo/tasks/" + t.ID + "/history.md" }
+// chatHistoryPath 是 history.md 的位置，在会话规则里的 {{task_dir}} 下。
+func chatHistoryPath(taskDir string) string { return taskDir + "history.md" }
 
 // writeChatHistory 把这个任务（群聊）的全部记录整理成 Markdown：时间、谁说的、说了什么；开任务、转进任务、成员接了做完了也记一行。
 func (f *Store) writeChatHistory(t *Task) error {

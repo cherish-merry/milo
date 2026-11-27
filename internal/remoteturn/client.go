@@ -109,7 +109,7 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 	if service.URL == "" || service.Token == "" {
 		return runner.AgentResponse{}, runner.ErrInferenceServiceUnset
 	}
-	// 本机执行器只开放这一轮的任务工作目录，以及 Agent 要用到的技能目录。
+	// 本机执行器只开放这一轮的任务工作目录、任务文件目录，以及 Agent 要用到的技能目录。
 	roots := []string{r.Workspace}
 	var local skillsync.Local
 	if c.Sync != nil {
@@ -122,6 +122,8 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 		}
 		roots = local.Roots
 	}
+	// 任务文件目录（task.json、交付物）在 Milo 数据目录里，不在工作目录下，一并开放。
+	roots = append(roots, r.TaskDirs...)
 	policy, err := executor.RootsPolicy(roots)
 	if err != nil {
 		return runner.AgentResponse{}, err
@@ -262,7 +264,7 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 		})
 	}()
 	start := Start{SessionID: r.SessionID, Resume: r.Resume, Model: model, Prompt: r.Prompt, Instructions: r.Instructions, Effort: r.Effort, Images: r.Images, PermissionMode: r.PermissionMode, Locale: r.Locale, Task: r.Task, OutputSchema: r.OutputSchema, Reporting: r.Reporting, RequirementReadiness: r.RequirementReadiness, MaxBudgetUSD: r.MaxBudgetUSD, Workspace: r.Workspace}
-	start.ReadRoots = local.SkillRoots
+	start.ReadRoots = append(append([]string(nil), local.SkillRoots...), r.TaskDirs...)
 	start.Questions = r.QuestionHandler != nil
 	if err = link.send(chanTurn, msgStart, start); err != nil {
 		return runner.AgentResponse{}, errConnectionLost

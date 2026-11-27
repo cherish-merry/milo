@@ -10,8 +10,8 @@ import (
 	"io/fs"
 	"path/filepath"
 
+	"github.com/milo-dev/milo/internal/clientpath"
 	"github.com/milo-dev/milo/internal/executor"
-	"github.com/milo-dev/milo/internal/runner"
 	"github.com/milo-dev/milo/internal/storage"
 )
 
@@ -99,24 +99,11 @@ func taskDocumentPlan(data []byte) ([]MilestoneUpdate, error) {
 }
 
 func (f *Store) taskDocumentPath(t *Task) (string, error) {
-	var workspace string
-	if t.Workspace != nil {
-		workspace = t.Workspace.Path
-	} else {
-		dir, err := f.TaskDir(t.ID)
-		if err != nil {
-			return "", err
-		}
-		workspace = filepath.Join(dir, "workspace")
+	dir, err := f.TaskFilesDir(t)
+	if err != nil {
+		return "", err
 	}
-	// 共享项目保持原 cwd，但每个任务拥有独立的元数据命名空间。
-	if t.Workspace != nil {
-		if !runner.UUIDPattern.MatchString(t.ID) {
-			return "", errors.New("invalid task ID")
-		}
-		return filepath.Join(workspace, ".milo", "tasks", t.ID, "task.json"), nil
-	}
-	return filepath.Join(workspace, ".milo", "task.json"), nil
+	return clientpath.Join(dir, "task.json"), nil
 }
 
 // refreshTaskDocument 忽略编辑中的半截 JSON，但绝不以旧快照修复或覆盖它.
@@ -181,7 +168,7 @@ func (f *Store) openTaskDocument(t *Task) (taskDocument, error) {
 // lock 串行化同一工作目录的初始化和 API 保存：同一目录可能被不同任务同时选择，
 // 防止两个任务都通过不存在检查后互相覆盖。外部编辑器仍需自行原子保存。
 func (d taskDocument) lock(ctx context.Context) (func(), error) {
-	if err := d.ex.MkdirAll(ctx, filepath.Dir(d.path), 0700); err != nil {
+	if err := d.ex.MkdirAll(ctx, clientpath.Dir(d.path), 0700); err != nil {
 		return nil, err
 	}
 	return d.ex.Lock(ctx, d.path)

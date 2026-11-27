@@ -177,6 +177,9 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 					return err
 				}
 				params := map[string]any{"cwd": workspace, "sandbox": sandbox, "approvalPolicy": approvalPolicy, "approvalsReviewer": reviewer}
+				if roots := writableRoots(ctx); len(roots) > 0 && sandbox == "workspace-write" {
+					params["config"] = map[string]any{"sandbox_workspace_write": map[string]any{"writable_roots": roots}}
+				}
 				if model != "" {
 					params["model"] = model
 				}
@@ -541,4 +544,19 @@ func codexPermissionSettings(mode string) (approvalPolicy, reviewer, sandbox str
 // codexNativeMemoryOff 是关掉 Codex 自带记忆的 -c 参数（必须放在子命令之前）。
 func codexNativeMemoryOff() []string {
 	return []string{"-c", "memories.use_memories=false", "-c", "memories.generate_memories=false"}
+}
+
+type writableRootsKey struct{}
+
+// withWritableRoots 带上工作目录之外也要可写的目录（任务文件目录），Codex 审批通道建线程时放进沙箱配置。
+func withWritableRoots(ctx context.Context, roots []string) context.Context {
+	if len(roots) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, writableRootsKey{}, append([]string(nil), roots...))
+}
+
+func writableRoots(ctx context.Context) []string {
+	roots, _ := ctx.Value(writableRootsKey{}).([]string)
+	return roots
 }

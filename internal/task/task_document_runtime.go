@@ -79,6 +79,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if err = rt.Store.PrepareTaskFiles(t); err != nil {
 		return finish("failed", err)
 	}
+	taskDir := rt.Store.taskDirectory(t)
 	var proxied *runner.ProxiedTools
 	if rt.Tools != nil {
 		tools, release, toolsErr := rt.Tools(ctx, t, workspace)
@@ -122,7 +123,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if answered := answeredBoundary(t); answered > start {
 		if short != nil && !resume {
 			start = recentTurnsStart(t.Events[:answered], start, short.KeepTurns)
-			history = shortMemorySeed(t.Events[start:answered], t.EffectiveRuntime(), rt.Locale, chatHistoryRel(t), t.ChatOnly())
+			history = shortMemorySeed(t.Events[start:answered], t.EffectiveRuntime(), rt.Locale, chatHistoryPath(taskDir), t.ChatOnly())
 		} else {
 			history = conversationSeed(t.Events[start:answered], runtimeAt(t, start), t.EffectiveRuntime(), !resume, rt.Locale)
 		}
@@ -168,9 +169,9 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if rt.ConnectorBrief != nil {
 		connectors = rt.ConnectorBrief(ctx)
 	}
-	blocks := taskInstructionBlocks(rt.Prompts, t, workspace, connectors, rt.Locale)
+	blocks := taskInstructionBlocks(rt.Prompts, t, workspace, taskDir, connectors, rt.Locale)
 	if rt.TeamBlock != nil {
-		if name, key, text, ok := rt.TeamBlock(t, taskDirectory(t)); ok && strings.TrimSpace(text) != "" {
+		if name, key, text, ok := rt.TeamBlock(t, taskDir); ok && strings.TrimSpace(text) != "" {
 			blocks = append(blocks, instructionBlock{name: name, key: key, text: text})
 		}
 	}
@@ -315,7 +316,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	}()
 	// 提问记成执行步骤：等待回答时进行中，回答后完成（见 runner.ObserveQuestions）。
 	questionHandler, observe := runner.ObserveQuestions(rt.QuestionHandler, observer.observe, runner.ResolveLocale(rt.Locale) != "en")
-	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observe, PermissionHandler: rt.PermissionHandler, QuestionHandler: questionHandler, Progress: rt.Store.taskProgressHandler(t), MiloTools: memoryTools, Tools: proxied, Inbox: turnInbox})
+	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, TaskDirs: rt.Store.TaskFileRoots(t), PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observe, PermissionHandler: rt.PermissionHandler, QuestionHandler: questionHandler, Progress: rt.Store.taskProgressHandler(t), MiloTools: memoryTools, Tools: proxied, Inbox: turnInbox})
 	endDelivery()
 	close(done)
 	<-stopped

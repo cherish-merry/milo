@@ -157,11 +157,15 @@ func (f *Store) OpenTaskArtifact(taskID, artifactID string) (TaskArtifact, io.Re
 		}
 		ctx, cancel := workspaceContext()
 		defer cancel()
-		file, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: workspace, Name: artifact.Path, Hash: true})
+		base, name, ok := fileLocation(workspace, f.TaskFileRoots(t), artifact.Path)
+		if !ok {
+			return TaskArtifact{}, nil, 0, ErrArtifactChanged
+		}
+		file, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: base, Name: name, Hash: true})
 		if err != nil || file.SHA256 != artifact.SHA256 {
 			return TaskArtifact{}, nil, 0, ErrArtifactChanged
 		}
-		return artifact, &confinedReader{ex: ex, base: workspace, name: artifact.Path, size: file.Size}, file.Size, nil
+		return artifact, &confinedReader{ex: ex, base: base, name: name, size: file.Size}, file.Size, nil
 	}
 	return TaskArtifact{}, nil, 0, os.ErrNotExist
 }

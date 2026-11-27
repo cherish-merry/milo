@@ -19,7 +19,7 @@ Agent 负责理解目标、拆分成果、使用工具和技能完成工作，�
 
 ## 2. 成果驱动的任务文档
 
-每个任务有持久的 Task 记录、会话、事件与工作目录。默认独立工作目录中使用 `.milo/task.json`；选择共享工作目录时使用 `.milo/tasks/<task-id>/task.json`，同目录还包含 `reference-flow.json` 和交付目录 `deliverables/`。不要读取、覆盖或发布其他任务目录。
+每个任务有持久的 Task 记录、会话、事件与工作目录。给 Agent 读写的任务文件放在工作目录所在设备的 Milo 数据目录里：`<数据目录>/tasks/<task-id>/work/task.json`，同目录还包含 `reference-flow.json`、交付目录 `deliverables/`、附件 `uploads/` 和群聊记录 `history.md`；项目目录里不生成 `.milo`，清理项目不会删掉任务文件。各运行时把这个目录和工作目录一样放行读写。升级前已经在项目 `.milo/task.json` 或 `.milo/tasks/<task-id>/` 里的旧任务继续用原位置。不要读取、覆盖或发布其他任务目录。
 
 Agent 直接读写完整有效 JSON，先读取再保存，保留其他成果、用户回答和稳定 ID。文档观察约每 100ms 一次，调用结束时再刷新一次。运行器和工作目录属于 Milo 管理配置，不由文档改写。
 

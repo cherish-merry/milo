@@ -7,8 +7,8 @@ import (
 
 // 群聊的群主不收「直接把事做完」「回复里写路径」，开头写明群规则优先；单聊照旧。
 func TestGroupChatOwnerRules(t *testing.T) {
-	solo := taskInstructionBlocks(nil, &Task{ID: "a", Mode: TaskModeChat}, "/w", "", "zh-CN")[0].text
-	group := taskInstructionBlocks(nil, &Task{ID: "a", Mode: TaskModeChat, GroupID: "g"}, "/w", "", "zh-CN")[0].text
+	solo := taskInstructionBlocks(nil, &Task{ID: "a", Mode: TaskModeChat}, "/w", ".milo/", "", "zh-CN")[0].text
+	group := taskInstructionBlocks(nil, &Task{ID: "a", Mode: TaskModeChat, GroupID: "g"}, "/w", ".milo/", "", "zh-CN")[0].text
 	for _, line := range []string{"直接回答问题或把事情做完", "在回复里写出路径"} {
 		if !strings.Contains(solo, line) {
 			t.Errorf("single chat lost %q", line)

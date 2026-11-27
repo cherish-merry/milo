@@ -18,8 +18,6 @@ import (
 	"github.com/milo-dev/milo/internal/team"
 )
 
-var taskDirPattern = regexp.MustCompile(`\.milo/tasks/[0-9a-f-]{36}/`)
-
 // teamAgent 按会话说明扮演三种身份：群聊的群主开任务、任务里的群主派活和验收、成员做完交代。
 type teamAgent struct {
 	mu      sync.Mutex
@@ -34,10 +32,8 @@ func (a *teamAgent) Invoke(_ context.Context, req runner.AgentRequest) (runner.A
 	a.mu.Unlock()
 	write := func(value any) {
 		data, _ := json.Marshal(value)
-		dir := filepath.Join(req.Workspace, ".milo")
-		if found := taskDirPattern.FindString(text); found != "" {
-			dir = filepath.Join(req.Workspace, found)
-		}
+		// 任务文件目录由 Milo 随请求给出（第一个是这个任务自己的）。
+		dir := req.TaskDirs[0]
 		_ = os.MkdirAll(dir, 0700)
 		_ = os.WriteFile(filepath.Join(dir, "task.json"), data, 0600)
 	}

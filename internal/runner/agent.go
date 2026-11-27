@@ -57,9 +57,11 @@ type AgentRequest struct {
 	Locale  string
 	// Instructions 是会话级说明（任务规则等），和语言、技能说明一起放进系统提示（Claude Code）或开发者说明（Codex）。
 	// CLI 在会话开始时记录一次，续聊沿用，对话压缩后按当时传入的内容重建；中途变化由调用方用消息补发。
-	Instructions   string
-	Prompt         string
-	Workspace      string
+	Instructions string
+	Prompt       string
+	Workspace    string
+	// TaskDirs 是工作目录之外 Agent 要读写的任务文件目录（task.json、交付物），运行器按各自的方式放行。
+	TaskDirs       []string
 	PermissionMode string
 	SessionID      string
 	Resume         bool
@@ -155,6 +157,10 @@ func claudeToolArgs(r AgentRequest, progressURL ...string) ([]string, string, er
 	}
 	if r.Tools == nil {
 		args := []string{"--tools", "Read,Glob,Grep,Bash,Write,Edit,Skill,Agent" + todo + claudeQuestionTool(r)}
+		// 任务文件目录在 Milo 数据目录里、不在工作目录下：和工作目录一样放行读写。
+		for _, dir := range r.TaskDirs {
+			args = append(args, "--add-dir", dir)
+		}
 		if len(servers) > 0 {
 			config, err := json.Marshal(map[string]any{"mcpServers": servers})
 			if err != nil {

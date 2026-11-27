@@ -136,9 +136,14 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 	if connection.custom || r.Model == "" {
 		r.Model = connection.model
 	}
-	// Task 必须维护工作区内的 task.json 与交付文件；显式限定为工作区可写，
-	// 仍保留 Codex 的审批策略，不授予工作区外写权限。
+	// Task 必须维护 task.json 与交付文件；显式限定为工作区和任务文件目录可写，
+	// 仍保留 Codex 的审批策略，不授予其他位置的写权限。
 	args := []string{"--cd", r.Workspace, "exec", "--sandbox", "workspace-write"}
+	// 任务文件目录在 Milo 数据目录里、不在工作目录下：一并加为可写目录。
+	for _, dir := range r.TaskDirs {
+		args = append(args, "--add-dir", dir)
+	}
+	ctx = withWritableRoots(ctx, r.TaskDirs)
 	if r.Resume {
 		args = append(args, "resume", r.SessionID)
 	}

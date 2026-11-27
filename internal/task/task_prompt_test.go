@@ -41,7 +41,8 @@ func TestResumeBriefOnlyWhenPlanChanged(t *testing.T) {
 
 func TestInstructionBlocks(t *testing.T) {
 	task := &Task{ID: "11111111-1111-4111-8111-111111111111", Workspace: &TaskWorkspace{Path: "/repo"}}
-	blocks := taskInstructionBlocks(nil, task, "/repo", "# 已连接的平台\n\n- 飞书", "zh-CN")
+	namespace := "/data/tasks/" + task.ID + "/work/"
+	blocks := taskInstructionBlocks(nil, task, "/repo", namespace, "# 已连接的平台\n\n- 飞书", "zh-CN")
 	names := []string{}
 	for _, block := range blocks {
 		names = append(names, block.name)
@@ -50,21 +51,20 @@ func TestInstructionBlocks(t *testing.T) {
 		t.Fatalf("blocks = %v", names)
 	}
 	rules := blocks[0].text
-	namespace := ".milo/tasks/" + task.ID + "/"
 	for _, want := range []string{"# Milo 会话规则", "工作目录：/repo。", "应用语言是 简体中文", "`" + namespace + "task.json`", "## 回复", "## 清单", "「【无更新】」", "## 执行", "## task.json", namespace + "deliverables/", "## 运行环境"} {
 		if !strings.Contains(rules, want) {
 			t.Fatalf("session rules are missing %q", want)
 		}
 	}
-	// 子 Agent 不能碰的是整个 .milo 目录，不只是本任务的目录；Codex 那一节只给 Codex。
-	if !strings.Contains(rules, "子 Agent 不碰 `.milo`") || strings.Contains(rules, "{{") || strings.Contains(rules, "codex-file-citation") {
+	// 子 Agent 不碰任务文件目录；Codex 那一节只给 Codex。
+	if !strings.Contains(rules, "子 Agent 不碰任务文件目录 `"+namespace+"`") || strings.Contains(rules, "{{") || strings.Contains(rules, "codex-file-citation") {
 		t.Fatal("session rules left placeholders or carry the Codex section")
 	}
-	plain := taskInstructionBlocks(nil, &Task{ID: task.ID}, "/w", "", "en")
+	plain := taskInstructionBlocks(nil, &Task{ID: task.ID}, "/w", ".milo/", "", "en")
 	if len(plain) != 1 || !strings.Contains(plain[0].text, "`.milo/task.json`") || !strings.Contains(plain[0].text, "「[NO UPDATE]」") {
 		t.Fatalf("plain task blocks = %+v", plain)
 	}
-	codex := taskInstructionBlocks(nil, &Task{ID: task.ID, Runtime: "codex"}, "/w", "", "")
+	codex := taskInstructionBlocks(nil, &Task{ID: task.ID, Runtime: "codex"}, "/w", ".milo/", "", "")
 	if len(codex) != 1 || !strings.Contains(codex[0].text, ":codex-file-citation") || !strings.Contains(codex[0].text, "交付目录") || strings.Contains(codex[0].text, "应用语言是") {
 		t.Fatalf("codex rules = %s", codex[0].text)
 	}
@@ -72,7 +72,7 @@ func TestInstructionBlocks(t *testing.T) {
 
 func TestChatModeInstructionBlocks(t *testing.T) {
 	task := &Task{ID: "11111111-1111-4111-8111-111111111111", Mode: TaskModeChat}
-	blocks := taskInstructionBlocks(nil, task, "/repo", "", "zh-CN")
+	blocks := taskInstructionBlocks(nil, task, "/repo", ".milo/", "", "zh-CN")
 	if len(blocks) != 1 {
 		t.Fatalf("chat task should only receive the rules, got %d blocks", len(blocks))
 	}

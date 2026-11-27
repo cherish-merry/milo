@@ -63,10 +63,13 @@ func (f *Store) LocateTaskArtifact(taskID, artifactID string) (LocatedArtifact, 
 	}
 	located := LocatedArtifact{Artifact: *artifact, Executor: ex, Info: info}
 	if workspace, err := f.TaskExecutionDirectory(t); err == nil {
-		if rel := artifactWorkspacePath(ctx, ex, t, workspace, *artifact); rel != "" {
-			if file, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: workspace, Name: rel, Hash: true}); err == nil && file.SHA256 == artifact.SHA256 {
-				located.Path = filepath.Join(workspace, rel)
-				return located, nil
+		roots := f.TaskFileRoots(t)
+		if path := artifactWorkspacePath(ctx, ex, workspace, roots, t, *artifact); path != "" {
+			if base, rel, ok := fileLocation(workspace, roots, path); ok {
+				if file, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: base, Name: rel, Hash: true}); err == nil && file.SHA256 == artifact.SHA256 {
+					located.Path = clientpath.Join(base, rel)
+					return located, nil
+				}
 			}
 		}
 	}
@@ -143,8 +146,8 @@ func sha256Of(data []byte) []byte {
 	return digest[:]
 }
 
-// artifactWorkspacePath 返回版本对应的工作目录相对路径：大文件记在版本上，副本版本取登记它的产出路径。
-func artifactWorkspacePath(ctx context.Context, ex executor.Executor, t *Task, workspace string, artifact TaskArtifact) string {
+// artifactWorkspacePath 返回版本对应的文件位置（工作目录相对路径或任务文件目录里的绝对路径）：大文件记在版本上，副本版本取登记它的产出路径。
+func artifactWorkspacePath(ctx context.Context, ex executor.Executor, workspace string, roots []string, t *Task, artifact TaskArtifact) string {
 	if artifact.Path != "" {
 		return artifact.Path
 	}
@@ -153,7 +156,7 @@ func artifactWorkspacePath(ctx context.Context, ex executor.Executor, t *Task, w
 	}
 	for _, output := range taskOutputs(t) {
 		if output.ID == artifact.OutputID && output.Type == OutputFile {
-			path, problem := resolveOutputPath(ctx, ex, t, workspace, output.Path)
+			path, problem := resolveOutputPath(ctx, ex, workspace, roots, output.Path)
 			if problem == "" {
 				return path
 			}

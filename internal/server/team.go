@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/milo-dev/milo/internal/clientpath"
 	"github.com/milo-dev/milo/internal/prompt"
 	"github.com/milo-dev/milo/internal/runner"
 	"github.com/milo-dev/milo/internal/storage"
@@ -427,21 +428,18 @@ func (s *Service) teamBlock(t *task.Task, taskDir string) (string, string, strin
 		if g, err := s.team().LoadGroup(t.Parent.GroupID); err == nil {
 			groupName = g.Name
 		}
-		parentName, nodeName, deliverables := t.Parent.TaskID, t.Parent.NodeID, ".milo/deliverables/"
+		parentName, nodeName, deliverables := t.Parent.TaskID, t.Parent.NodeID, ""
 		if parent, _, err := s.Store.LoadTaskFrom(t.Parent.TaskID, 1<<30); err == nil {
 			parentName = taskTitle(parent)
-			deliverables = taskDeliverables(parent)
+			deliverables = s.taskDeliverables(parent)
 			for _, node := range parent.Plan {
 				if node.ID == t.Parent.NodeID {
 					nodeName = nodeTitle(node)
 				}
 			}
 		}
-		// 交付目录是相对工作目录的路径：把工作目录的绝对路径一并给它，免得按 ~/.milo 去拼（实机 deepseek 拼错后撞沙盒要授权）。
-		workspace := ""
-		if t.Workspace != nil && t.Workspace.Path != "" {
-			workspace = "（这是相对工作目录的路径，工作目录是 " + t.Workspace.Path + "；你的 task.json 也在工作目录的 .milo/ 下。`~/.milo/tasks/` 里是 Milo 自己的记录，不要读写）"
-		}
+		// 交付目录给的是完整路径，免得按 ~/.milo 去拼（实机 deepseek 拼错后撞沙盒要授权）。
+		workspace := "（你自己的 task.json 在 `" + taskDir + "` 下；`~/.milo/tasks/` 里其他文件是 Milo 自己的记录，不要读写）"
 		text := prompt.Text(prompts, "member_rules", "group", groupName, "role", roleName, "job", job, "parent", parentName, "node", nodeName, "deliverables", deliverables, "workspace", workspace)
 		return "team", shortHash(text), text, true
 	}
@@ -457,16 +455,23 @@ func (s *Service) teamBlock(t *task.Task, taskDir string) (string, string, strin
 		text := prompt.Text(prompts, "group_chat_rules", "group", g.Name, "members", s.memberDirectory(g, true), "task_dir", taskDir, "where", deliverableNote(t))
 		return "team", shortHash(text), text, true
 	}
-	text := prompt.Text(prompts, "group_task_rules", "group", g.Name, "members", s.memberDirectory(g, true), "max", fmt.Sprint(maxChildren), "deliverables", taskDeliverables(t), "where", deliverableNote(t))
+	text := prompt.Text(prompts, "group_task_rules", "group", g.Name, "members", s.memberDirectory(g, true), "max", fmt.Sprint(maxChildren), "deliverables", s.taskDeliverables(t), "where", deliverableNote(t))
 	return "team", shortHash(text), text, true
 }
 
-// taskDeliverables 是任务的交付目录（相对工作目录），和会话规则里的 {{task_dir}}deliverables/ 一致；成员的交付物也放这里。
-func taskDeliverables(t *task.Task) string {
-	if t.Workspace != nil {
-		return ".milo/tasks/" + t.ID + "/deliverables/"
+// taskDeliverables 是任务的交付目录（完整路径，以分隔符结尾），和会话规则里的 {{task_dir}}deliverables/ 一致；成员的交付物也放这里。
+func (s *Service) taskDeliverables(t *task.Task) string {
+	dir, err := s.Store.TaskFilesDir(t)
+	if err != nil {
+		if t.Workspace != nil {
+			return ".milo/tasks/" + t.ID + "/deliverables/"
+		}
+		return ".milo/deliverables/"
 	}
-	return ".milo/deliverables/"
+	if clientpath.IsWindows(dir) {
+		return clientpath.Join(dir, "deliverables") + `\`
+	}
+	return clientpath.Join(dir, "deliverables") + "/"
 }
 
 // managedWorkspace 判断任务是不是在 Milo 自己管的默认目录里做：那里的路径用户看不到，产出只能从界面上的「结果」打开。

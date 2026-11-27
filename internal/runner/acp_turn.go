@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -783,10 +784,13 @@ func (t *acpTurn) serverRequest(ctx context.Context, message acpRPC) error {
 	var params struct {
 		SessionID string `json:"sessionId"`
 		ToolCall  struct {
-			ID       string          `json:"toolCallId"`
-			Title    string          `json:"title"`
-			Kind     string          `json:"kind"`
-			RawInput json.RawMessage `json:"rawInput"`
+			ID        string          `json:"toolCallId"`
+			Title     string          `json:"title"`
+			Kind      string          `json:"kind"`
+			RawInput  json.RawMessage `json:"rawInput"`
+			Locations []struct {
+				Path string `json:"path"`
+			} `json:"locations"`
 		} `json:"toolCall"`
 		Options []struct {
 			ID   string `json:"optionId"`
@@ -830,7 +834,14 @@ func (t *acpTurn) serverRequest(ctx context.Context, message acpRPC) error {
 		}
 		_ = send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"outcome": outcome}})
 	}
-	if allow != "" && isMiloToolName(call.title+" "+params.ToolCall.Title, t.request.Progress != nil, t.request.MiloTools) && !t.closing {
+	var paths []string
+	for _, location := range params.ToolCall.Locations {
+		paths = append(paths, location.Path)
+	}
+	paths = append(paths, rawInputPaths(params.ToolCall.RawInput)...)
+	// 只读写任务文件目录（task.json、交付物）的文件操作和工作目录内一样，不用问用户。
+	inTaskDirs := params.ToolCall.Kind != "execute" && params.ToolCall.Kind != "fetch" && withinDirs(paths, t.request.TaskDirs)
+	if allow != "" && (inTaskDirs || isMiloToolName(call.title+" "+params.ToolCall.Title, t.request.Progress != nil, t.request.MiloTools)) && !t.closing {
 		// Milo 自己的工具（进度只改这个任务的清单，记忆只改这个用户自己的记忆），不用问用户。
 		cancel()
 		t.mu.Lock()
@@ -880,4 +891,39 @@ func (t *acpTurn) cancelPending() {
 	for _, cancel := range t.pending {
 		cancel()
 	}
+}
+
+// rawInputPaths 取文件工具参数里常见的路径字段。
+func rawInputPaths(raw json.RawMessage) []string {
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	var paths []string
+	for _, key := range []string{"path", "file_path", "filePath", "abs_path"} {
+		if value, ok := fields[key].(string); ok && value != "" {
+			paths = append(paths, value)
+		}
+	}
+	return paths
+}
+
+// withinDirs 报告 paths 非空且每个都是 dirs 之一里的绝对路径。
+func withinDirs(paths, dirs []string) bool {
+	if len(paths) == 0 || len(dirs) == 0 {
+		return false
+	}
+	for _, path := range paths {
+		inside := false
+		for _, dir := range dirs {
+			if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsAbs(path) && filepath.IsLocal(rel) {
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			return false
+		}
+	}
+	return true
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/milo-dev/milo/internal/clientpath"
 	"github.com/milo-dev/milo/internal/executor"
 	"github.com/milo-dev/milo/internal/runner"
 	"github.com/milo-dev/milo/internal/storage"
@@ -94,42 +95,44 @@ func (t *Task) planNode(id string) bool {
 	return false
 }
 
-// taskMetadataPrefix 是任务元数据目录相对工作目录的前缀；共享工作目录按任务分命名空间。
-func taskMetadataPrefix(t *Task) string {
-	if t.Workspace != nil {
-		return ".milo/tasks/" + t.ID + "/"
-	}
-	return ".milo/"
-}
-
-// resolveOutputPath 把登记的路径解析为工作目录内的相对路径。
-// 接受工作目录内的绝对路径，以及相对任务元数据目录书写的 deliverables/...。
-func resolveOutputPath(ctx context.Context, ex executor.Executor, t *Task, workspace, declared string) (string, string) {
+// resolveOutputPath 把登记的路径解析成可读取的位置：返回相对工作目录的路径，或任务文件目录（roots）里的绝对路径。
+// 接受相对工作目录的路径、工作目录或任务文件目录内的绝对路径，以及相对任务文件目录书写的 deliverables/...。
+func resolveOutputPath(ctx context.Context, ex executor.Executor, workspace string, roots []string, declared string) (string, string) {
 	declared = strings.TrimSpace(declared)
 	if declared == "" {
 		return "", "没有填写文件路径"
 	}
-	if filepath.IsAbs(declared) {
-		rel, err := filepath.Rel(workspace, declared)
-		if err != nil || !filepath.IsLocal(rel) {
+	var candidates []string
+	if clientpath.IsAbs(declared) {
+		candidates = append(candidates, clientpath.Clean(declared))
+	} else {
+		clean := filepath.Clean(declared)
+		if !filepath.IsLocal(clean) {
 			return "", "文件不在任务工作目录内"
 		}
-		declared = rel
-	}
-	clean := filepath.Clean(declared)
-	if !filepath.IsLocal(clean) {
-		return "", "文件不在任务工作目录内"
-	}
-	candidates := []string{clean}
-	if prefix := filepath.Clean(taskMetadataPrefix(t)); !strings.HasPrefix(clean, prefix+string(filepath.Separator)) && !strings.HasPrefix(clean, ".milo"+string(filepath.Separator)) {
-		candidates = append(candidates, filepath.Join(prefix, clean))
-	}
-	for _, candidate := range candidates {
-		if info, err := ex.Lstat(ctx, filepath.Join(workspace, candidate)); err == nil && !info.IsDir() {
-			return candidate, ""
+		candidates = append(candidates, clean)
+		for _, root := range roots {
+			candidates = append(candidates, clientpath.Join(root, filepath.ToSlash(clean)))
 		}
 	}
-	return "", "找不到文件 " + clean
+	found := false
+	for _, candidate := range candidates {
+		base, rel, ok := fileLocation(workspace, roots, candidate)
+		if !ok {
+			continue
+		}
+		found = true
+		if info, err := ex.Lstat(ctx, clientpath.Join(base, rel)); err == nil && !info.IsDir() {
+			if base == workspace {
+				return rel, ""
+			}
+			return clientpath.Join(base, rel), ""
+		}
+	}
+	if !found {
+		return "", "文件不在任务工作目录或任务文件目录内"
+	}
+	return "", "找不到文件 " + declared
 }
 
 func outputArtifactID(a TaskArtifact) string {
@@ -183,6 +186,7 @@ func (f *Store) publishTaskOutputs(t *Task, workspace string) bool {
 	for _, output := range outputs {
 		counts[output.ID]++
 	}
+	roots := f.TaskFileRoots(t)
 	issues := map[string]string{}
 	changed := false
 	for _, output := range outputs {
@@ -193,13 +197,14 @@ func (f *Store) publishTaskOutputs(t *Task, workspace string) bool {
 			issues[output.ID] = "产出 ID 重复"
 			continue
 		}
-		path, problem := resolveOutputPath(ctx, ex, t, workspace, output.Path)
+		path, problem := resolveOutputPath(ctx, ex, workspace, roots, output.Path)
 		if problem != "" {
 			issues[output.ID] = problem
 			continue
 		}
 		// 先只取大小和摘要：内容没变时不必把文件传回服务端。
-		file, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: workspace, Name: path, Hash: true})
+		base, name, _ := fileLocation(workspace, roots, path)
+		file, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: base, Name: name, Hash: true})
 		if err != nil {
 			issues[output.ID] = "无法读取文件：" + runner.SafeToolEvidence(err.Error())
 			continue
@@ -221,9 +226,9 @@ func (f *Store) publishTaskOutputs(t *Task, workspace string) bool {
 			issues[output.ID] = outputVersionLimitIssue
 			continue
 		}
-		artifact := TaskArtifact{ID: storage.NewUUID(), OutputID: output.ID, Name: filepath.Base(path), SHA256: hash, Size: int(file.Size), EvidenceID: "publish:" + output.ID + ":" + hash, CreatedAt: f.Now().UTC()}
+		artifact := TaskArtifact{ID: storage.NewUUID(), OutputID: output.ID, Name: clientpath.Base(path), SHA256: hash, Size: int(file.Size), EvidenceID: "publish:" + output.ID + ":" + hash, CreatedAt: f.Now().UTC()}
 		if file.Size <= taskArtifactLimit && storedArtifactBytes(t)+int(file.Size) <= maxTaskStoredBytes {
-			content, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: workspace, Name: path, Limit: file.Size + 1})
+			content, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: base, Name: name, Limit: file.Size + 1})
 			if err != nil {
 				issues[output.ID] = "无法读取文件：" + runner.SafeToolEvidence(err.Error())
 				continue
@@ -332,8 +337,8 @@ func projectTaskOutputs(t *Task) []TaskOutput {
 		default:
 			output.Status, output.Reason = "invalid", "未知的产出类型 "+output.Type
 		}
-		// 文件只展示工作目录内的相对路径，方便找到大文件；不把无效地址伪装成链接。
-		if output.Type != OutputFile || filepath.IsAbs(output.Path) {
+		// 文件展示登记的路径（工作目录内的相对路径或任务文件目录里的绝对路径），方便找到大文件；不把无效地址伪装成链接。
+		if output.Type != OutputFile {
 			output.Path = ""
 		}
 		output.SHA256, output.Publish = "", false

@@ -38,7 +38,7 @@ func (a *recordingAgent) Invoke(_ context.Context, r runner.AgentRequest) (runne
 		}
 	}
 	if a.plan != nil {
-		path := filepath.Join(r.Workspace, ".milo", "task.json")
+		path := filepath.Join(r.TaskDirs[0], "task.json")
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return runner.AgentResponse{}, err

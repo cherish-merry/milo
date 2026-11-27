@@ -20,7 +20,7 @@ var (
 	ErrFileOutsideWorkspace = errors.New("只预览任务工作目录内的文件")
 )
 
-// OpenTaskFile 打开任务工作目录里的一个文件供界面预览（Agent 在过程里读过的图片）。
+// OpenTaskFile 打开任务工作目录（或任务文件目录）里的一个文件供界面预览（Agent 在过程里读过的图片）。
 // 不保存副本、不核对版本：看到的就是现在磁盘上的内容。路径相对工作目录，或是工作目录内的绝对路径；
 // 文件可能在用户设备上，按受限读取逐级校验路径，和产物一样分块取回。
 func (f *Store) OpenTaskFile(taskID, name string, limit int64) (io.ReadCloser, int64, error) {
@@ -32,7 +32,7 @@ func (f *Store) OpenTaskFile(taskID, name string, limit int64) (io.ReadCloser, i
 	if err != nil {
 		return nil, 0, err
 	}
-	rel, ok := workspaceRelative(workspace, name)
+	base, rel, ok := fileLocation(workspace, f.TaskFileRoots(t), name)
 	if !ok {
 		return nil, 0, ErrFileOutsideWorkspace
 	}
@@ -42,14 +42,14 @@ func (f *Store) OpenTaskFile(taskID, name string, limit int64) (io.ReadCloser, i
 	}
 	ctx, cancel := workspaceContext()
 	defer cancel()
-	file, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: workspace, Name: rel})
+	file, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: base, Name: rel})
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %v", os.ErrNotExist, err)
 	}
 	if file.Size > limit {
 		return nil, 0, ErrFileTooLarge
 	}
-	return &confinedReader{ex: ex, base: workspace, name: rel, size: file.Size}, file.Size, nil
+	return &confinedReader{ex: ex, base: base, name: rel, size: file.Size}, file.Size, nil
 }
 
 // workspaceRelative 把路径换算成相对工作目录的干净形式：相对路径不能跳出去（..），绝对路径必须在工作目录内，

@@ -80,8 +80,7 @@ type instructionBlock struct {
 // taskInstructionBlocks 返回这一轮适用的会话级说明：会话规则总是有（Codex 任务带上 Codex 一节），
 // 已连接平台按任务情况附带。运行器把它们放进系统提示（Claude Code）或开发者说明（Codex），CLI 在会话开始时
 // 记录一次，之后续聊沿用，对话压缩后按当时传入的内容重建。
-func taskInstructionBlocks(store *prompt.PromptStore, t *Task, workspace string, connectors, locale string) []instructionBlock {
-	taskDir := taskDirectory(t)
+func taskInstructionBlocks(store *prompt.PromptStore, t *Task, workspace, taskDir string, connectors, locale string) []instructionBlock {
 	marker := AutomationQuietMarker
 	if locale == "en" {
 		marker = AutomationQuietMarkerEN
@@ -128,12 +127,4 @@ func excerpt(value string, limit int) string {
 		return string(text[:limit]) + "…"
 	}
 	return string(text)
-}
-
-// taskDirectory 是任务文件相对工作目录的位置：独立工作目录在 .milo/，共享工作目录在本任务自己的子目录。
-func taskDirectory(t *Task) string {
-	if t.Workspace != nil {
-		return ".milo/tasks/" + t.ID + "/"
-	}
-	return ".milo/"
 }
