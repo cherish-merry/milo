@@ -93,7 +93,7 @@ function AppearanceSettings({ zh }: { zh: boolean }) {
   return <section><h2>{zh ? '外观' : 'Appearance'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '主题' : 'Theme'}</strong><p>{zh ? '浅色、深色，或跟随系统外观自动切换' : 'Light, dark, or follow the system appearance'}</p></div><div className="theme-switch" role="radiogroup" aria-label={zh ? '主题' : 'Theme'}>{options.map(option => <button key={option.id} type="button" role="radio" aria-checked={theme.mode === option.id} onClick={() => theme.setMode(option.id)}>{option.label}</button>)}</div></div></div></section>
 }
 
-// 用 Google 登录了推理服务时显示账号；退出登录就是断开推理服务，本机功能照常可用。
+// 用 Google 或微信登录了 Milo Cloud 时显示账号；退出登录就是断开推理服务，本机功能照常可用。
 function AccountSettings({ zh }: { zh: boolean }) {
   const session = useAccount(), [leaving, setLeaving] = useState(false), [error, setError] = useState('')
   if (!session?.account.signed_in) return null
@@ -103,7 +103,7 @@ function AccountSettings({ zh }: { zh: boolean }) {
     try { await session!.signOut() }
     catch (e) { setError((e as Error).message || (zh ? '退出登录失败，请重试。' : 'Could not sign out. Retry.')); setLeaving(false) }
   }
-  return <section><h2>{zh ? '账号' : 'Account'}</h2><div className="settings-card"><div className="settings-row"><div className="account-settings-identity"><Avatar account={session.account} size={40} /><div><strong>{session.account.name || (zh ? 'Google 账号' : 'Google account')}</strong><p className="account-settings-email">{session.account.account}</p><p>{zh ? '已登录 Milo Cloud' : 'Signed in to Milo Cloud'}</p>{error && <p role="alert">{error}</p>}</div></div><div className="settings-discovery-heading"><button type="button" disabled={leaving} onClick={() => void signOut()}>{leaving ? (zh ? '正在退出…' : 'Signing out…') : (zh ? '退出登录' : 'Sign out')}</button></div></div></div></section>
+  return <section><h2>{zh ? '账号' : 'Account'}</h2><div className="settings-card"><div className="settings-row"><div className="account-settings-identity"><Avatar account={session.account} size={40} /><div><strong>{session.account.name || (session.account.provider === 'wechat' ? (zh ? '微信用户' : 'WeChat user') : (zh ? 'Google 账号' : 'Google account'))}</strong><p className="account-settings-email">{session.account.provider === 'wechat' ? (zh ? '微信登录' : 'Signed in with WeChat') : session.account.account}</p><p>{zh ? '已登录 Milo Cloud' : 'Signed in to Milo Cloud'}</p>{error && <p role="alert">{error}</p>}</div></div><div className="settings-discovery-heading"><button type="button" disabled={leaving} onClick={() => void signOut()}>{leaving ? (zh ? '正在退出…' : 'Signing out…') : (zh ? '退出登录' : 'Sign out')}</button></div></div></div></section>
 }
 
 function InferenceSettings({ zh, runtimes }: { zh: boolean; runtimes: RuntimeController }) {

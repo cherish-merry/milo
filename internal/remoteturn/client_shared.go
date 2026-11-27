@@ -13,6 +13,8 @@ import (
 const (
 	googleLoginPath = "/api/auth/google/login"
 	googleTokenPath = "/api/auth/google/token"
+	wechatLoginPath = "/api/auth/wechat/login"
+	wechatTokenPath = "/api/auth/wechat/token"
 	logoutPath      = "/api/auth/logout"
 	// mePath 让客户端核对令牌是否仍然有效（账号可能被管理员移除，或令牌已过期、被收回）。
 	mePath = "/api/auth/me"

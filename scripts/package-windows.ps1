@@ -8,6 +8,10 @@
 #   MILO_SERVER_URL        内置的推理服务入口，界面不显示也不能改；是否需要登录由服务端决定
 #   MILO_UPDATE_URL / MILO_UPDATER_PUBKEY / TAURI_SIGNING_PRIVATE_KEY(_PATH) / MILO_RELEASE_NOTES
 #                          自动更新，含义同 package-mac.sh；客户端从 <目录>/windows-<arch>.json 查询新版本
+#   MILO_WIN_SIGN_COMMAND  代码签名命令，%1 代表待签文件；设置后主程序、sidecar 和安装包都会签名，
+#                          用户安装时不再出现“Windows 已保护你的电脑”。例如 Azure Trusted Signing：
+#                          trusted-signing-cli -e https://xxx.codesigning.azure.net -a <账号> -c <证书配置> %1
+#                          或 signtool：signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a %1
 # 飞书应用的 App ID / App Secret 是用户自己的本地数据，不打进安装包。
 [CmdletBinding()]
 param(
@@ -78,6 +82,12 @@ try {
     }
     rustup target add $triple | Out-Null
     $tauriConfig = @()
+    $overrides = @{}
+    if ($env:MILO_WIN_SIGN_COMMAND) {
+        $overrides.bundle = @{ windows = @{ signCommand = $env:MILO_WIN_SIGN_COMMAND } }
+    } else {
+        Write-Warning "未设置 MILO_WIN_SIGN_COMMAND，安装包未签名，用户首次运行会看到 SmartScreen 拦截"
+    }
     $updateUrl = if ($env:MILO_UPDATE_URL) { $env:MILO_UPDATE_URL.TrimEnd("/") } else { "" }
     if ($updateUrl -or $env:MILO_UPDATER_PUBKEY) {
         if (-not $updateUrl.StartsWith("https://") -or -not $env:MILO_UPDATER_PUBKEY) {
@@ -86,18 +96,21 @@ try {
         if (-not ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH)) {
             throw "自动更新需要签名私钥：设置 TAURI_SIGNING_PRIVATE_KEY 或 TAURI_SIGNING_PRIVATE_KEY_PATH"
         }
-        # 配置写进临时文件再传路径：PowerShell 把带引号的 JSON 传给 npx 时会吃掉引号。
-        # 用 WriteAllText 写无 BOM 的 UTF-8，Windows PowerShell 的 Set-Content 会带 BOM，JSON 解析不认。
-        $configFile = Join-Path ([System.IO.Path]::GetTempPath()) "milo-updater-config.json"
-        @{ plugins = @{ updater = @{
+        $overrides.plugins = @{ updater = @{
             endpoints = @("$updateUrl/{{target}}-{{arch}}.json")
             pubkey = $env:MILO_UPDATER_PUBKEY
             requireSignedVersion = $true
             windows = @{ installMode = "passive" }
-        } } } | ConvertTo-Json -Depth 5 | ForEach-Object { [System.IO.File]::WriteAllText($configFile, $_) }
-        $tauriConfig = @("--config", $configFile)
+        } }
     } else {
         Write-Warning "未设置 MILO_UPDATE_URL，这个包没有自动更新，用户只能手动下载新版本"
+    }
+    if ($overrides.Count -gt 0) {
+        # 配置写进临时文件再传路径：PowerShell 把带引号的 JSON 传给 npx 时会吃掉引号。
+        # 用 WriteAllText 写无 BOM 的 UTF-8，Windows PowerShell 的 Set-Content 会带 BOM，JSON 解析不认。
+        $configFile = Join-Path ([System.IO.Path]::GetTempPath()) "milo-build-config.json"
+        $overrides | ConvertTo-Json -Depth 6 | ForEach-Object { [System.IO.File]::WriteAllText($configFile, $_) }
+        $tauriConfig = @("--config", $configFile)
     }
     Push-Location desktop
     try {
@@ -143,8 +156,10 @@ try {
     @"
 Milo 本地测试客户端 $version ($revision)
 
-1. 双击 Milo-$version-$Arch-setup.exe 安装（装在当前用户下，不需要管理员权限）。
-   首次打开若提示“Windows 已保护你的电脑”，点“更多信息”→“仍要运行”。
+1. 双击 Milo-$version-$Arch-setup.exe 安装（装在当前用户下，不需要管理员权限，一路“下一步”即可，
+   装完自动打开 Milo，开始菜单和桌面都有快捷方式）。
+   若弹出蓝色的“Windows 已保护你的电脑”：点左侧小字“更多信息”，再点出现的“仍要运行”。只需一次。
+   若浏览器提示“不常下载”：在下载列表里点“…”→“保留”→“仍然保留”。
    它是独立窗口应用，本地服务随应用一起启动和退出，关闭窗口即退出。
 2. 必须先自行安装并登录一个 Agent 运行器，否则任务无法执行：
    Claude Code: https://code.claude.com/docs/en/setup  之后运行 claude auth login

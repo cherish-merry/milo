@@ -42,8 +42,8 @@ type taskStageObserver struct {
 	// docReads/docAdopted 给锁外的文档读取编号：轮询和生命周期事件可能同时读，
 	// 较早开始的读取晚于较新的读取返回时丢弃，不把旧文档覆盖回去。
 	docReads, docAdopted uint64
-	// toolUses 是这一轮到目前为止的工具调用次数（给 rt.ToolUsed）。
-	toolUses int
+	// turnTools 是这一轮到目前为止的工具调用和它们的参数摘要（tool_use、tool_progress，给 rt.ToolUsed）。
+	turnTools []runner.AgentProgress
 	// published 是上一次运行中归档产出的时间：文档没变时最多每隔 midRunPublishInterval 补归档一次还没有版本的产出。
 	published time.Time
 	// todos 是运行时自带待办的当前整份清单；todoText 记着出现过的条目文字，供只带编号的修改（Claude 的 TaskUpdate）找回文字。
@@ -216,14 +216,14 @@ func (o *taskStageObserver) observe(p runner.AgentProgress) {
 		o.record(AutonomousEvent{Kind: "document_updated"})
 	}
 	o.record(AutonomousEvent{Kind: "progress", Progress: &p})
-	count := o.toolUses
-	if p.Kind == "tool_use" {
-		o.toolUses++
-		count = o.toolUses
+	var tools []runner.AgentProgress
+	if p.Kind == "tool_use" || p.Kind == "tool_progress" {
+		o.turnTools = append(o.turnTools, runner.AgentProgress{Kind: p.Kind, Tool: p.Tool, ToolUseID: p.ToolUseID, Summary: p.Summary, Detail: p.Detail})
+		tools = append([]runner.AgentProgress(nil), o.turnTools...)
 	}
 	o.mu.Unlock()
-	if p.Kind == "tool_use" && o.rt.ToolUsed != nil {
-		o.rt.ToolUsed(o.task, count)
+	if tools != nil && o.rt.ToolUsed != nil {
+		o.rt.ToolUsed(o.task, tools)
 	}
 }
 

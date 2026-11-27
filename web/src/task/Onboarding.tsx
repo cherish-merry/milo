@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Bug, Check, Compass, FileText, LoaderCircle, ScanSearch, Sparkles, Table2 } from 'lucide-react'
 import { MiloMark, RuntimeIcon } from '../ui/BrandIcons'
 import { request } from '../api'
-import { GoogleSignIn } from '../Account'
+import { openInBrowser } from '../externalLink'
+import { CloudSignIn } from '../Account'
 import { isWindows } from '../platform'
 import { preferServiceModel, serviceRuntime, useInferenceConnection, useServiceModels, type ServiceSettings } from './InferenceService'
 import type { RuntimeController } from './RuntimeSettings'
@@ -230,7 +231,7 @@ function LocalRow({ info, zh, ob, index, recommended, compact, pick, panel, open
   else if (status === 'logging_in') body = <>
     {info.action?.needs_code ? <><p>{zh ? '浏览器里登录完成后会显示一段代码，把它粘贴到这里。' : 'After you sign in, the browser shows a code. Paste it here.'}</p><CodeField zh={zh} submit={async code => { await submitRuntimeCode(info.id, code); runtimes.poll() }} /></>
       : <p>{zh ? `已在浏览器里打开 ${vendor} 的登录页。登录完成后这里会自动更新，不用回来点任何东西。` : `${vendor}’s sign-in page is open in your browser. This updates by itself once you finish.`}</p>}
-    <div className="onboarding-btns"><button type="button" className="onboarding-btn" disabled={!url} onClick={() => window.open(url, '_blank', 'noopener')}>{zh ? '重新打开登录页' : 'Reopen sign-in page'}</button><span className="hint">{url ? (zh ? '浏览器没弹出来时点这个' : 'Use this if no browser opened') : (zh ? '正在等登录链接…' : 'Waiting for the sign-in link…')}</span></div>
+    <div className="onboarding-btns"><button type="button" className="onboarding-btn" disabled={!url} onClick={() => url && openInBrowser(url)}>{zh ? '重新打开登录页' : 'Reopen sign-in page'}</button><span className="hint">{url ? (zh ? '浏览器没弹出来时点这个' : 'Use this if no browser opened') : (zh ? '正在等登录链接…' : 'Waiting for the sign-in link…')}</span></div>
   </>
   else if (status === 'login_failed') body = <><p className="is-warn">{zh ? '登录命令退出了，没有拿到凭据。可能是在浏览器里取消了，或者超过 5 分钟没有完成。' : 'The sign-in command exited without credentials. It may have been cancelled in the browser, or took longer than 5 minutes.'}</p><div className="onboarding-btns"><button type="button" className="onboarding-btn" onClick={() => void showLog('login')}>{zh ? '看日志' : 'View log'}</button>{info.login_command && <span className="hint">{zh ? `也可以在终端运行 ${info.login_command}` : `You can also run ${info.login_command} in a terminal`}</span>}</div>{logView}</>
   else if (panel?.kind === 'link') body = <>
@@ -303,12 +304,12 @@ function InferencePanel({ zh, ob }: { zh: boolean; ob: OnboardingController }) {
       <div className="onboarding-btns"><button type="button" className="onboarding-btn is-primary is-sm" onClick={() => void c.check()}>{zh ? '重试' : 'Retry'}</button></div>
       <p className="onboarding-or">{zh ? '不连接也能用本机的运行时。' : 'Local runtimes work without it.'}</p>
     </> : <>
-      <p>{zh ? `Agent 在 Milo Cloud 的云端服务器上运行，读写文件和执行命令仍在这台电脑上。${c.methods!.google && desktop ? '登录会在系统浏览器里进行。' : ''}` : `The agent runs on Milo Cloud’s servers; files and commands stay on this computer.${c.methods!.google && desktop ? ' Sign-in happens in your system browser.' : ''}`}</p>
-      {c.methods!.google && <GoogleSignIn zh={zh} desktop={desktop} notice={c.session?.account.notice} disabled={c.saving} done={() => void c.googleDone()} />}
-      {c.methods!.google && c.methods!.token && <p className="onboarding-or">{zh ? '或者填写访问令牌' : 'Or enter an access token'}</p>}
+      <p>{zh ? `Agent 在 Milo Cloud 的云端服务器上运行，读写文件和执行命令仍在这台电脑上。${c.signIn && desktop ? '登录会在系统浏览器里进行。' : ''}` : `The agent runs on Milo Cloud’s servers; files and commands stay on this computer.${c.signIn && desktop ? ' Sign-in happens in your system browser.' : ''}`}</p>
+      {c.signIn && <CloudSignIn zh={zh} google={c.methods!.google} wechat={!!c.methods!.wechat} desktop={desktop} notice={c.session?.account.notice} disabled={c.saving} done={() => void c.googleDone()} />}
+      {c.signIn && c.methods!.token && <p className="onboarding-or">{zh ? '或者填写访问令牌' : 'Or enter an access token'}</p>}
       {c.methods!.token && <form className="onboarding-field" onSubmit={event => void c.submit(event)}>
         <input type="password" value={c.token} onChange={event => c.setToken(event.target.value)} placeholder={zh ? '输入 Milo Cloud 访问令牌' : 'Enter the token you were given'} aria-label={zh ? '令牌' : 'Token'} autoComplete="new-password" spellCheck={false} />
-        <button type="submit" className={`onboarding-btn${c.methods!.google ? '' : ' is-primary'}`} disabled={c.saving}>{c.saving ? (zh ? '正在连接…' : 'Connecting…') : (zh ? '连接' : 'Connect')}</button>
+        <button type="submit" className={`onboarding-btn${c.signIn ? '' : ' is-primary'}`} disabled={c.saving}>{c.saving ? (zh ? '正在连接…' : 'Connecting…') : (zh ? '连接' : 'Connect')}</button>
       </form>}
       {c.none && <p className="is-warn" role="alert">{zh ? 'Milo Cloud 暂时没有开放登录，请稍后再试。' : 'Milo Cloud is not accepting sign-ins right now. Try again later.'}</p>}
       <p className="onboarding-or">{zh ? '登录后在「设置 → 订阅与用量」订阅即可使用。' : 'After signing in, subscribe under Settings → Subscription to start.'}</p>

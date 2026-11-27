@@ -371,3 +371,63 @@ func TestAccountLoginInTheDesktopShell(t *testing.T) {
 		t.Fatalf("window activated %d times", activated)
 	}
 }
+
+// 微信登录：账号没有邮箱，本机按服务端的用户名记下，界面显示微信昵称；核对令牌时昵称跟着更新。
+func TestAccountLoginWithWeChat(t *testing.T) {
+	var mu sync.Mutex
+	var challenge, name = "", "老王"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/api/auth/wechat/login":
+			var input map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&input)
+			if _, ok := input["intent"]; ok {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			challenge = input["code_challenge"]
+			_ = json.NewEncoder(w).Encode(map[string]string{"login_url": "https://milo.example/auth/wechat/start?login=x"})
+		case "/api/auth/wechat/token":
+			var input struct {
+				Code     string `json:"code"`
+				Verifier string `json:"code_verifier"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&input)
+			sum := sha256.Sum256([]byte(input.Verifier))
+			if input.Code != "c1" || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "milo-wx", "user": "wechat-0123456789ab", "provider": "wechat", "name": name, "picture": "https://thirdwx.qlogo.cn/mmopen/wang/132", "expires_at": time.Now().Add(time.Hour)})
+		case "/api/auth/me":
+			_ = json.NewEncoder(w).Encode(map[string]string{"user": "wechat-0123456789ab", "provider": "wechat", "name": name, "picture": "https://thirdwx.qlogo.cn/mmopen/wang/132"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	h := newAccountHarness(t, server.URL)
+	if response := h.call(http.MethodPost, "/api/account/login", `{"provider":"weibo"}`, false); response.Code != http.StatusBadRequest {
+		t.Fatalf("unknown provider answered %d", response.Code)
+	}
+	if response := h.call(http.MethodPost, "/api/account/login", `{"provider":"wechat"}`, false); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "/auth/wechat/start") {
+		t.Fatalf("start answered %d %s", response.Code, response.Body)
+	}
+	state := url.QueryEscape(h.s.account.login.login.State)
+	response := h.call(http.MethodGet, accountLoginCallback+"?state="+state+"&code=c1", "", true)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "微信用户「老王」") {
+		t.Fatalf("callback answered %d %s", response.Code, response.Body)
+	}
+	if view := h.account(); !view.SignedIn || view.Provider != "wechat" || view.Account != "wechat-0123456789ab" || view.Name != "老王" || view.Picture != "https://thirdwx.qlogo.cn/mmopen/wang/132" {
+		t.Fatalf("unexpected account after wechat login: %+v", view)
+	}
+	mu.Lock()
+	name = "王大锤"
+	mu.Unlock()
+	h.now = h.now.Add(accountCheckInterval)
+	if view := h.account(); view.Name != "王大锤" || view.Provider != "wechat" {
+		t.Fatalf("wechat profile not refreshed: %+v", view)
+	}
+}

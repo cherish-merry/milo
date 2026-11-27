@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Brain, Cloud, Laptop, X } from 'lucide-react'
 import { MiloMark } from '../ui/BrandIcons'
 import { request } from '../api'
-import { GoogleSignIn, useAccount } from '../Account'
+import { CloudSignIn, useAccount } from '../Account'
 import './model-settings.css'
 
 // 推理服务里的模型：任务保存的模型值为 value（service:<id>），Agent 和工具仍在本机，只有模型调用发往服务。
@@ -13,7 +13,7 @@ type ServiceCatalog = { configured: boolean; account?: string; models: ServiceMo
 // available：这个版本内置了推理服务入口；connected：已经登录或填了令牌。
 export type ServiceSettings = { available: boolean; connected: boolean; has_token: boolean; account?: string }
 // 推理服务接受的认证方式，由服务端决定；legacy 表示旧版服务不告诉方式，两种都显示。
-type AuthMethods = { google: boolean; token: boolean; legacy?: boolean }
+type AuthMethods = { google: boolean; wechat?: boolean; token: boolean; legacy?: boolean }
 
 export const isServiceModel = (value: string) => value.startsWith('service:')
 
@@ -113,13 +113,15 @@ export function useInferenceConnection({ zh, saved }: { zh: boolean; saved: (cat
       setError((e as Error).message || (zh ? '保存失败，请重试。' : 'Could not save. Retry.'))
     } finally { setSaving(false) }
   }
-  const none = ready && !methods!.google && !methods!.token
-  return { session, current, token, setToken, loading, saving, error, methods, checking, ready, none, check, submit, googleDone }
+  const none = ready && !methods!.google && !methods!.wechat && !methods!.token
+  // signIn：服务端开了 Google 或微信登录，显示登录按钮。
+  const signIn = ready && (methods!.google || !!methods!.wechat)
+  return { session, current, token, setToken, loading, saving, error, methods, checking, ready, none, signIn, check, submit, googleDone }
 }
 
 export function InferenceServiceDialog({ zh, close, saved }: { zh: boolean; close: () => void; saved: (catalog: { models: ServiceModel[]; default_model?: string }) => void }) {
   const id = useId(), dialog = useRef<HTMLDialogElement>(null)
-  const { session, current, token, setToken, loading, saving, error, methods, checking, ready, none, check, submit, googleDone } = useInferenceConnection({ zh, saved })
+  const { session, current, token, setToken, loading, saving, error, methods, checking, ready, none, signIn, check, submit, googleDone } = useInferenceConnection({ zh, saved })
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     const element = dialog.current!
@@ -137,8 +139,8 @@ export function InferenceServiceDialog({ zh, close, saved }: { zh: boolean; clos
       <fieldset disabled={saving || loading}>
         {!current.available && <p role="alert" className="model-settings-error">{zh ? '这个版本的 Milo 没有配置 Milo Cloud，只能使用本机运行时。' : 'This Milo build has no Milo Cloud configured. Use a local runtime.'}</p>}
         {current.available && !ready && <p aria-busy={checking || loading}>{checking || loading ? (zh ? '正在连接 Milo Cloud…' : 'Connecting to Milo Cloud…') : <button type="button" onClick={() => void check()}>{zh ? '重试' : 'Retry'}</button>}</p>}
-        {ready && methods!.google && <GoogleSignIn zh={zh} desktop={session?.account.desktop} notice={session?.account.notice} disabled={saving} done={() => void googleDone()} />}
-        {ready && methods!.google && methods!.token && <p className="inference-or">{zh ? '或者填写访问令牌' : 'Or enter an access token'}</p>}
+        {signIn && <CloudSignIn zh={zh} google={methods!.google} wechat={!!methods!.wechat} desktop={session?.account.desktop} notice={session?.account.notice} disabled={saving} done={() => void googleDone()} />}
+        {signIn && methods!.token && <p className="inference-or">{zh ? '或者填写访问令牌' : 'Or enter an access token'}</p>}
         {ready && methods!.token && <>
           <label htmlFor={`${id}-token`}>{zh ? '令牌' : 'Token'}</label>
           <input id={`${id}-token`} type="password" value={token} onChange={event => setToken(event.target.value)} placeholder={current.has_token && !current.account ? (zh ? '已保存；留空保留' : 'Saved; leave blank to keep') : (zh ? '输入 Milo Cloud 访问令牌' : 'Enter the token you were given')} autoComplete="new-password" spellCheck={false} aria-describedby={`${id}-token-help`} />

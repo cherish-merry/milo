@@ -18,14 +18,19 @@ import (
 	"github.com/milo-dev/milo/internal/skillsync"
 )
 
-// GoogleLogin 是客户端发起的一次推理服务 Google 登录（流程见 google.go）。
+// GoogleLogin 是客户端发起的一次推理服务登录（Google 或微信，流程见 google.go、wechat.go）。
 // PKCE 校验串只留在本机后端，调度服务只拿到它的摘要；State 用来认出浏览器带回来的回调。
 type GoogleLogin struct {
 	ServiceURL string
 	LoginURL   string
 	State      string
-	verifier   string
+	// Provider 是登录方式：空是 Google，wechat 是微信。
+	Provider string
+	verifier string
 }
+
+// ProviderWeChat 是微信登录。
+const ProviderWeChat = "wechat"
 
 // LoginResult 是登录换来的个人令牌和账号。
 type LoginResult struct {
@@ -34,12 +39,13 @@ type LoginResult struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// Profile 是登录账号的资料：Google 登录建的用户才有邮箱、姓名和头像。
+// Profile 是登录账号的资料：Google 登录建的用户有邮箱、姓名和头像；微信登录建的用户没有邮箱，Provider 为 wechat。
 type Profile struct {
-	User    string `json:"user"`
-	Email   string `json:"email"`
-	Name    string `json:"name"`
-	Picture string `json:"picture"`
+	User     string `json:"user"`
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+	Picture  string `json:"picture"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // clean 去掉不像样的资料：过长、带控制字符，或头像不是 https 地址。
@@ -52,6 +58,9 @@ func (p Profile) clean() Profile {
 		return value
 	}
 	p.User, p.Email, p.Name = text(p.User, 254), text(p.Email, 254), text(p.Name, 200)
+	if p.Provider != ProviderWeChat {
+		p.Provider = ""
+	}
 	if u, err := url.Parse(p.Picture); err != nil || u.Scheme != "https" || u.Host == "" || text(p.Picture, 2048) == "" {
 		p.Picture = ""
 	}
@@ -63,18 +72,34 @@ var authClient = &http.Client{Timeout: 15 * time.Second}
 // StartGoogleLogin 在调度服务登记一次登录，redirectURI 是本机后端的回环回调地址。
 // register 为 true 时是注册：没注册过的 Google 账号建用户；否则没注册过的账号会被拒绝。
 func StartGoogleLogin(ctx context.Context, serviceURL, redirectURI string, register bool) (*GoogleLogin, error) {
-	login := &GoogleLogin{ServiceURL: serviceURL, State: randomToken(), verifier: randomToken()}
 	intent := "login"
 	if register {
 		intent = "register"
 	}
+	return startLogin(ctx, "", serviceURL, redirectURI, intent)
+}
+
+// StartWeChatLogin 在调度服务登记一次微信扫码登录；第一次用这个微信登录时自动注册。
+func StartWeChatLogin(ctx context.Context, serviceURL, redirectURI string) (*GoogleLogin, error) {
+	return startLogin(ctx, ProviderWeChat, serviceURL, redirectURI, "")
+}
+
+func startLogin(ctx context.Context, provider, serviceURL, redirectURI, intent string) (*GoogleLogin, error) {
+	login := &GoogleLogin{ServiceURL: serviceURL, Provider: provider, State: randomToken(), verifier: randomToken()}
 	sum := sha256.Sum256([]byte(login.verifier))
 	var answer struct {
 		LoginURL string `json:"login_url"`
 	}
-	status, err := postJSON(ctx, serviceURL+googleLoginPath, "", map[string]string{"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "redirect_uri": redirectURI, "state": login.State, "intent": intent}, &answer)
+	body := map[string]string{"code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "redirect_uri": redirectURI, "state": login.State}
+	path, off := googleLoginPath, "Milo Cloud 没有开启 Google 登录"
+	if provider == ProviderWeChat {
+		path, off = wechatLoginPath, "Milo Cloud 没有开启微信登录"
+	} else {
+		body["intent"] = intent
+	}
+	status, err := postJSON(ctx, serviceURL+path, "", body, &answer)
 	if status == http.StatusNotFound {
-		return nil, errors.New("Milo Cloud 没有开启 Google 登录")
+		return nil, errors.New(off)
 	}
 	if err != nil {
 		return nil, err
@@ -89,7 +114,11 @@ func StartGoogleLogin(ctx context.Context, serviceURL, redirectURI string, regis
 // Finish 用浏览器带回来的授权码和本机的校验串换取个人令牌。
 func (l *GoogleLogin) Finish(ctx context.Context, code string) (LoginResult, error) {
 	var result LoginResult
-	if _, err := postJSON(ctx, l.ServiceURL+googleTokenPath, "", map[string]string{"code": code, "code_verifier": l.verifier}, &result); err != nil {
+	path := googleTokenPath
+	if l.Provider == ProviderWeChat {
+		path = wechatTokenPath
+	}
+	if _, err := postJSON(ctx, l.ServiceURL+path, "", map[string]string{"code": code, "code_verifier": l.verifier}, &result); err != nil {
 		return LoginResult{}, err
 	}
 	result.Profile = result.Profile.clean()

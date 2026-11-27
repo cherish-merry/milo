@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -299,6 +300,24 @@ var (
 	codePromptPattern = regexp.MustCompile(`(?i)(paste|enter)[^\n]{0,40}code|code here`)
 )
 
+// loginPageURL 从一整行输出里找登录页链接（按整行找，长链接被拆在两次输出里也不会截断）。
+// 跳过本机地址：Codex 先打印 "Starting local login server on http://localhost:1455."，那是它自己的回调服务，不是登录页。
+func loginPageURL(line string) string {
+	for _, raw := range urlPattern.FindAllString(line, -1) {
+		raw = strings.TrimRight(raw, ".,;:!?'\"")
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Host == "" {
+			continue
+		}
+		switch host := strings.ToLower(parsed.Hostname()); {
+		case host == "localhost", host == "127.0.0.1", host == "::1", strings.HasSuffix(host, ".localhost"):
+			continue
+		}
+		return raw
+	}
+	return ""
+}
+
 // runtimeActionWriter 把命令输出写进日志，同时记下最后一行、第一个链接和是否在等代码。
 type runtimeActionWriter struct {
 	state  *runtimeActionState
@@ -317,10 +336,10 @@ func (w *runtimeActionWriter) Write(p []byte) (int, error) {
 	for _, line := range lines[:len(lines)-1] {
 		if line = strings.TrimSpace(line); line != "" {
 			action.LastLine = line
+			if action.URL == "" {
+				action.URL = loginPageURL(line)
+			}
 		}
-	}
-	if action.URL == "" {
-		action.URL = urlPattern.FindString(text)
 	}
 	if codePromptPattern.MatchString(text) || codePromptPattern.MatchString(action.pending) {
 		action.NeedsCode = true

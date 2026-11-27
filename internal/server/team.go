@@ -985,10 +985,10 @@ func (s *Service) teamTurnFinished(t *task.Task, locale string) func() {
 		if mirror := s.topicMirror(t); mirror != nil {
 			after = append(after, mirror)
 		}
-		// 群聊只商量：这一轮用了不止一次工具又没开任务，就是在群里干活了（实机：Grok 群主在群聊里查了 20 次飞书把总结写在群里）。
-		// 等这一轮结束再补一轮 Milo 的提醒，让它把刚才的活开成任务；Milo 自己提醒开的那一轮不再提醒，免得打转。
-		if tools, nudged := chatTurnTools(t); tools >= 3 && !nudged {
-			text := fmt.Sprintf(chatNudgeAfter, tools)
+		// 群聊只商量：这一轮动手干了活又没开任务（实机：Grok 群主查了 20 次飞书把总结写在群里；Haiku 群主写了贪吃蛇再跑一次检查，
+		// 只用了 2 次工具）。等这一轮结束再补一轮 Milo 的提醒，让它把刚才的活开成任务；Milo 自己提醒开的那一轮不再提醒，免得打转。
+		if work, nudged := chatTurnWork(t); work.needsNudge() && !nudged {
+			text := fmt.Sprintf(chatNudgeAfter, work.String())
 			after = append(after, func() { s.deliverTeamMessage(t.ID, text, miloOrigin()) })
 		}
 		if len(after) == 0 {
@@ -1324,8 +1324,8 @@ func (s *Service) deliverTeamMessage(id, text string, origin *task.EventOrigin) 
 // ---- 群聊只商量：盯着群主别在群里干活 ----
 
 const (
-	chatNudgeMid   = "【Milo】你在群聊里已经用了 3 次工具。群聊只商量，要查、要写的活开任务交给成员：现在就在 task.json 写 task（素材、已经查到的和要查的命令都写进 brief），一句话告诉用户开了什么、交给谁，结束这一轮；别在群聊里继续查或写。"
-	chatNudgeAfter = "【Milo】刚才这一轮你在群聊里用了 %d 次工具、没有开任务。群聊只商量，活在任务里：把刚才做的事开成任务交给成员（素材、已经查到的东西和要查的命令都写进 brief），只回一句开了什么、交给谁。"
+	chatNudgeMid   = "【Milo】你在群聊里自己动手干活了（写了 task.json 以外的文件，或查资料、跑命令不止一次）。群聊只商量，要查、要写的活开任务交给成员：现在就在 task.json 写 task（素材、已经查到的和要查的命令都写进 brief），一句话告诉用户开了什么、交给谁，结束这一轮；别在群聊里继续查或写。"
+	chatNudgeAfter = "【Milo】刚才这一轮你在群聊里%s，没有开任务。群聊只商量，活在任务里：把刚才做的事开成任务交给成员（素材、已经查到的东西和要查的命令都写进 brief），只回一句开了什么、交给谁。"
 )
 
 func miloOrigin() *task.EventOrigin { return &task.EventOrigin{Kind: "system", Title: "Milo"} }
@@ -1334,11 +1334,14 @@ func isMiloNudge(e task.AutonomousEvent) bool {
 	return e.Kind == "user" && e.Origin != nil && e.Origin.Kind == "system" && e.Origin.Title == "Milo"
 }
 
-// teamToolUsed 是 TaskRuntime.ToolUsed：群聊的群主用到第二次工具时插一句进正在进行的这一轮。
+// teamToolUsed 是 TaskRuntime.ToolUsed：群聊的群主刚开始动手干活就插一句进正在进行的这一轮。
 // 运行器不支持插话（Grok 这类 ACP 运行时）就算了，这一轮结束后 teamTurnFinished 会补一轮提醒。
-func (s *Service) teamToolUsed(t *task.Task, count int) {
-	// 开任务 / 转达本身要读一次、写一次 task.json，所以到第三次才算在群里干活。
-	if t == nil || t.GroupID == "" || !t.ChatOnly() || count != 3 {
+func (s *Service) teamToolUsed(t *task.Task, tools []runner.AgentProgress) {
+	if t == nil || t.GroupID == "" || !t.ChatOnly() || len(tools) == 0 {
+		return
+	}
+	// 只在刚越线的那一下插一次：前面的调用还没越线、加上这一条才越线。
+	if !classifyChatTools(tools, false).needsNudge() || classifyChatTools(tools[:len(tools)-1], false).needsNudge() {
 		return
 	}
 	id := t.ID
@@ -1347,8 +1350,82 @@ func (s *Service) teamToolUsed(t *task.Task, count int) {
 	}()
 }
 
-// chatTurnTools 数这一轮（最后一个 started 之后）用了几次工具；nudged 为真表示这一轮是 Milo 的提醒开的，或者中途已经插过提醒。
-func chatTurnTools(t *task.Task) (tools int, nudged bool) {
+// chatWork 是群主在群聊这一轮里自己干的活：writes 是写了 task.json 以外的文件，other 是查资料、看文件、跑命令这类。
+type chatWork struct{ writes, other int }
+
+// needsNudge：群聊规则允许除读写 task.json 外再用一次工具（看一眼、查一下）；写别的文件一次就算干活。
+func (w chatWork) needsNudge() bool { return w.writes > 0 || w.other >= 2 }
+
+func (w chatWork) String() string {
+	var parts []string
+	if w.writes > 0 {
+		parts = append(parts, fmt.Sprintf("写了 %d 次 task.json 以外的文件", w.writes))
+	}
+	if w.other > 0 {
+		parts = append(parts, fmt.Sprintf("查资料或跑命令 %d 次", w.other))
+	}
+	return strings.Join(parts, "、")
+}
+
+// chatNeutralTools 是不算干活的工具：提问、待办、记忆、进度这些群主本来就该用的。按小写名字比。
+var chatNeutralTools = map[string]bool{
+	"askuserquestion": true, "request_user_input": true, "askuser": true, "todowrite": true, "todo_write": true, "update_plan": true,
+	"taskcreate": true, "taskupdate": true, "tasklist": true, "taskget": true, "toolsearch": true,
+}
+
+// classifyChatTools 把这一轮的工具调用（tool_use 和它的参数 tool_progress，按 ToolUseID 归并）分成写文件和其他活；
+// 读写 task.json、翻 history.md 和 chatNeutralTools 不算。还没拿到参数的调用：final 为假时先不算（参数马上就到，
+// 免得把写 task.json 误判成写文件），final 为真（这一轮已结束、运行器不给参数）时按其他活算。
+func classifyChatTools(tools []runner.AgentProgress, final bool) chatWork {
+	type call struct{ name, text string }
+	var order []string
+	calls := map[string]*call{}
+	for i, p := range tools {
+		id := p.ToolUseID
+		if id == "" {
+			id = fmt.Sprintf("#%d", i)
+		}
+		c := calls[id]
+		if c == nil {
+			c = &call{}
+			calls[id] = c
+			order = append(order, id)
+		}
+		if p.Tool != "" {
+			c.name = p.Tool
+		}
+		if p.Kind == "tool_progress" || p.Detail != "" {
+			c.text += " " + p.Summary + " " + p.Detail
+		}
+	}
+	var w chatWork
+	for _, id := range order {
+		c := calls[id]
+		name := strings.ToLower(c.name)
+		if name == strings.ToLower(runner.QuestionToolName) || chatNeutralTools[name] || strings.Contains(name, "recall") || strings.Contains(name, "remember") || strings.Contains(name, "forget") || strings.Contains(name, "updateprogress") {
+			continue
+		}
+		text := strings.TrimSpace(c.text)
+		if text == "" {
+			if final {
+				w.other++
+			}
+			continue
+		}
+		if strings.Contains(text, "task.json") || strings.Contains(text, "history.md") {
+			continue
+		}
+		if strings.Contains(name, "write") || strings.Contains(name, "edit") || strings.Contains(name, "patch") {
+			w.writes++
+		} else {
+			w.other++
+		}
+	}
+	return w
+}
+
+// chatTurnWork 看这一轮（最后一个 started 之后）群主自己干了多少活；nudged 为真表示这一轮是 Milo 的提醒开的，或者中途已经插过提醒。
+func chatTurnWork(t *task.Task) (work chatWork, nudged bool) {
 	start := -1
 	for i := len(t.Events) - 1; i >= 0; i-- {
 		if t.Events[i].Kind == "started" {
@@ -1357,7 +1434,7 @@ func chatTurnTools(t *task.Task) (tools int, nudged bool) {
 		}
 	}
 	if start < 0 {
-		return 0, false
+		return chatWork{}, false
 	}
 	for i := start - 1; i >= 0; i-- {
 		if t.Events[i].Kind == "user" {
@@ -1365,15 +1442,16 @@ func chatTurnTools(t *task.Task) (tools int, nudged bool) {
 			break
 		}
 	}
+	var tools []runner.AgentProgress
 	for _, e := range t.Events[start:] {
 		if isMiloNudge(e) {
 			nudged = true
 		}
-		if e.Kind == "progress" && e.Progress != nil && e.Progress.Kind == "tool_use" {
-			tools++
+		if e.Kind == "progress" && e.Progress != nil && (e.Progress.Kind == "tool_use" || e.Progress.Kind == "tool_progress") {
+			tools = append(tools, *e.Progress)
 		}
 	}
-	return tools, nudged
+	return classifyChatTools(tools, true), nudged
 }
 
 func shortTaskID(id string) string {

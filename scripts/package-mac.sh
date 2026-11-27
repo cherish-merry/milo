@@ -104,8 +104,9 @@ Milo 本地测试客户端 $version ($revision)
 
 1. 把 Milo.app 拖进"应用程序"文件夹，然后双击启动。
    它是独立窗口应用，本地服务随应用一起启动和退出，用 Cmd+Q 正常退出。
-2. 首次打开若提示"无法验证开发者"，在"系统设置 > 隐私与安全性"里点"仍要打开"，
-   或在终端执行：xattr -dr com.apple.quarantine /Applications/Milo.app
+2. 首次打开若提示"未打开 Milo / 无法验证"，只需放行一次，不用终端：
+   在提示框点"完成" → 打开"系统设置 → 隐私与安全性"，滑到最下方 →
+   在"已阻止 Milo"旁点"仍要打开"并输入开机密码。之后双击直接启动，自动更新也不会再被拦。
 3. 必须先自行安装并登录一个 Agent 运行器，否则任务无法执行：
    Claude Code: https://code.claude.com/docs/en/setup  之后运行 claude auth login
    或 Codex CLI，安装后完成登录。
@@ -127,7 +128,20 @@ fi
 codesign --verify --strict "$app"
 
 echo "==> 打包 dmg"
-hdiutil create -volname "Milo $version" -srcfolder "$stage" -ov -format UDZO -quiet "$dmg"
+# 用 dmgbuild 排好窗口：拖拽箭头 + 首次放行图文引导（desktop/dmg/），不经 Finder，打包机无需自动化权限。
+# dmgbuild 装在 build/ 下的独立虚拟环境里；装不上（离线）时退回无排版的普通 dmg。
+venv="$out_dir/.dmgbuild-venv"
+if [[ ! -x "$venv/bin/dmgbuild" ]]; then
+  python3 -m venv "$venv" && "$venv/bin/pip" install -q --disable-pip-version-check "dmgbuild==1.6.5" || true
+fi
+if [[ -x "$venv/bin/dmgbuild" ]]; then
+  "$venv/bin/dmgbuild" -s "$root/desktop/dmg/dmg-settings.py" \
+    -D app="$app" -D readme="$stage/先读我.txt" -D background="$root/desktop/dmg/background.tiff" \
+    "Milo $version" "$dmg"
+else
+  echo "警告：dmgbuild 不可用，dmg 没有安装引导排版" >&2
+  hdiutil create -volname "Milo $version" -srcfolder "$stage" -ov -format UDZO -quiet "$dmg"
+fi
 
 if [[ "$identity" != "-" ]]; then
   codesign --force --sign "$identity" --timestamp "$dmg"

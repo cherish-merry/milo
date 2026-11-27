@@ -27,22 +27,25 @@ type InferenceService struct {
 	URL      string `json:"url"`
 	HasToken bool   `json:"has_token"`
 	Token    string `json:"-"`
-	// Account 是用 Google 登录时的账号邮箱，AccountName、AccountPicture 是姓名和头像地址；填写令牌连接时为空。
-	Account        string `json:"account,omitempty"`
-	AccountName    string `json:"account_name,omitempty"`
-	AccountPicture string `json:"account_picture,omitempty"`
+	// Account 是用 Google 登录时的账号邮箱（微信登录时是服务端的用户名），AccountName、AccountPicture 是姓名和头像地址；
+	// AccountProvider 是登录方式（空是 Google，wechat 是微信）。填写令牌连接时都为空。
+	Account         string `json:"account,omitempty"`
+	AccountName     string `json:"account_name,omitempty"`
+	AccountPicture  string `json:"account_picture,omitempty"`
+	AccountProvider string `json:"account_provider,omitempty"`
 }
 
-// ServiceAccount 是 Google 登录账号的资料。
+// ServiceAccount 是登录账号的资料。微信账号没有邮箱，Email 填服务端的用户名，Provider 为 wechat。
 type ServiceAccount struct {
-	Email   string
-	Name    string
-	Picture string
+	Email    string
+	Name     string
+	Picture  string
+	Provider string
 }
 
 func (a ServiceAccount) valid() bool {
 	picture, err := url.Parse(a.Picture)
-	return validServiceSecret(a.Email) && len(a.Email) <= 254 && validServiceSecret(a.Name) && len(a.Name) <= 200 &&
+	return (a.Provider == "" || a.Provider == "wechat") && validServiceSecret(a.Email) && len(a.Email) <= 254 && validServiceSecret(a.Name) && len(a.Name) <= 200 &&
 		validServiceSecret(a.Picture) && len(a.Picture) <= 2048 && (a.Picture == "" || err == nil && picture.Scheme == "https" && picture.Host != "")
 }
 
@@ -93,10 +96,12 @@ type inferenceServiceDisk struct {
 	Account        string `json:"account,omitempty"`
 	AccountName    string `json:"account_name,omitempty"`
 	AccountPicture string `json:"account_picture,omitempty"`
+	// AccountProvider 为 wechat 表示微信登录；空是 Google 登录。
+	AccountProvider string `json:"account_provider,omitempty"`
 }
 
 func (d inferenceServiceDisk) view() InferenceService {
-	return InferenceService{URL: d.URL, Token: d.Secret, HasToken: d.Secret != "", Account: d.Account, AccountName: d.AccountName, AccountPicture: d.AccountPicture}
+	return InferenceService{URL: d.URL, Token: d.Secret, HasToken: d.Secret != "", Account: d.Account, AccountName: d.AccountName, AccountPicture: d.AccountPicture, AccountProvider: d.AccountProvider}
 }
 
 const inferenceServiceFile = "inference-service.json"
@@ -173,12 +178,12 @@ func (s ModelSettingsStore) SaveInferenceService(input InferenceServiceUpdate) (
 	disk := inferenceServiceDisk{URL: input.URL, Secret: token}
 	// 沿用原令牌时账号不变；换成填写的令牌后不再是 Google 登录。
 	if token == old.Token {
-		disk.Account, disk.AccountName, disk.AccountPicture = old.Account, old.AccountName, old.AccountPicture
+		disk.Account, disk.AccountName, disk.AccountPicture, disk.AccountProvider = old.Account, old.AccountName, old.AccountPicture, old.AccountProvider
 	}
 	return writeInferenceService(dir, disk)
 }
 
-// SaveInferenceLogin 保存 Google 登录换来的令牌和账号资料。
+// SaveInferenceLogin 保存 Google 或微信登录换来的令牌和账号资料。
 func (s ModelSettingsStore) SaveInferenceLogin(serviceURL, token string, account ServiceAccount) (InferenceService, error) {
 	if !ValidInferenceServiceURL(serviceURL) || token == "" || !validServiceSecret(token) || !account.valid() {
 		return InferenceService{}, settingsValidation("invalid Milo Cloud login")
@@ -188,7 +193,7 @@ func (s ModelSettingsStore) SaveInferenceLogin(serviceURL, token string, account
 		return InferenceService{}, err
 	}
 	defer unlock()
-	return writeInferenceService(dir, inferenceServiceDisk{URL: serviceURL, Secret: token, Account: account.Email, AccountName: account.Name, AccountPicture: account.Picture})
+	return writeInferenceService(dir, inferenceServiceDisk{URL: serviceURL, Secret: token, Account: account.Email, AccountName: account.Name, AccountPicture: account.Picture, AccountProvider: account.Provider})
 }
 
 // SaveInferenceAccount 更新登录账号的资料（服务端核对令牌时取回的最新姓名、头像）。
@@ -206,7 +211,7 @@ func (s ModelSettingsStore) SaveInferenceAccount(token string, account ServiceAc
 	if err != nil || old.Token != token || token == "" {
 		return err
 	}
-	_, err = writeInferenceService(dir, inferenceServiceDisk{URL: old.URL, Secret: old.Token, Account: account.Email, AccountName: account.Name, AccountPicture: account.Picture})
+	_, err = writeInferenceService(dir, inferenceServiceDisk{URL: old.URL, Secret: old.Token, Account: account.Email, AccountName: account.Name, AccountPicture: account.Picture, AccountProvider: account.Provider})
 	return err
 }
 
