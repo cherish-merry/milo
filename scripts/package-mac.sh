@@ -168,7 +168,7 @@ if [[ -n "$update_url" ]]; then
       > "$update_dir/darwin-$arch.json"
   done
   rm "$update_dir/$archive.sig"
-  echo "更新文件: $update_dir（上传到 $update_url/ 即发布）"
+  echo "更新文件: ${update_dir}（上传到 ${update_url}/ 即发布）"
 fi
 
 echo

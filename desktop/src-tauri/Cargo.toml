@@ -1,6 +1,6 @@
 [package]
 name = "milo-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Milo 本地客户端"
 edition = "2021"
 rust-version = "1.77"
@@ -10,6 +10,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
+# tauri::generate_context! 在配置里带 plugins（自动更新的地址和公钥）时会生成用到 serde_json 的代码。
+serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-notification = "2"
 tauri-plugin-shell = "2"
