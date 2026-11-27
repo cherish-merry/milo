@@ -70,7 +70,13 @@ var errRuntimeActionBusy = errors.New("another install or login is still running
 // runtimeActionBinaries 把运行时 ID 对应到可执行文件名在 task.RuntimeBinaries 里的位置。
 var runtimeActionBinaries = map[string]int{task.LegacyTaskRuntime: 0, "codex": 1, "grok": 2, "deepseek": 3}
 
-// installCommands 是各运行时的官方安装器。只有 Claude Code 和 Codex 有，Grok 和 DeepSeek 只给命令让用户自己装。
+// deepSeekPackage 是 DeepSeek Harness（dsh）在 npm 上的官方包。官方没有安装脚本，只发 npm 包（要求 Node ≥ 24.9）。
+const deepSeekPackage = "@deepseek-ai/dsh"
+
+// installCommands 是各运行时的官方安装方式：Claude Code、Codex 有 macOS/Linux 与 Windows 安装器；Grok 只有
+// macOS/Linux 的安装脚本（Windows 没有，仍手动装）；DeepSeek 只有 npm 包——macOS/Linux 装进用户目录
+// ~/.local/share/deepseek-harness 再链到 ~/.local/bin/dsh（不需要 sudo），Windows 用 npm -g（装在 %APPDATA%\npm，同样不需要管理员）。
+// DeepSeek 要本机有 Node 24.9 以上才算能一键装，见 deepSeekInstallable。
 func installCommand(goos, id string) (runtimeCommand, bool) {
 	var unix, windows string
 	switch id {
@@ -78,14 +84,65 @@ func installCommand(goos, id string) (runtimeCommand, bool) {
 		unix, windows = "curl -fsSL https://claude.ai/install.sh | bash", "irm https://claude.ai/install.ps1 | iex"
 	case "codex":
 		unix, windows = "curl -fsSL https://chatgpt.com/codex/install.sh | sh", "irm https://chatgpt.com/codex/install.ps1 | iex"
+	case "grok":
+		unix = "curl -fsSL https://x.ai/cli/install.sh | bash"
+	case "deepseek":
+		unix = `npm install --prefix "$HOME/.local/share/deepseek-harness" ` + deepSeekPackage + `@latest && mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.local/share/deepseek-harness/node_modules/.bin/dsh" "$HOME/.local/bin/dsh"`
+		windows = "npm install -g " + deepSeekPackage + "@latest"
 	default:
 		return runtimeCommand{}, false
 	}
 	if goos == "windows" {
+		if windows == "" {
+			return runtimeCommand{}, false
+		}
 		return runtimeCommand{Display: windows, Name: "powershell", Args: []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", windows}}, true
 	}
 	shell, args := platform.ShellCommand(unix, true)
 	return runtimeCommand{Display: unix, Name: shell, Args: args}, true
+}
+
+// nodeVersionPattern 取 `node --version` 打印的 v24.9.0 这类版本号。
+var nodeVersionPattern = regexp.MustCompile(`v?(\d+)\.(\d+)\.\d+`)
+
+// nodeSupportsDeepSeek 判断 `node --version` 的输出是否满足 dsh 要求的 Node ≥ 24.9。
+func nodeSupportsDeepSeek(out string) bool {
+	m := nodeVersionPattern.FindStringSubmatch(out)
+	if m == nil {
+		return false
+	}
+	major, minor := 0, 0
+	fmt.Sscan(m[1], &major)
+	fmt.Sscan(m[2], &minor)
+	return major > 24 || major == 24 && minor >= 9
+}
+
+// deepSeekNodeCheck 缓存“本机 Node 够不够装 dsh”：用登录 shell 查（桌面应用的 PATH 里常常没有 nvm、Homebrew 装的 node），
+// 一次要零点几秒，所以缓存一分钟；用户点「重新检测」时会再查。
+var deepSeekNodeCheck struct {
+	mu      sync.Mutex
+	checked time.Time
+	ok      bool
+}
+
+func deepSeekInstallable(ctx context.Context, refresh bool) bool {
+	deepSeekNodeCheck.mu.Lock()
+	defer deepSeekNodeCheck.mu.Unlock()
+	if !refresh && !deepSeekNodeCheck.checked.IsZero() && time.Since(deepSeekNodeCheck.checked) < time.Minute {
+		return deepSeekNodeCheck.ok
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// Windows 的 PATH 由系统环境提供，直接查；其余用登录 shell 查。
+	name, args := "node", []string{"--version"}
+	if runtime.GOOS != "windows" {
+		name, args = platform.ShellCommand("node --version", true)
+	}
+	probe := platform.CommandContext(probeCtx, name, args...)
+	probe.WaitDelay = time.Second
+	out, _ := probe.Output()
+	deepSeekNodeCheck.ok, deepSeekNodeCheck.checked = nodeSupportsDeepSeek(string(out)), time.Now()
+	return deepSeekNodeCheck.ok
 }
 
 // loginCommand 是各运行时自己的登录命令。
@@ -356,7 +413,8 @@ func adoptInstallPaths() {
 	if err != nil {
 		return
 	}
-	dirs := []string{filepath.Join(home, ".local", "bin")}
+	// ~/.grok/bin 是 Grok 安装脚本放可执行文件的地方。
+	dirs := []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".grok", "bin")}
 	if runtime.GOOS == "windows" {
 		if appdata := os.Getenv("APPDATA"); appdata != "" {
 			dirs = append(dirs, filepath.Join(appdata, "npm"))

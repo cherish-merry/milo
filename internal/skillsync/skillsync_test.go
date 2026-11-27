@@ -103,7 +103,9 @@ func TestEngineSyncsOnlyChanges(t *testing.T) {
 	service := func() (string, string, error) { return server.URL, "alice-token", nil }
 	engine := &Engine{DataDir: t.TempDir(), Home: home, Service: service}
 	ctx := context.Background()
+	alpha, beta, proj := Key(KindSkill, "", "alpha"), Key(KindSkill, "", "beta"), Key(KindSkill, ws, "proj")
 
+	// 远程执行前只跟踪工作区、读一次服务端清单，不上传：技能默认不同步。
 	local, err := engine.Prepare(ctx, ws)
 	if err != nil {
 		t.Fatal(err)
@@ -111,10 +113,52 @@ func TestEngineSyncsOnlyChanges(t *testing.T) {
 	if !slices.Contains(local.Roots, filepath.Join(home, ".claude/skills/beta")) || !slices.Contains(local.Roots, ws) {
 		t.Fatalf("roots = %v", local.Roots)
 	}
-	first := rec.take()
-	// 3 个技能：alpha 的两个文件、beta、proj，共 4 个不同的文件内容。
-	if got := countPrefix(first, "PUT blobs/"); got != 4 {
-		t.Fatalf("first sync uploaded %d blobs, want 4: %v", got, first)
+	if calls := rec.take(); !slices.Equal(calls, []string{"GET state"}) {
+		t.Fatalf("prepare sent %v", calls)
+	}
+	status := engine.Status()
+	if status.PrivacyAccepted || len(status.Items) != 3 {
+		t.Fatalf("status = %+v", status)
+	}
+	for _, item := range status.Items {
+		if item.State != "excluded" {
+			t.Fatalf("item %s state = %s, want excluded by default", item.Key, item.State)
+		}
+	}
+	// 后台检查不上传，也不重复读服务端清单。
+	if err = engine.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rec.take(); len(calls) != 0 {
+		t.Fatalf("refresh sent %v", calls)
+	}
+
+	// 没同意隐私说明：打开开关、立即同步都被拦下，什么都不传。
+	if err = engine.SetIncluded(ctx, alpha, true); !errors.Is(err, ErrPrivacyRequired) {
+		t.Fatalf("include without consent err = %v", err)
+	}
+	if err = engine.Sync(ctx, nil); !errors.Is(err, ErrPrivacyRequired) {
+		t.Fatalf("sync without consent err = %v", err)
+	}
+	if calls := rec.take(); len(calls) != 0 {
+		t.Fatalf("sync without consent sent %v", calls)
+	}
+	if err = engine.AcceptPrivacy(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 打开 alpha：只上传 alpha 的两个文件。
+	if err = engine.SetIncluded(ctx, alpha, true); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rec.take(); countPrefix(calls, "PUT blobs/") != 2 || countPrefix(calls, "POST commit") != 1 {
+		t.Fatalf("include alpha sent %v", calls)
+	}
+	if err = engine.SetIncluded(ctx, beta, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = engine.SetIncluded(ctx, proj, true); err != nil {
+		t.Fatal(err)
 	}
 	state, _ := store.State("alice")
 	keys := []string{}
@@ -130,18 +174,37 @@ func TestEngineSyncsOnlyChanges(t *testing.T) {
 			t.Fatalf("alpha = %+v", b.Bundle)
 		}
 	}
+	rec.take()
 
-	// 没有变化：不发任何请求。
-	if err = engine.Sync(ctx, false); err != nil {
+	// 没有变化：立即同步也不发提交。
+	if err = engine.Sync(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls := rec.take(); len(calls) != 0 {
 		t.Fatalf("unchanged sync sent %v", calls)
 	}
 
-	// 改一个文件：只上传这一份内容。
+	// 改一个文件：后台不自动上传，面板显示「有更新」；用户点同步才只上传这一份内容。
 	write(t, filepath.Join(home, ".claude/skills/alpha/SKILL.md"), skillDoc("alpha", "Alpha skill v2"), 0o644)
-	if err = engine.Sync(ctx, false); err != nil {
+	if err = engine.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rec.take(); len(calls) != 0 {
+		t.Fatalf("refresh after change sent %v", calls)
+	}
+	for _, item := range engine.Status().Items {
+		if item.Dir == "alpha" && item.State != "outdated" {
+			t.Fatalf("changed alpha state = %s, want outdated", item.State)
+		}
+	}
+	// 只打开别的技能时，alpha 保持服务端的旧版本，不顺带上传。
+	if err = engine.SetIncluded(ctx, beta, true); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rec.take(); len(calls) != 0 {
+		t.Fatalf("re-including beta sent %v", calls)
+	}
+	if err = engine.Sync(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if calls := rec.take(); countPrefix(calls, "PUT blobs/") != 1 || countPrefix(calls, "POST commit") != 1 {
@@ -153,11 +216,8 @@ func TestEngineSyncsOnlyChanges(t *testing.T) {
 		}
 	}
 
-	// 关闭 beta：服务端清单里不再有它，面板显示已关闭。
-	if err = engine.SetExcluded(Key(KindSkill, "", "beta"), true); err != nil {
-		t.Fatal(err)
-	}
-	if err = engine.Sync(ctx, false); err != nil {
+	// 关闭 beta：服务端清单里不再有它，面板显示未同步。
+	if err = engine.SetIncluded(ctx, beta, false); err != nil {
 		t.Fatal(err)
 	}
 	state, _ = store.State("alice")
@@ -173,13 +233,21 @@ func TestEngineSyncsOnlyChanges(t *testing.T) {
 	}
 	rec.take()
 
-	// 重启后先比对服务端摘要，一致就不再上传。
+	// 重启后只读服务端清单，不上传；同意过的隐私说明和选择都还在。
 	restarted := &Engine{DataDir: engine.DataDir, Home: home, Service: service}
-	if err = restarted.Sync(ctx, false); err != nil {
+	if err = restarted.Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if calls := rec.take(); !slices.Equal(calls, []string{"GET state"}) {
-		t.Fatalf("restarted sync sent %v", calls)
+		t.Fatalf("restarted refresh sent %v", calls)
+	}
+	if status := restarted.Status(); !status.PrivacyAccepted {
+		t.Fatal("privacy consent lost after restart")
+	}
+	for _, item := range restarted.Status().Items {
+		if want := map[bool]string{true: "excluded", false: "synced"}[item.Dir == "beta"]; item.State != want {
+			t.Fatalf("restarted %s state = %s, want %s", item.Dir, item.State, want)
+		}
 	}
 }
 
@@ -224,7 +292,7 @@ func TestEngineReportsUnconfiguredAndRejected(t *testing.T) {
 	home := t.TempDir()
 	write(t, filepath.Join(home, ".claude/skills/alpha/SKILL.md"), skillDoc("alpha", "A"), 0o644)
 	engine := &Engine{DataDir: t.TempDir(), Home: home, Service: func() (string, string, error) { return "", "", ErrNotConfigured }}
-	if err := engine.Sync(context.Background(), false); !errors.Is(err, ErrNotConfigured) {
+	if err := engine.Refresh(context.Background()); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("err = %v", err)
 	}
 	if status := engine.Status(); status.Configured || status.State != StateUnconfigured || len(status.Items) != 0 {
@@ -232,18 +300,21 @@ func TestEngineReportsUnconfiguredAndRejected(t *testing.T) {
 	}
 	// 连不上推理服务、服务端没开放同步：都不扫描、不把技能标成失败，只给出原因。
 	engine.Service = func() (string, string, error) { return "", "", &OfflineError{Reason: "暂时连不上"} }
-	_ = engine.Sync(context.Background(), false)
+	_ = engine.Refresh(context.Background())
 	if status := engine.Status(); status.State != StateOffline || status.Notice != "暂时连不上" || status.Error != "" || len(status.Items) != 0 {
 		t.Fatalf("offline status = %+v", status)
 	}
 	engine.Service = func() (string, string, error) { return "", "", ErrSyncDisabled }
-	_ = engine.Sync(context.Background(), false)
+	_ = engine.Refresh(context.Background())
 	if status := engine.Status(); status.State != StateDisabled || len(status.Items) != 0 {
 		t.Fatalf("disabled status = %+v", status)
 	}
 	server, _ := newServer(t, &Store{Dir: t.TempDir()})
 	engine.Service = func() (string, string, error) { return server.URL, "wrong", nil }
-	if err := engine.Sync(context.Background(), false); err == nil {
+	if err := engine.AcceptPrivacy(); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.SetIncluded(context.Background(), Key(KindSkill, "", "alpha"), true); err == nil {
 		t.Fatal("wrong token should fail")
 	}
 	if status := engine.Status(); status.State != StateReady || status.Error == "" || status.Items[0].State != "failed" {
@@ -493,7 +564,11 @@ func TestSkillQuota(t *testing.T) {
 	for i := 0; i <= MaxSkillsPerUser; i++ {
 		write(t, filepath.Join(home, fmt.Sprintf(".claude/skills/s%03d/SKILL.md", i)), skillDoc(fmt.Sprintf("s%03d", i), "Small"), 0o644)
 	}
-	items := NewScanner().Scan(Target{Home: home, Excluded: map[string]bool{Key(KindSkill, "", "s000"): true}})
+	included := map[string]bool{Key(KindSkill, "", "a-large"): true, Key(KindSkill, "", "a-skip"): true}
+	for i := 1; i <= MaxSkillsPerUser; i++ {
+		included[Key(KindSkill, "", fmt.Sprintf("s%03d", i))] = true
+	}
+	items := NewScanner().Scan(Target{Home: home, Included: included})
 	byDir := map[string]Item{}
 	for _, item := range items {
 		byDir[item.Dir] = item

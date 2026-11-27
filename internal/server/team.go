@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -80,44 +79,7 @@ func (s *Service) bindingProblem(r *http.Request, binding team.Binding) string {
 	return ""
 }
 
-// defaultOwnerRole 在还没有任何角色时建一个「主助手」：群主也是角色，拉第一个群时就有得选。
-func (s *Service) defaultOwnerRole(r *http.Request) {
-	if _, err := os.Stat(filepath.Join(s.DataDir, "roles.json")); !os.IsNotExist(err) {
-		return
-	}
-	runtimeID := s.defaultOwnerRuntime(r)
-	role := &team.Role{Name: "主助手", Enabled: true, Avatar: team.Avatar{Glyph: "主", Color: "c1"}, Job: "接你的话、拆任务、派给成员、验收结果", Binding: team.Binding{Runtime: runtimeID}}
-	_ = s.team().SaveRole(role)
-}
-
-// defaultOwnerRuntime 是自动建的群主用哪个运行时：先用用户在引导里选的（能用时）；没选过或用不了，
-// 就在四个本机运行时里按名称顺序（Claude Code、Codex、DeepSeek、Grok）取第一个能用的，不偏向哪一家；
-// 都用不了时沿用用户选的，再不然才是 Claude Code（之后在引导或角色页换）。
-func (s *Service) defaultOwnerRuntime(r *http.Request) string {
-	providers := s.taskProviders(r.Context())
-	local := []string{task.LegacyTaskRuntime, "codex", runner.DeepSeekRuntime, runner.GrokRuntime}
-	chosen := ""
-	if s.onboarding != nil {
-		chosen = s.onboarding.Get().Runtime
-	}
-	if slices.Contains(local, chosen) {
-		if _, err := providers.Resolve(chosen); err == nil {
-			return chosen
-		}
-	}
-	for _, candidate := range local {
-		if _, err := providers.Resolve(candidate); err == nil {
-			return candidate
-		}
-	}
-	if slices.Contains(local, chosen) {
-		return chosen
-	}
-	return task.LegacyTaskRuntime
-}
-
 func (s *Service) listRoles(w http.ResponseWriter, r *http.Request) {
-	s.defaultOwnerRole(r)
 	roles, err := s.team().ListRoles()
 	if err != nil {
 		writeError(w, 500, err)

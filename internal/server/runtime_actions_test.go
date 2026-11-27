@@ -161,8 +161,25 @@ func TestInstallCommandsPerPlatform(t *testing.T) {
 	if command, ok := installCommand("darwin", "codex"); !ok || !strings.Contains(command.Display, "chatgpt.com/codex/install.sh") || len(command.Args) == 0 || command.Args[len(command.Args)-1] != command.Display {
 		t.Fatalf("darwin codex: %+v %v", command, ok)
 	}
-	if _, ok := installCommand("darwin", "grok"); ok {
-		t.Fatal("grok has no managed installer")
+	if command, ok := installCommand("darwin", "grok"); !ok || !strings.Contains(command.Display, "x.ai/cli/install.sh") {
+		t.Fatalf("darwin grok: %+v %v", command, ok)
+	}
+	if _, ok := installCommand("windows", "grok"); ok {
+		t.Fatal("grok has no Windows installer")
+	}
+	if command, ok := installCommand("darwin", "deepseek"); !ok || !strings.Contains(command.Display, "@deepseek-ai/dsh") || !strings.Contains(command.Display, ".local/bin/dsh") {
+		t.Fatalf("darwin deepseek: %+v %v", command, ok)
+	}
+	if command, ok := installCommand("windows", "deepseek"); !ok || command.Name != "powershell" || !strings.Contains(command.Display, "npm install -g @deepseek-ai/dsh") {
+		t.Fatalf("windows deepseek: %+v %v", command, ok)
+	}
+}
+
+func TestNodeSupportsDeepSeek(t *testing.T) {
+	for out, want := range map[string]bool{"v24.9.0\n": true, "v24.10.1": true, "v25.0.0": true, "v24.8.9": false, "v22.12.0": false, "": false, "zsh: command not found: node": false} {
+		if got := nodeSupportsDeepSeek(out); got != want {
+			t.Errorf("%q: got %v want %v", out, got, want)
+		}
 	}
 }
 

@@ -25,32 +25,42 @@ func (s *Service) registerInference(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/inference/billing/subscribe", s.inferenceSubscribe)
 	mux.HandleFunc("GET /api/inference/sync", s.skillSyncStatus)
 	mux.HandleFunc("POST /api/inference/sync", s.syncSkillsNow)
-	mux.HandleFunc("PUT /api/inference/sync/excluded", s.excludeSkill)
+	mux.HandleFunc("PUT /api/inference/sync/included", s.includeSkill)
+	mux.HandleFunc("POST /api/inference/sync/privacy", s.acceptSyncPrivacy)
 }
 
-// skillSyncStatus 返回技能同步状态：本机的每个技能、是否同步、推理服务上的同步时间。
+// skillSyncStatus 返回技能同步状态：本机的每个技能、是否选了同步、Milo Cloud 上的同步时间。
 func (s *Service) skillSyncStatus(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, s.skillSync.Status())
 }
 
-// syncSkillsNow 立即把本机的变化推给推理服务，完成后返回最新状态。
+// writeSyncResult 返回最新状态；没设置 Milo Cloud、没同意隐私说明时返回错误，其他失败记录在状态里逐项显示。
+func (s *Service) writeSyncResult(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, skillsync.ErrNotConfigured):
+		writeError(w, http.StatusConflict, err)
+	case errors.Is(err, skillsync.ErrPrivacyRequired):
+		writeError(w, http.StatusPreconditionRequired, err)
+	default:
+		writeJSON(w, http.StatusOK, s.skillSync.Status())
+	}
+}
+
+// syncSkillsNow 用户点「同步」时把选了同步的技能的本机最新内容推给 Milo Cloud，完成后返回最新状态。
 func (s *Service) syncSkillsNow(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	if err := s.skillSync.Sync(ctx, true); errors.Is(err, skillsync.ErrNotConfigured) {
-		writeError(w, http.StatusConflict, err)
-		return
-	}
-	// 其他失败记录在状态里逐项显示。
-	writeJSON(w, http.StatusOK, s.skillSync.Status())
+	s.writeSyncResult(w, s.skillSync.Sync(ctx, nil))
 }
 
-func (s *Service) excludeSkill(w http.ResponseWriter, r *http.Request) {
+// includeSkill 打开（立即上传这一个）或关闭（从 Milo Cloud 移除）一个技能的同步。
+func (s *Service) includeSkill(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	var input struct {
 		Key      string `json:"key"`
-		Excluded bool   `json:"excluded"`
+		Included bool   `json:"included"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 	decoder.DisallowUnknownFields()
@@ -58,7 +68,15 @@ func (s *Service) excludeSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("invalid skill sync request"))
 		return
 	}
-	if err := s.skillSync.SetExcluded(input.Key, input.Excluded); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	s.writeSyncResult(w, s.skillSync.SetIncluded(ctx, input.Key, input.Included))
+}
+
+// acceptSyncPrivacy 记下用户看过并同意了技能同步的隐私说明。
+func (s *Service) acceptSyncPrivacy(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.skillSync.AcceptPrivacy(); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}

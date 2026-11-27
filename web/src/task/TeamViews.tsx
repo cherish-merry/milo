@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, ChevronRight, ImageUp, ListChecks, MoreHorizontal, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, ImageUp, ListChecks, MoreHorizontal, X } from 'lucide-react'
 import { RuntimeIcon } from '../ui/BrandIcons'
 import { PlusIcon as Plus, Group as GroupIcon } from '../ui/MiloIcons'
 import type { ListTask, MemberState, Task } from './model'
@@ -7,6 +7,7 @@ import type { MentionItem } from '../ChatComposer'
 import { ageText } from './ComposerTabs'
 import { ModelSelector, fallbackName, type ModelController } from './ModelSelector'
 import type { RuntimeController } from './RuntimeSettings'
+import { openRuntimeSettings } from './runtimeStatus'
 import { WorkspacePicker, type TaskWorkspaceDirectory } from './WorkspacePicker'
 import { effortLabel } from './effort'
 import { insideArtifactPreview, TaskOutputList } from './TaskArtifacts'
@@ -357,18 +358,20 @@ export function GroupTaskCard({ id, title, tasks, team, zh, open, inTopic, onMai
 }
 
 // 拉群：群名、工作目录、谁当群主（一个角色）、再拉哪些角色进来（成员是可删的小标签）。
-export function CreateGroupDialog({ team, zh, close, created }: { team: TeamController; zh: boolean; close: () => void; created: (group: Group) => void }) {
+export function CreateGroupDialog({ team, zh, close, created, openRoles }: { team: TeamController; zh: boolean; close: () => void; created: (group: Group) => void; openRoles?: () => void }) {
   const enabled = team.roles.filter(role => role.enabled)
+  // 群主只默认选能用的角色（用户 11-27：一个运行时都不可用时不该默认选上绑着 Claude Code 的主助手）；都用不了时不选，提示先接运行时。
+  const usable = enabled.filter(role => !role.unavailable)
   const [name, setName] = useState(''), [workspace, setWorkspace] = useState<TaskWorkspaceDirectory>()
-  const [owner, setOwner] = useState(() => (enabled.find(role => role.name === '主助手') || enabled[0])?.id || '')
+  const [owner, setOwner] = useState(() => (usable.find(role => role.name === '主助手') || usable[0])?.id || '')
   const [members, setMembers] = useState<string[]>([]), [picking, setPicking] = useState<'' | 'owner' | 'member'>(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const nameInput = useRef<HTMLInputElement>(null)
   useEffect(() => { nameInput.current?.focus() }, [])
-  useEffect(() => { if (!owner && enabled[0]) setOwner(enabled[0].id) }, [owner, enabled])
+  useEffect(() => { if (!owner && usable[0]) setOwner(usable[0].id) }, [owner, usable])
   useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { if (picking) setPicking(''); else close() } }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [close, picking])
   async function submit() {
     if (!name.trim()) { setError(zh ? '给群起个名字' : 'Name the group'); nameInput.current?.focus(); return }
-    if (!owner) { setError(zh ? '先在「角色」页建一个角色当群主' : 'Create a role on the Roles page to be the owner'); return }
+    if (!owner) { setError(enabled.length && !usable.length ? (zh ? '现在没有能用的运行时，群主干不了活。先接上一个运行时' : 'No runtime works right now, so an owner can’t do anything. Connect a runtime first') : (zh ? '先在「角色」页建一个角色当群主' : 'Create a role on the Roles page to be the owner')); return }
     setBusy(true); setError('')
     try { const group = await teamAPI.createGroup({ name: name.trim(), workspace_id: workspace?.id, owner_role: owner, members: members.filter(id => id !== owner) }); await team.refresh(); created(group) }
     catch (e) { setError(teamError(e)) } finally { setBusy(false) }
@@ -376,7 +379,8 @@ export function CreateGroupDialog({ team, zh, close, created }: { team: TeamCont
   const ownerRole = enabled.find(role => role.id === owner)
   const chosen = members.filter(id => id !== owner).map(id => team.roles.find(role => role.id === id)).filter((role): role is Role => !!role)
   const rest = enabled.filter(role => !members.includes(role.id) && role.id !== owner)
-  const roleRow = (role: Role, pick: () => void, selected = false) => <button type="button" role={picking === 'owner' ? 'menuitemradio' : 'menuitem'} aria-checked={picking === 'owner' ? selected : undefined} key={role.id} onClick={pick}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="sm" /><span><b>{role.name}</b><small>{[role.job, bindingText(role.binding, zh, false)].filter(Boolean).join(' · ')}</small></span>{selected && <Check size={14} aria-hidden="true" />}</button>
+  // 当群主的角色用不了时不能选，原因直接写在这一行。
+  const roleRow = (role: Role, pick: () => void, selected = false) => { const blocked = picking === 'owner' && !!role.unavailable; return <button type="button" role={picking === 'owner' ? 'menuitemradio' : 'menuitem'} aria-checked={picking === 'owner' ? selected : undefined} aria-disabled={blocked || undefined} key={role.id} onClick={blocked ? undefined : pick}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="sm" /><span><b>{role.name}</b><small>{[role.job, bindingText(role.binding, zh, false)].filter(Boolean).join(' · ')}</small>{blocked && <small className="team-warn">{role.unavailable}</small>}</span>{selected && <Check size={14} aria-hidden="true" />}</button> }
   return <div className="team-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <form className="team-dialog" role="dialog" aria-modal="true" aria-labelledby="team-dialog-title" onSubmit={event => { event.preventDefault(); void submit() }}>
       <header><div><h2 id="team-dialog-title">{zh ? '拉一个群' : 'New group'}</h2><p>{zh ? '一个工作目录、一个群主、几个成员。群主接你的话，要拆开做的事开任务、派给成员。' : 'One folder, one owner, a few members. The owner takes your requests and hands work to members.'}</p></div><button type="button" className="team-icon-button" aria-label={zh ? '关闭' : 'Close'} onClick={close}><X size={16} /></button></header>
@@ -385,21 +389,23 @@ export function CreateGroupDialog({ team, zh, close, created }: { team: TeamCont
         <div className="team-field"><span>{zh ? '工作目录' : 'Folder'}</span><div className="team-trigger-box"><WorkspacePicker value={workspace} choose={setWorkspace} locked={false} disabled={busy} zh={zh} /></div></div>
         <div className="team-field"><span id="team-owner-label">{zh ? '群主' : 'Owner'}</span>
           <button type="button" className="team-select-trigger" aria-labelledby="team-owner-label" aria-haspopup="menu" aria-expanded={picking === 'owner'} onClick={() => setPicking(picking === 'owner' ? '' : 'owner')}>
-            {ownerRole ? <><RoleAvatar glyph={ownerRole.avatar.glyph} color={ownerRole.avatar.color} image={ownerRole.avatar.image} size="xs" /><b>{ownerRole.name}</b><small>{bindingText(ownerRole.binding, zh, false)}</small></> : <small>{zh ? '还没有角色' : 'No roles yet'}</small>}<ChevronDown size={14} aria-hidden="true" />
+            {ownerRole ? <><RoleAvatar glyph={ownerRole.avatar.glyph} color={ownerRole.avatar.color} image={ownerRole.avatar.image} size="xs" /><b>{ownerRole.name}</b><small>{bindingText(ownerRole.binding, zh, false)}</small></> : <small>{enabled.length ? (zh ? '没有能用的角色' : 'No working role') : (zh ? '还没有角色' : 'No roles yet')}</small>}<ChevronDown size={14} aria-hidden="true" />
           </button>
+          {team.loaded && !enabled.length && <p className="team-owner-hint" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>{zh ? '还没有角色。先建一个角色当群主，再回来拉群。' : 'No roles yet. Create one to be the owner, then come back.'}</span>{openRoles && <button type="button" className="team-link" onClick={openRoles}>{zh ? '去建角色' : 'Create a role'}</button>}</p>}
+          {enabled.length > 0 && !usable.length && <p className="team-owner-hint" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>{zh ? '现在没有能用的运行时，群主干不了活。先接上一个，再回来拉群。' : 'No runtime works right now, so an owner can’t do anything. Connect one, then come back.'}</span><button type="button" className="team-link" onClick={() => { close(); openRuntimeSettings() }}>{zh ? '去接运行时' : 'Connect a runtime'}</button></p>}
           {picking === 'owner' && <div className="team-option-list" role="menu">{enabled.map(role => roleRow(role, () => { setOwner(role.id); setMembers(value => value.filter(id => id !== role.id)); setPicking('') }, role.id === owner))}</div>}
         </div>
         <div className="team-field"><span>{zh ? '成员' : 'Members'}</span>
           <div className="team-chips">
             {chosen.map(role => <span className="team-chip" key={role.id}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="xs" />{role.name}<button type="button" aria-label={zh ? `去掉 ${role.name}` : `Remove ${role.name}`} onClick={() => setMembers(value => value.filter(id => id !== role.id))}><X size={12} /></button></span>)}
             {rest.length > 0 && <button type="button" className="team-chip is-add" aria-expanded={picking === 'member'} aria-label={zh ? '添加成员' : 'Add member'} onClick={() => setPicking(picking === 'member' ? '' : 'member')}><Plus size={13} />{!chosen.length && (zh ? '添加成员' : 'Add member')}</button>}
-            {!rest.length && !chosen.length && <span className="team-muted">{zh ? '没有别的角色了，可以先拉群，之后再加。' : 'No other roles yet; add them later.'}</span>}
+            {enabled.length > 0 && !rest.length && !chosen.length && <span className="team-muted">{zh ? '没有别的角色了，可以先拉群，之后再加。' : 'No other roles yet; add them later.'}</span>}
           </div>
           {picking === 'member' && <div className="team-option-list" role="menu">{rest.map(role => roleRow(role, () => { setMembers(value => [...value, role.id]); setPicking('') }))}</div>}
         </div>
       </div>
       {error && <p className="team-error" role="alert">{error}</p>}
-      <footer><button type="button" className="team-button" onClick={close}>{zh ? '取消' : 'Cancel'}</button><button type="submit" className="team-button is-primary" disabled={busy}>{busy ? (zh ? '正在拉群…' : 'Creating…') : (zh ? '拉群' : 'Create')}</button></footer>
+      <footer><button type="button" className="team-button" onClick={close}>{zh ? '取消' : 'Cancel'}</button><button type="submit" className="team-button is-primary" disabled={busy || !usable.length}>{busy ? (zh ? '正在拉群…' : 'Creating…') : (zh ? '拉群' : 'Create')}</button></footer>
     </form>
   </div>
 }

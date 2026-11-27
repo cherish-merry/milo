@@ -37,8 +37,6 @@
 .skill-sync-badge.warning{color:var(--milo-warning)}
 .skill-sync-badge.failed{color:var(--milo-danger)}
 /* 关闭同步的卡片：名称和说明降为次要色，不用透明度，文字对比度仍达标。 */
-.flow-library-card.is-sync-off .flow-card-main h3{color:var(--milo-text-3)}
-.flow-library-card.is-sync-off .skill-glyph{background:var(--milo-fill);color:var(--milo-text-3)}
 
 /* 开关：轨道 36×20，透明外扩把点击区域补到 44×44；关闭时轨道用 ink-500，对比度 ≥ 3:1。 */
 .skill-sync-switch{position:relative;flex:none;width:36px;height:20px;padding:0;border:0;border-radius:var(--milo-r-pill);background:var(--milo-ink-500);cursor:pointer;transition:background-color var(--milo-motion-fast) var(--milo-ease-move)}

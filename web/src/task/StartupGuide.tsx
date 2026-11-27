@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AlertTriangle, ArrowLeft, ArrowRight, Brain, CalendarClock, Check, ChevronDown, ListChecks, LoaderCircle, RefreshCw, Repeat2, Users } from 'lucide-react'
 import { isWindows } from '../platform'
+import { LanguageSelect } from '../LanguageSelect'
 import { MiloMark } from '../ui/BrandIcons'
 import { preferServiceModel, serviceRuntime } from './InferenceService'
 import { OnboardingRows, asRow, type OnboardingController, type Row } from './Onboarding'
@@ -60,7 +61,7 @@ export function StartupGuide({ ob, team, zh }: { ob: OnboardingController; team:
           <span className="guide-step-dot">{i < index ? <Check size={12} aria-hidden="true" /> : i + 1}</span><span className="guide-step-label">{titles[item]}</span>
         </li>)}
       </ol>
-      <button type="button" className="guide-btn is-ghost is-sm guide-skip" onClick={ob.closeGuide}>{zh ? '先看看界面' : 'Look around first'}</button>
+      <div className="guide-top-actions"><LanguageSelect /><button type="button" className="guide-btn is-ghost is-sm" onClick={ob.closeGuide}>{zh ? '先看看界面' : 'Look around first'}</button></div>
     </header>
     <main className="guide-stage">
       <section key={step} className={`guide-panel is-${step}`}>
@@ -160,11 +161,13 @@ function GroupStep({ ob, team, zh, heading, picked }: { ob: OnboardingController
   const bound = owner ? (owner.binding.model?.startsWith('service:') ? serviceRuntime : owner.binding.runtime) : ''
   const boundName = bound === serviceRuntime ? serviceLabel(zh) : localNames.find(([id]) => id === bound)?.[1] || bound
   const ok = !!owner && !owner.unavailable
+  // 没有角色时 Milo 不自己建（用户 11-27）：用户在这里点选一个运行时，才用它建一个「主助手」当群主。
   async function bind(choice: OwnerChoice) {
-    if (!owner) return
     setSaving(choice.id); setError('')
+    const binding = { runtime: choice.id, model: choice.model, effort: '' }
     try {
-      await teamAPI.saveRole(owner.id, { name: owner.name, avatar: owner.avatar, job: owner.job, enabled: owner.enabled, binding: { runtime: choice.id, model: choice.model, effort: '' } })
+      if (owner) await teamAPI.saveRole(owner.id, { name: owner.name, avatar: owner.avatar, job: owner.job, enabled: owner.enabled, binding })
+      else await teamAPI.createRole({ name: zh ? '主助手' : 'Lead', avatar: { glyph: zh ? '主' : 'L', color: 'c1' }, job: zh ? '接你的话、拆任务、派给成员、验收结果' : 'Takes your requests, splits the work, hands it out and checks results', binding })
       await team.refresh()
     } catch (e) { setError(teamError(e)) } finally { setSaving('') }
   }
@@ -185,10 +188,10 @@ function GroupStep({ ob, team, zh, heading, picked }: { ob: OnboardingController
       </div>
       <div className="guide-owner">
         {!team.loaded ? <p className="guide-owner-status" role="status"><LoaderCircle size={16} className="guide-spin" aria-hidden="true" />{zh ? '正在读取群主…' : 'Loading the owner…'}</p>
-          : !owner ? <p className="guide-owner-status is-warn" role="alert"><AlertTriangle size={16} aria-hidden="true" />{zh ? '还没有角色。之后在「角色」页建一个当群主。' : 'No roles yet. Create one on the Roles page to be the owner.'}</p>
+          : !owner ? <p className="guide-owner-status is-warn" role="alert"><AlertTriangle size={16} aria-hidden="true" />{choices.length ? (zh ? '还没有群主。选一个能用的运行时，用它建一个「主助手」当群主：' : 'No owner yet. Pick a working runtime to create a “Lead” owner on it:') : (zh ? '还没有角色。之后在「角色」页建一个当群主。' : 'No roles yet. Create one on the Roles page to be the owner.')}</p>
           : ok ? <p className="guide-owner-status is-ok" role="status"><Check size={16} aria-hidden="true" />{zh ? `群主「${owner.name}」用 ${boundName}，拉群可以直接开始。` : `Owner “${owner.name}” runs on ${boundName}; groups are ready to go.`}</p>
           : <p className="guide-owner-status is-warn" role="alert"><AlertTriangle size={16} aria-hidden="true" />{zh ? `群主「${owner.name}」现在用不了：${owner.unavailable}。换一个能用的：` : `Owner “${owner.name}” can’t run right now: ${owner.unavailable}. Pick a working runtime:`}</p>}
-        {owner && choices.length > 0 && <div className="guide-choices" role="radiogroup" aria-label={zh ? '群主用的运行时' : 'Owner runtime'}>
+        {choices.length > 0 && <div className="guide-choices" role="radiogroup" aria-label={zh ? '群主用的运行时' : 'Owner runtime'}>
           {choices.map(choice => {
             const selected = ok && bound === choice.id
             return <button type="button" key={choice.id} role="radio" aria-checked={selected} className={`guide-choice${selected ? ' is-selected' : ''}`} disabled={!!saving} onClick={() => void bind(choice)}>

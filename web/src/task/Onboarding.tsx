@@ -133,6 +133,13 @@ function orderRows(local: RuntimeInfo[], serviceStatus: ServiceStatus) {
   return { main, more: manual.filter(item => item.id !== loginRequired?.id).map(asRow), recommended: main[0]?.id || '' }
 }
 
+// 手动安装时先说清为什么不能一键装：Grok 官方安装脚本只有 macOS / Linux 版；DeepSeek 官方只发 npm 包，要 Node 24.9 以上。
+function manualReason(id: string, zh: boolean) {
+  if (id === 'grok' && isWindows) return zh ? 'Grok 官方的安装脚本只支持 macOS 和 Linux，Windows 上要手动装。' : 'Grok’s official installer only supports macOS and Linux, so install it by hand on Windows. '
+  if (id === 'deepseek') return zh ? 'DeepSeek 官方只发布了 npm 包，需要 Node 24.9 以上；装好 Node 后点「重新检测」就能一键安装，也可以手动装。' : 'DeepSeek ships only as an npm package and needs Node 24.9 or later. Install Node, then click “Detect again” for one-click install — or install it by hand. '
+  return zh ? '这个运行时没有一键安装。' : 'This runtime has no one-click install. '
+}
+
 type Panel = { id: string; kind: 'install' | 'copied' | 'installed' | 'manual' | 'connect' | 'link' }
 
 export function OnboardingCard({ ob, zh }: { ob: OnboardingController; zh: boolean }) {
@@ -242,7 +249,7 @@ function LocalRow({ info, zh, ob, index, recommended, compact, pick, panel, open
   else if (panel?.kind === 'install') body = <><p>{installIntro}{status === 'not_installed' && <> {pathNote}</>}</p><div className="onboarding-cmd"><span>{command}</span><button type="button" onClick={() => void copy()}>{zh ? '复制' : 'Copy'}</button></div><div className="onboarding-btns"><button type="button" className="onboarding-btn is-primary" onClick={() => void run('install')}>{status === 'incompatible' ? (zh ? '开始更新' : 'Update now') : (zh ? '开始安装' : 'Install now')}</button><button type="button" className="onboarding-btn" onClick={() => { void copy(); open({ id: info.id, kind: 'copied' }) }}>{zh ? '我自己装' : 'I’ll install it'}</button><span className="hint">{zh ? '通常不到一分钟' : 'Usually under a minute'}</span></div></>
   else if (panel?.kind === 'copied') body = <><p>{zh ? '命令已复制。在终端里运行它，装好后点「重新检测」。' : 'Command copied. Run it in a terminal, then click “Detect again”.'}</p><div className="onboarding-cmd"><span>{command}</span><button type="button" onClick={() => void copy()}>{zh ? '复制' : 'Copy'}</button></div><div className="onboarding-btns"><button type="button" className="onboarding-btn" disabled={runtimes.loading} onClick={runtimes.refresh}>{zh ? '重新检测' : 'Detect again'}</button></div></>
   else if (panel?.kind === 'installed') body = <><p>{zh ? '装好了。还需要登录一次，登录会在浏览器里进行。' : 'Installed. Sign in once; it happens in your browser.'}</p><div className="onboarding-btns"><button type="button" className="onboarding-btn is-primary" onClick={() => void run('login')}>{zh ? '登录' : 'Sign in'}</button></div></>
-  else if (panel?.kind === 'manual') body = <><p>{zh ? `${name} 没有一键安装。按 ${vendor} 官方的说明装好它的命令行工具（命令名 ${runtimeBinary(info.id)}），让终端里能直接运行，然后点「重新检测」。是否登录由它在第一次运行任务时自己提示。` : `${name} has no one-click install. Follow ${vendor}’s instructions to install its command-line tool (command ${runtimeBinary(info.id)}) so it runs from a terminal, then click “Detect again”. It prompts for sign-in itself on the first task.`} {pathNote}</p><div className="onboarding-btns"><button type="button" className="onboarding-btn" disabled={runtimes.loading} onClick={runtimes.refresh}>{zh ? '重新检测' : 'Detect again'}</button></div></>
+  else if (panel?.kind === 'manual') body = <><p>{manualReason(info.id, zh)}{zh ? `按 ${vendor} 官方的说明装好它的命令行工具（命令名 ${runtimeBinary(info.id)}），让终端里能直接运行，然后点「重新检测」。是否登录由它在第一次运行任务时自己提示。` : `Follow ${vendor}’s instructions to install its command-line tool (command ${runtimeBinary(info.id)}) so it runs from a terminal, then click “Detect again”. It prompts for sign-in itself on the first task.`} {pathNote}</p><div className="onboarding-btns"><button type="button" className="onboarding-btn" disabled={runtimes.loading} onClick={runtimes.refresh}>{zh ? '重新检测' : 'Detect again'}</button></div></>
   const button = status === 'ready' ? (pick ? <PickButton id={info.id} name={name} pick={pick} zh={zh} /> : <span className="onboarding-done"><i><Check size={12} aria-hidden="true" /></i>{zh ? '已就绪' : 'Ready'}</span>)
     : collapsible ? <button type="button" className="onboarding-btn is-ghost is-sm" onClick={close}>{zh ? '收起' : 'Collapse'}</button>
     : action ? <button type="button" className={`onboarding-btn${action.tone === 'ghost' ? ' is-ghost is-sm' : recommended ? ' is-primary' : ''}${compact || status === 'install_failed' || status === 'login_failed' ? ' is-sm' : ''}`} onClick={click}>{action.label}</button> : null

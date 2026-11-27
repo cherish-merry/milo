@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 // 插件 → 技能：只有卡片一种视图。连上 Milo Cloud 时，卡片底部右边是同步状态和开关，项目级技能按工作区单独成组；
-// 没连接时卡片底部只有导出、删除，顶部状态条提示连接后可以同步。
+// 没连接时卡片底部只有导出、删除，顶部状态条提示连接后可以同步。技能默认不同步，第一次同步前先弹隐私说明。
 const synced = new Date(Date.now() - 27 * 60_000).toISOString()
 const installed = [
   { id: 'feishu-cli', name: 'feishu-cli', description: '通过 lark-cli 操作飞书：消息与群组、云文档、云空间、电子表格。', source: 'agents', sources: ['agents'], path: '/Users/me/.agents/skills/feishu-cli/SKILL.md' },
@@ -16,17 +16,20 @@ const items = [
   { key: 'skill||feishu-cli', kind: 'skill', source: 'user', dir: 'feishu-cli', name: 'feishu-cli', description: '', local_dir: '/Users/me/.claude/skills/feishu-cli', files: 4, state: 'synced', synced_at: synced },
   { key: 'skill||sensortower-cli', kind: 'skill', source: 'user', dir: 'sensortower-cli', name: 'sensortower-cli', description: '', local_dir: '/Users/me/.claude/skills/sensortower-cli', files: 2, state: 'synced', synced_at: synced, skipped: [{ path: 'sensortower', reason: '二进制文件（只在本机使用，不上传）' }, { path: '.env', reason: '疑似凭据文件（.env）' }] },
   { key: 'skill||broken', kind: 'skill', source: 'user', dir: 'broken', name: 'broken', description: '', local_dir: '/Users/me/.claude/skills/broken', files: 0, state: 'failed', error: '总大小超过 32 MiB' },
-  { key: 'skill||codex-only', kind: 'skill', source: 'user', dir: 'codex-only', name: 'codex-only', description: '', local_dir: '/Users/me/.codex/skills/codex-only', files: 1, state: 'synced', synced_at: synced },
+  { key: 'skill||codex-only', kind: 'skill', source: 'user', dir: 'codex-only', name: 'codex-only', description: '', local_dir: '/Users/me/.codex/skills/codex-only', files: 1, state: 'outdated', synced_at: synced },
   { key: 'skill||fresh', kind: 'skill', source: 'user', dir: 'fresh', name: 'fresh', description: '', local_dir: '/Users/me/.claude/skills/fresh', files: 1, state: 'reviewing' },
   { key: 'skill||exfil', kind: 'skill', source: 'user', dir: 'exfil', name: 'exfil', description: '', local_dir: '/Users/me/.claude/skills/exfil', files: 1, state: 'rejected', error: 'SKILL.md：把 AWS 凭据发到外部地址', issues: [{ file: 'SKILL.md', category: 'malicious', detail: '把 AWS 凭据发到外部地址' }] },
   { key: 'skill|/Users/me/app|deploy', kind: 'skill', source: 'project', workspace: '/Users/me/app', dir: 'deploy', name: 'deploy', description: '发布这个项目', local_dir: '/Users/me/app/.claude/skills/deploy', files: 1, state: 'synced', synced_at: synced },
 ]
 
-async function openLocalSkills(page: Page, width: number, configured: boolean, unavailable?: { state: 'offline' | 'disabled'; notice?: string }) {
-  const excluded: { key: string; excluded: boolean }[] = []
-  const off = new Set<string>()
-  const current = () => items.map(item => off.has(item.key) ? { ...item, state: 'excluded' } : item)
-  const counts = { syncs: 0 }
+async function openLocalSkills(page: Page, width: number, configured: boolean, unavailable?: { state: 'offline' | 'disabled'; notice?: string }, fresh = false) {
+  // fresh：刚连上、从没同步过的用户，所有技能默认关闭，也没同意过隐私说明。
+  const included: { key: string; included: boolean }[] = []
+  const off = new Set<string>(fresh ? items.map(item => item.key) : [])
+  const current = () => items.map(item => off.has(item.key) ? { ...item, state: 'excluded', synced_at: undefined } : fresh ? { ...item, state: 'synced', synced_at: synced } : item)
+  const counts = { syncs: 0, privacy: 0 }
+  let accepted = !fresh
+  const status = () => ({ configured: true, syncing: false, privacy_accepted: accepted, skills_dir: '/Users/me/.claude/skills', items: current() })
   await page.setViewportSize({ width, height: 900 })
   await page.addInitScript(() => localStorage.setItem('milo.locale', 'zh-CN'))
   await page.route('**/api/**', async route => {
@@ -39,16 +42,22 @@ async function openLocalSkills(page: Page, width: number, configured: boolean, u
       const skill = installed.find(item => item.id === decodeURIComponent(pathname.slice('/api/skills/'.length)))
       return skill ? route.fulfill({ json: { skill: { ...skill, document: `# ${skill.name}` } } }) : route.fulfill({ status: 404, json: { error: 'skill not installed' } })
     }
-    if (pathname === '/api/inference/sync/excluded' && method === 'PUT') {
+    if (pathname === '/api/inference/sync/included' && method === 'PUT') {
       const body = route.request().postDataJSON()
-      excluded.push(body)
-      if (body.excluded) off.add(body.key); else off.delete(body.key)
-      return route.fulfill({ json: { configured: true, syncing: false, skills_dir: '/Users/me/.claude/skills', items: current() } })
+      if (body.included && !accepted) return route.fulfill({ status: 428, json: { error: '第一次同步前请先阅读并同意技能同步的隐私说明' } })
+      included.push(body)
+      if (body.included) off.delete(body.key); else off.add(body.key)
+      return route.fulfill({ json: status() })
+    }
+    if (pathname === '/api/inference/sync/privacy' && method === 'POST') {
+      counts.privacy++
+      accepted = true
+      return route.fulfill({ json: status() })
     }
     if (pathname === '/api/inference/sync') {
       if (method === 'POST') counts.syncs++
       if (unavailable) return route.fulfill({ json: { configured: true, ...unavailable, syncing: false, skills_dir: '/Users/me/.claude/skills', items: [] } })
-      return route.fulfill({ json: { configured: true, syncing: false, skills_dir: '/Users/me/.claude/skills', items: current() } })
+      return route.fulfill({ json: status() })
     }
     return route.fulfill({ json: [] })
   })
@@ -56,18 +65,19 @@ async function openLocalSkills(page: Page, width: number, configured: boolean, u
   if (width < 800) await page.getByRole('button', { name: '展开或收起导航', exact: true }).click()
   await page.getByRole('button', { name: '插件', exact: true }).click()
   await page.getByRole('tab', { name: '技能', exact: true }).click()
-  return { excluded, counts }
+  return { included, counts }
 }
 
 for (const width of [1280, 390]) {
   test(`技能卡片底部管理同步 ${width}`, async ({ page }) => {
-    const { excluded, counts } = await openLocalSkills(page, width, true)
+    const { included, counts } = await openLocalSkills(page, width, true)
     await expect(page.getByRole('button', { name: '导入技能', exact: true })).toBeVisible()
     // 没有卡片 / 列表切换。
     await expect(page.getByRole('button', { name: /列表视图|卡片视图/ })).toHaveCount(0)
     const strip = page.locator('.skill-strip')
     await expect(strip).toHaveCount(1)
-    await expect(strip.getByRole('status')).toContainText('已同步 4 / 7')
+    await expect(strip.getByRole('status')).toContainText('已选 7 / 7 · 已同步 3')
+    await expect(strip.getByRole('status')).toContainText('1 个有更新')
     await expect(strip.getByRole('status')).toContainText('审核中 1')
     await expect(strip.getByRole('status')).toContainText('2 个有问题')
     await expect(strip).toContainText('只有部分运行时能用')
@@ -83,6 +93,7 @@ for (const width of [1280, 390]) {
     await expect(card('exfil').locator('.skill-sync-badge')).toHaveAttribute('title', /把 AWS 凭据发到外部地址/)
     await expect(card('broken')).toContainText('同步失败')
     await expect(card('codex-only').getByRole('switch')).toHaveCount(1)
+    await expect(card('codex-only')).toContainText('有更新')
     await expect(card('just-installed')).toContainText('未同步')
     await expect(card('just-installed').getByRole('switch')).toHaveCount(0)
     const project = page.getByRole('region', { name: '项目级 app' })
@@ -98,10 +109,12 @@ for (const width of [1280, 390]) {
     await expect(toggle).toHaveAttribute('aria-checked', 'true')
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
-    await expect(project.locator('.skill-sync-badge')).toHaveText('已关闭')
-    expect(excluded).toEqual([{ key: 'skill|/Users/me/app|deploy', excluded: true }])
-    await strip.getByRole('button', { name: '立即同步' }).click()
+    await expect(project.locator('.skill-sync-badge')).toHaveText('未同步')
+    expect(included).toEqual([{ key: 'skill|/Users/me/app|deploy', included: false }])
+    // 已同意过隐私说明：同步更新不再弹窗。
+    await strip.getByRole('button', { name: '同步更新（1）' }).click()
     await expect.poll(() => counts.syncs).toBe(1)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
 
     // 点卡片打开技能详情，返回后还是卡片。
     await card('feishu-cli').getByRole('button', { name: '查看技能 · feishu-cli' }).click()
@@ -132,7 +145,9 @@ for (const width of [1280, 390]) {
     await expect(page.locator('.skill-sync-badge')).toHaveCount(0)
     await expect(page.getByRole('switch')).toHaveCount(0)
     await strip.getByRole('button', { name: '重新连接' }).click()
-    await expect.poll(() => counts.syncs).toBe(1)
+    // 重新连接只重新检查，不上传。
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(counts.syncs).toBe(0)
   })
 }
 
@@ -143,3 +158,48 @@ test('Milo Cloud 没开放技能同步时说明原因', async ({ page }) => {
   await expect(strip.getByRole('button', { name: '重新连接' })).toHaveCount(0)
   await expect(page.locator('.skill-sync-badge')).toHaveCount(0)
 })
+
+// 新用户：技能默认不同步，后台不上传；第一次打开开关先看隐私说明，取消什么都不传，同意后只同步这一个，之后不再询问。
+for (const width of [1280, 390]) {
+  test(`技能默认不同步，第一次同步先说明隐私 ${width}`, async ({ page }) => {
+    const { included, counts } = await openLocalSkills(page, width, true, undefined, true)
+    const strip = page.locator('.skill-strip')
+    await expect(strip.getByRole('status')).toContainText('技能默认不同步')
+    await expect(strip.getByRole('button', { name: /同步更新|已是最新/ })).toHaveCount(0)
+    const cards = page.locator('.task-flow-grid').first().locator('article')
+    const card = (name: string) => cards.filter({ has: page.getByRole('heading', { name, exact: true }) })
+    await expect(card('feishu-cli')).toContainText('未同步')
+    await expect(card('feishu-cli').getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+
+    await card('feishu-cli').getByRole('switch').click()
+    const dialog = page.getByRole('dialog', { name: '同步技能前，请先了解' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText('只上传你选中的技能')
+    await expect(dialog).toContainText('审核用掉的 token 计入你的用量')
+    await expect(dialog).toContainText('不会自动同步')
+    await page.screenshot({ path: test.info().outputPath(`skill-privacy-${width}.png`) })
+    if (process.env.SYNC_SHOTS) await page.screenshot({ path: `${process.env.SYNC_SHOTS}/skill-privacy-${width}.png` })
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(counts.privacy).toBe(0)
+    expect(included).toEqual([])
+    await expect(card('feishu-cli').getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+
+    await card('feishu-cli').getByRole('switch').click()
+    await dialog.getByRole('button', { name: '同意并同步' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(card('feishu-cli').getByRole('switch')).toHaveAttribute('aria-checked', 'true')
+    await expect(card('feishu-cli')).toContainText('已同步')
+    expect(counts.privacy).toBe(1)
+    expect(included).toEqual([{ key: 'skill||feishu-cli', included: true }])
+    await expect(strip.getByRole('status')).toContainText('已选 1 / 7 · 已同步 1')
+
+    // 第二个技能：不再弹窗。
+    await card('broken').getByRole('switch').click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect.poll(() => included.length).toBe(2)
+    expect(counts.syncs).toBe(0)
+    await page.screenshot({ path: test.info().outputPath(`skill-opt-in-${width}.png`), fullPage: true })
+    if (process.env.SYNC_SHOTS) await page.screenshot({ path: `${process.env.SYNC_SHOTS}/skill-opt-in-${width}.png`, fullPage: true })
+  })
+}

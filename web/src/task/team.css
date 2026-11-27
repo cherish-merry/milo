@@ -59,6 +59,11 @@ button.team-chip { cursor: pointer; }
 .team-error { display: flex; gap: var(--milo-space-1); margin: 0; font-size: var(--milo-fs-sm); color: var(--milo-danger); }
 .team-error::before { content: "⚠"; }
 .team-warn { margin: 0; font-size: var(--milo-fs-sm); color: var(--milo-warning); }
+.team-owner-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--milo-space-1) var(--milo-space-2); margin: var(--milo-space-2) 0 0; padding: var(--milo-space-2) var(--milo-space-3); border: 1px solid var(--milo-warning-line); border-radius: var(--milo-r-sm); background: var(--milo-warning-soft); color: var(--milo-text); font-size: var(--milo-fs-sm); line-height: 1.6; }
+.team-owner-hint > svg { flex: none; color: var(--milo-warning); }
+.team-owner-hint > span { flex: 1; min-width: 0; }
+.team-owner-hint .team-link { color: var(--milo-accent-text); font-weight: 500; }
+.team-owner-hint .team-link:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
 
 
 /* ---------- 页头 ---------- */
@@ -326,6 +331,9 @@ button.team-task-card-open:hover { text-decoration: underline; text-underline-of
 .team-option-list button { display: flex; align-items: center; gap: var(--milo-space-3); min-height: 48px; padding: var(--milo-space-2) var(--milo-space-3); border: 0; border-radius: var(--milo-r-sm); background: transparent; color: var(--milo-text); font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms ease-out; }
 .team-option-list button:hover, .team-option-list button:focus-visible { background: var(--milo-fill-hover); outline: none; }
 .team-option-list button[aria-checked=true] { background: var(--milo-fill); }
+.team-option-list button[aria-disabled=true] { cursor: not-allowed; }
+.team-option-list button small.team-warn { color: var(--milo-warning); }
+.team-option-list button[aria-disabled=true] :is(.team-avatar, b) { opacity: .55; }
 .team-option-list button > span { display: grid; flex: 1; min-width: 0; }
 .team-option-list b { font-size: var(--milo-fs-sm); font-weight: 500; }
 .team-option-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--milo-fs-xs); color: var(--milo-text-3); }

@@ -56,13 +56,18 @@ type runtimeView struct {
 
 func (s *Service) listRuntimes(w http.ResponseWriter, r *http.Request) {
 	// 设置页的「刷新」带 refresh=1：重新探测本地 CLI。
-	providers := s.taskProvidersFresh(r.Context(), r.URL.Query().Get("refresh") == "1")
+	refresh := r.URL.Query().Get("refresh") == "1"
+	providers := s.taskProvidersFresh(r.Context(), refresh)
 	local := localWorkspaceRequest(r)
 	infos := make([]runtimeView, 0, len(providers))
 	for _, p := range providers {
 		view := runtimeView{RuntimeInfo: p.Info, Action: s.runtimeActionView(p.Info.ID)}
-		if command, ok := installCommand(runtime.GOOS, p.Info.ID); ok {
+		// 有官方安装方式的才算能一键装（DeepSeek 还要本机有 Node 24.9 以上），其余显示手动安装说明。
+		if command, ok := installCommand(runtime.GOOS, p.Info.ID); ok && (p.Info.ID != "deepseek" || p.Info.Installed || deepSeekInstallable(r.Context(), refresh)) {
 			view.InstallCommand = command.Display
+			view.Install = task.InstallManaged
+		} else if p.Info.Install != "" {
+			view.Install = task.InstallManual
 		}
 		if binary := s.runtimeBinary(p.Info.ID); binary != "" {
 			if command, ok := loginCommand(p.Info.ID, binary); ok {

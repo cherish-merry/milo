@@ -136,7 +136,7 @@ export function TaskWorkspace() {
     {sidebar && <button className="task-backdrop mobile-only" aria-label={zh ? '关闭导航' : 'Close navigation'} onClick={() => setSidebar(false)} />}
     <main className="task-main">
 
-      {groupDialog && <CreateGroupDialog team={team} zh={zh} close={() => setGroupDialog(false)} created={value => { setGroupDialog(false); if (value.chat_task) select(value.chat_task) }} />}
+      {groupDialog && <CreateGroupDialog team={team} zh={zh} openRoles={() => { setGroupDialog(false); openRoles() }} close={() => setGroupDialog(false)} created={value => { setGroupDialog(false); if (value.chat_task) select(value.chat_task) }} />}
       {rolesPage && !library && !automations && <RolesPage team={team} zh={zh} runtimes={runtimes} models={models} openTask={select} toggle={!sidebar && <button className="task-panels-toggle" aria-controls="task-list-panel" aria-label={t('nav.toggle')} aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}><PanelLeftOpen size={18} /></button>} />}
       {automations && !library && <AutomationPage zh={zh} tasks={controller.tasks} focus={automationFocus} openTask={select} toggle={!sidebar && <button className="task-panels-toggle" aria-controls="task-list-panel" aria-label={t('nav.toggle')} aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}><PanelLeftOpen size={18} /></button>} />}
 

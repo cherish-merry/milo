@@ -36,8 +36,8 @@ var skipNames = map[string]bool{".git": true, "node_modules": true, "__pycache__
 type Target struct {
 	Home       string
 	Workspaces []string
-	// Excluded 里的技能只列出，不读取内容、不同步。
-	Excluded map[string]bool
+	// Included 是用户选了要同步的技能；其余的只列出，不读取内容、不同步。为 nil 时读取全部（服务端检查用）。
+	Included map[string]bool
 }
 
 // Item 是扫描到的一个技能；Error 非空时这份没有可同步的内容。
@@ -78,7 +78,7 @@ func (s *Scanner) Scan(target Target) []Item {
 	var items []Item
 	add := func(item Item) {
 		key := item.Key()
-		if target.Excluded[key] {
+		if target.Included != nil && !target.Included[key] {
 			item.Excluded, item.Files = true, nil
 		} else if item.Error == "" {
 			item.Skipped, item.Error = s.collect(&item.Bundle, hashes, blobs)

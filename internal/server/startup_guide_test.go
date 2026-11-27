@@ -27,42 +27,20 @@ func guideProviders(context.Context) task.TaskProviders {
 	}
 }
 
-func ownerRole(t *testing.T, s *Service) (runtime, unavailable string) {
-	t.Helper()
-	rec := teamCall(t, s.Handler(), "GET", "/api/roles", "")
-	var body struct {
-		Roles []struct {
-			Name    string `json:"name"`
-			Binding struct {
-				Runtime string `json:"runtime"`
-			} `json:"binding"`
-			Unavailable string `json:"unavailable"`
-		} `json:"roles"`
-	}
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &body) != nil || len(body.Roles) != 1 || body.Roles[0].Name != "主助手" {
-		t.Fatalf("roles = %d %s", rec.Code, rec.Body)
-	}
-	return body.Roles[0].Binding.Runtime, body.Roles[0].Unavailable
-}
-
-// 自动建的群主不再写死 Claude Code：Claude、Codex 都用不了时取能用的 DeepSeek（按名称顺序），
-// 用户在引导里选过的优先。
-func TestDefaultOwnerUsesAnAvailableRuntime(t *testing.T) {
+// 角色由用户自己建（用户 11-27：不要自动建主助手，没有就是没有）：没有角色时列表就是空的，也不写 roles.json。
+func TestNoRoleIsCreatedAutomatically(t *testing.T) {
 	base := t.TempDir()
 	s := New(base, base)
 	s.DiscoverRuntimes = guideProviders
-	if runtimeID, problem := ownerRole(t, s); runtimeID != runner.DeepSeekRuntime || problem != "" {
-		t.Fatalf("default owner = %q (%q), want deepseek", runtimeID, problem)
+	rec := teamCall(t, s.Handler(), "GET", "/api/roles", "")
+	var body struct {
+		Roles []json.RawMessage `json:"roles"`
 	}
-
-	base = t.TempDir()
-	s = New(base, base)
-	s.DiscoverRuntimes = guideProviders
-	if err := s.onboarding.Set(onboardingSettings{Runtime: runner.GrokRuntime}); err != nil {
-		t.Fatal(err)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &body) != nil || len(body.Roles) != 0 {
+		t.Fatalf("roles = %d %s", rec.Code, rec.Body)
 	}
-	if runtimeID, _ := ownerRole(t, s); runtimeID != runner.GrokRuntime {
-		t.Fatalf("owner with grok chosen = %q", runtimeID)
+	if _, err := os.Stat(filepath.Join(base, "roles.json")); !os.IsNotExist(err) {
+		t.Fatalf("roles.json should not be written: %v", err)
 	}
 }
 

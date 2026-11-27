@@ -17,7 +17,7 @@ function scenario() {
     { id: 'remote', name: 'Milo Cloud', installed: false, available: false, task_capable: true, reason: 'not_configured' },
   ]
   const owner = { id: 'r-main', name: '主助手', enabled: true, avatar: { glyph: '主', color: 'c1' }, job: '接你的话、拆任务、派给成员、验收结果', binding: { runtime: 'claude-code' }, unavailable: 'Claude Code 版本太旧，缺少 Milo 需要的能力' }
-  return { runtimes, owner, tasks: [] as any[], onboarding: {} as Record<string, unknown>, puts: [] as any[], links: [] as string[], roleSaves: [] as any[] }
+  return { runtimes, owner, tasks: [] as any[], onboarding: {} as Record<string, unknown>, noRoles: false, roleCreates: [] as any[], puts: [] as any[], links: [] as string[], roleSaves: [] as any[] }
 }
 type Scenario = ReturnType<typeof scenario>
 
@@ -40,7 +40,12 @@ async function mockBackend(page: Page, state: Scenario, locale = 'zh-CN', theme 
     if (path === '/api/inference') return route.fulfill({ json: { url: '', has_token: false } })
     if (path === '/api/inference/models') return route.fulfill({ json: { configured: false, models: [] } })
     if (path === '/api/tasks' && method === 'GET') return route.fulfill({ json: state.tasks })
-    if (path === '/api/roles' && method === 'GET') return route.fulfill({ json: { roles: [state.owner] } })
+    if (path === '/api/roles' && method === 'GET') return route.fulfill({ json: { roles: state.noRoles ? [] : [state.owner] } })
+    if (path === '/api/roles' && method === 'POST') {
+      const body = route.request().postDataJSON(); state.roleCreates.push(body); state.noRoles = false
+      Object.assign(state.owner, { name: body.name, binding: body.binding, unavailable: '' })
+      return route.fulfill({ json: { role: state.owner } })
+    }
     if (path === `/api/roles/${state.owner.id}` && method === 'PUT') {
       const body = route.request().postDataJSON(); state.roleSaves.push(body)
       const usable = state.runtimes.find(item => item.id === body.binding.runtime && item.available)
@@ -148,4 +153,99 @@ test('老用户（已经有任务）不弹启动引导；「先看看界面」�
   await second.waitForTimeout(500)
   expect(fresh.puts).toEqual([])
   expect(await second.evaluate(() => localStorage.getItem('milo.task.draft.runtime'))).not.toBe('deepseek')
+})
+
+test.describe('语言：没设置过时跟随系统，引导页可手动切换', () => {
+  test.use({ locale: 'en-US' })
+  test('英文系统首次打开是英文，在引导页切到中文立即生效并记住', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const state = scenario()
+    await mockBackend(page, state, 'auto')
+    await page.goto('/')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+    await expect(page.getByRole('button', { name: 'Look around first' })).toBeVisible()
+    const select = page.locator('.startup-guide .guide-top-actions select')
+    await expect(select).toHaveValue('auto')
+    await settle(page)
+    await page.screenshot({ path: 'test-results/startup-guide-lang-en.png' })
+    await select.selectOption('zh-CN')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
+    await expect(page.getByRole('button', { name: '先看看界面' })).toBeVisible()
+    expect(await page.evaluate(() => localStorage.getItem('milo.locale'))).toBe('zh-CN')
+    await page.screenshot({ path: 'test-results/startup-guide-lang-zh.png' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await settle(page)
+    await page.screenshot({ path: 'test-results/startup-guide-lang-narrow.png' })
+  })
+})
+
+test('Grok 有官方安装脚本时显示「安装」；DeepSeek 缺 Node 时说清原因', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const state = scenario()
+  Object.assign(state.runtimes[3], { install: 'managed', install_command: 'curl -fsSL https://x.ai/cli/install.sh | bash' })
+  Object.assign(state.runtimes[2], { installed: false, available: false, task_capable: false, reason: 'not_installed', install: 'manual' })
+  await mockBackend(page, state)
+  await page.goto('/')
+  const guide = page.getByRole('dialog', { name: 'Milo 启动引导' })
+  await guide.getByRole('button', { name: '开始配置' }).click()
+  const row = (id: string) => guide.locator(`.onboarding-row[data-runtime="${id}"]`)
+  await row('grok').getByRole('button', { name: '安装' }).click()
+  await expect(row('grok').locator('.onboarding-cmd')).toContainText('x.ai/cli/install.sh')
+  await row('deepseek').getByRole('button', { name: '怎么装' }).click()
+  await expect(row('deepseek')).toContainText('需要 Node 24.9 以上')
+  await settle(page); await page.screenshot({ path: info.outputPath('install-grok-deepseek.png'), fullPage: true })
+})
+
+test('一个运行时都不可用时，拉群不默认选绑着 Claude Code 的主助手', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const state = scenario()
+  for (const runtime of state.runtimes) Object.assign(runtime, { available: false })
+  state.owner.unavailable = 'Claude Code 版本太旧，缺少 Milo 需要的能力'
+  state.tasks = [{ id: 't1', goal: '旧任务', name: '旧任务', runtime: 'deepseek', status: 'completed', session: '', created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z', events: [], plan: [] }]
+  await mockBackend(page, state)
+  await page.goto('/')
+  await page.getByRole('button', { name: '拉一个群' }).first().click()
+  const dialog = page.getByRole('dialog', { name: '拉一个群' })
+  await expect(dialog.getByRole('button', { name: /群主/ })).toContainText('没有能用的角色')
+  await expect(dialog.getByRole('status')).toContainText('现在没有能用的运行时')
+  await expect(dialog.getByRole('button', { name: '拉群', exact: true })).toBeDisabled()
+  await dialog.getByRole('button', { name: /群主/ }).click()
+  await expect(dialog.getByRole('menuitemradio', { name: /主助手/ })).toHaveAttribute('aria-disabled', 'true')
+  await expect(dialog.getByRole('menuitemradio', { name: /主助手/ })).toContainText('版本太旧')
+  await settle(page); await page.screenshot({ path: info.outputPath('group-no-runtime.png') })
+})
+
+test('没有角色时 Milo 不自己建：引导里点选运行时才建群主；拉群弹窗提示先建角色', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const state = scenario()
+  state.noRoles = true
+  await mockBackend(page, state)
+  await page.goto('/')
+  const guide = page.getByRole('dialog', { name: 'Milo 启动引导' })
+  await guide.getByRole('button', { name: '开始配置' }).click()
+  await guide.locator('.onboarding-row[data-runtime="deepseek"]').getByRole('button', { name: '用 DeepSeek' }).click()
+  await guide.getByRole('button', { name: '继续' }).click()
+  await expect(guide.locator('.guide-owner-status')).toContainText('还没有群主')
+  expect(state.roleCreates).toEqual([])
+  await settle(page); await page.screenshot({ path: info.outputPath('guide-no-owner.png'), fullPage: true })
+  await guide.getByRole('radiogroup', { name: '群主用的运行时' }).getByRole('radio', { name: /DeepSeek/ }).click()
+  await expect(guide.locator('.guide-owner-status')).toContainText('群主「主助手」用 DeepSeek')
+  expect(state.roleCreates).toHaveLength(1)
+  expect(state.roleCreates[0].binding).toEqual({ runtime: 'deepseek', model: '', effort: '' })
+
+  // 另开页面：老用户、没有角色，拉群弹窗提示先建角色，拉群不可点。
+  const context = page.context(); await page.close()
+  const old = scenario(); old.noRoles = true
+  old.tasks = [{ id: 't1', goal: '旧任务', name: '旧任务', runtime: 'deepseek', status: 'completed', session: '', created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z', events: [], plan: [] }]
+  const second = await context.newPage(); await second.setViewportSize({ width: 1440, height: 900 })
+  await mockBackend(second, old)
+  await second.goto('/')
+  await second.getByRole('button', { name: '拉一个群' }).first().click()
+  const dialog = second.getByRole('dialog', { name: '拉一个群' })
+  await expect(dialog.getByRole('status')).toContainText('还没有角色')
+  await expect(dialog.getByRole('button', { name: '拉群', exact: true })).toBeDisabled()
+  await settle(second); await second.screenshot({ path: info.outputPath('group-no-role.png') })
+  await dialog.getByRole('button', { name: '去建角色' }).click()
+  await expect(second.getByRole('heading', { name: '角色', exact: true })).toBeVisible()
+  expect(old.roleCreates).toEqual([])
 })

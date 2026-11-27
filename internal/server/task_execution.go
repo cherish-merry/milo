@@ -302,7 +302,15 @@ func (s *Service) runTask(ctx context.Context, runtime task.TaskRuntime, id stri
 		}
 		// 这一轮出错或被拒权时不自动重来：消息已经在对话里，用户下一条消息会一起带上。
 		if len(queued) == 0 && (latest.Status != "paused" || !task.HasUnreadSteeredMessages(latest)) {
-			return nil
+			// 清单没做完 Agent 就收工了：Milo 提醒一次再续一轮（见 autoContinueEvent）。
+			event, ok := autoContinueEvent(latest, runtime.Locale)
+			if !ok || turn == maxFollowUpTurns {
+				return nil
+			}
+			latest.Status = "running"
+			if err = s.Store.TaskEvent(latest, event); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

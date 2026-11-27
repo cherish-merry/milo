@@ -162,7 +162,7 @@ for (const width of [1440, 390]) {
     await shot(page, 'settings-runtime', width)
     await page.getByRole('button', { name: '通用', exact: true }).click()
     await expect(page.getByText('界面与回复语言')).toBeVisible()
-    await expect(page.locator('select')).toHaveValue('zh-CN')
+    await expect(page.locator('select')).toHaveValue('auto')
     await shot(page, 'settings-language', width)
     await page.getByRole('button', { name: '运行时', exact: true }).click()
     api.runtimeFail()

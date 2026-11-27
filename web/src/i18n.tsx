@@ -124,7 +124,7 @@ const I18nContext = createContext<I18nValue | null>(null)
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<LocalePreference>(() => {
     const saved = localStorage.getItem('milo.locale')
-    return saved === 'zh-CN' || saved === 'en' || saved === 'auto' ? saved : 'zh-CN'
+    return saved === 'zh-CN' || saved === 'en' || saved === 'auto' ? saved : 'auto'
   })
   const [detected, setDetected] = useState(systemLocale)
   useEffect(() => {

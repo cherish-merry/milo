@@ -12,9 +12,9 @@ export type RuntimeInfo = { id: string; name: string; installed: boolean; availa
 export type RuntimeBaseStatus = 'not_installed' | 'incompatible' | 'login_required' | 'ready' | 'unsupported'
 export type RuntimeStatus = RuntimeBaseStatus | 'installing' | 'logging_in' | 'install_failed' | 'login_failed'
 
-// 本机运行时的固定顺序：有一键安装和登录探测的在前；Grok、DeepSeek 没有，收在“更多运行时”里。
+// 本机运行时的固定顺序：有登录探测的在前；Grok、DeepSeek 收在“更多运行时”里（能否一键安装看后端给的 install 字段）。
 export const localRuntimeOrder = ['claude-code', 'codex', 'grok', 'deepseek']
-export const managedRuntimes = ['claude-code', 'codex']
+export const managedRuntimes = ['claude-code', 'codex'] // 排序用：主列表里的运行时
 const names: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', grok: 'Grok', deepseek: 'DeepSeek' }
 export const runtimeName = (info: Pick<RuntimeInfo, 'id' | 'name'>) => info.name || names[info.id] || info.id
 // 安装器和登录页是谁家的：面板里说清 Milo 调的是官方的东西。
