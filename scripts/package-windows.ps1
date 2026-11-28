@@ -5,9 +5,9 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 [-Arch x64|arm64] [-SkipFrontend]
 # 可选环境变量（与 package-mac.sh 相同）：
 #   MILO_OUT_DIR           输出目录，默认 build/
-#   MILO_SERVER_URL        内置的推理服务入口，界面不显示也不能改；是否需要登录由服务端决定
+#   MILO_SERVER_URL        内置的推理服务入口，界面不显示也不能改；不设时默认官方 Milo Cloud（https://service.amilo.top）
 #   MILO_UPDATE_URL / MILO_UPDATER_PUBKEY / TAURI_SIGNING_PRIVATE_KEY(_PATH) / MILO_RELEASE_NOTES
-#                          自动更新，含义同 package-mac.sh；客户端从 <目录>/windows-<arch>.json 查询新版本
+#                          自动更新，含义同 package-mac.sh；客户端先读 <目录>/latest.json，再读 <目录>/windows-<arch>.json
 #   MILO_WIN_SIGN_COMMAND  代码签名命令，%1 代表待签文件；设置后主程序、sidecar 和安装包都会签名，
 #                          用户安装时不再出现“Windows 已保护你的电脑”。例如 Azure Trusted Signing：
 #                          trusted-signing-cli -e https://xxx.codesigning.azure.net -a <账号> -c <证书配置> %1
@@ -97,7 +97,8 @@ try {
             throw "自动更新需要签名私钥：设置 TAURI_SIGNING_PRIVATE_KEY 或 TAURI_SIGNING_PRIVATE_KEY_PATH"
         }
         $overrides.plugins = @{ updater = @{
-            endpoints = @("$updateUrl/{{target}}-{{arch}}.json")
+            # 先读四个平台合一的 latest.json；读不到再读分平台文件（0.2.0 只认分平台文件）
+            endpoints = @("$updateUrl/latest.json", "$updateUrl/{{target}}-{{arch}}.json")
             pubkey = $env:MILO_UPDATER_PUBKEY
             requireSignedVersion = $true
             windows = @{ installMode = "passive" }

@@ -225,7 +225,7 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
   useEffect(() => { if (!open) return; function outside(event: PointerEvent) { if (!root.current?.contains(event.target as Node)) setOpen(false) }; document.addEventListener('pointerdown', outside); return () => document.removeEventListener('pointerdown', outside) }, [open])
   useEffect(() => { if (disabled) { setOpen(false); setEditing('') } }, [disabled])
   // 打开时直接进入当前运行时的模型列表：大多数时候只是换模型，一步完成。当前运行时不可用时停在第一级，只列能换过去的。
-  function toggle() { if (!open) { setQuery(''); setMotion('none'); setView(usingService && serviceAvailable ? serviceRuntime : availableLocal.some(info => info.id === value.runtime) ? value.runtime : availableLocal[0]?.id || (serviceAvailable ? serviceRuntime : '')); focusRows.current = false } setOpen(!open) }
+  function toggle() { if (!open) { setQuery(''); setMotion('none'); setView(usingService && serviceShown ? serviceRuntime : availableLocal.some(info => info.id === value.runtime) ? value.runtime : availableLocal[0]?.id || (serviceShown ? serviceRuntime : '')); focusRows.current = false } setOpen(!open) }
   // 失效提示条的「换一个」：打开输入框上的这个菜单。
   const openFromNotice = useRef(() => {})
   openFromNotice.current = () => { if (!open && !disabled) { toggle(); trigger.current?.focus() } }
@@ -255,16 +255,19 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
   // 菜单只列可用的：就绪的本机运行时；已连接且目录读得到的推理服务。
   const availableLocal = localRuntimes.filter(info => runtimeReady(info))
   const serviceAvailable = service.configured && !service.error
+  // 当前用的就是 Milo Cloud、或本机没有能用的运行时时，目录还在读或读失败也保留 Milo Cloud 入口，在它那一层显示进度、报错和刷新；
+  // 否则菜单会空成「还没有可用的运行时」，按钮却还显示上次存的模型，什么都选不了（Windows 只连了 Milo Cloud 时实机遇到）。
+  const serviceShown = serviceAvailable || ((service.loading || !!service.error) && (usingService || availableLocal.length === 0))
   const viewInfo = availableLocal.find(info => info.id === view)
   const searching = !!needle
-  const levelKey = searching ? 'search' : view === serviceRuntime && serviceAvailable ? `models:${serviceRuntime}` : viewInfo ? `models:${viewInfo.id}` : 'runtimes'
+  const levelKey = searching ? 'search' : view === serviceRuntime && serviceShown ? `models:${serviceRuntime}` : viewInfo ? `models:${viewInfo.id}` : 'runtimes'
   const localProps = (info: RuntimeInfo): LocalProps => ({ info, discovery: scope, configKey: configKey(info.id), locked: lockedTo(info.id), shared: info.id === value.runtime && !usingService ? current : undefined })
   const localLockNote = (info: RuntimeInfo) => lockNote(zh ? `${info.name || fallbackName(info.id)} 的模型` : `${info.name || fallbackName(info.id)} models`)
   const manage = () => { setOpen(false); openRuntimeSettings() }
   const noneAvailable = !runtimes.loading && !runtimes.error && !service.loading && !serviceAvailable && availableLocal.length === 0
   // 工具条上的按钮和就绪卡同步：当前运行时没就绪时用琥珀标出原因；本机什么都没接上时说“还没有可用的运行时”。
   const anyReady = runtimes.runtimes.some(info => info.id !== serviceRuntime && runtimeReady(info)) || service.configured
-  const runtimeWarning = usingService || !currentInfo || runtimeReady(currentInfo) ? '' : currentInfo.installed ? `${runtimeLabel} · ${runtimeStatusShort(currentInfo, zh)}` : anyReady ? `${runtimeLabel} · ${runtimeStatusShort(currentInfo, zh)}` : (zh ? '还没有可用的运行时' : 'No runtime available yet')
+  const runtimeWarning = usingService ? (service.error ? `Milo Cloud · ${zh ? '暂时不可用' : 'Unavailable'}` : '') : !currentInfo || runtimeReady(currentInfo) ? '' : currentInfo.installed ? `${runtimeLabel} · ${runtimeStatusShort(currentInfo, zh)}` : anyReady ? `${runtimeLabel} · ${runtimeStatusShort(currentInfo, zh)}` : (zh ? '还没有可用的运行时' : 'No runtime available yet')
 
   // 弹层高度跟着当前层级的内容平滑变化；第一次量出高度前保持自然高度，打开时不做动画。
   useLayoutEffect(() => {
@@ -316,9 +319,10 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
   // 推理服务一行只在可用时出现（见 serviceAvailable），没连接、连不上、登录过期都在设置里处理。
   const serviceDetail = lockedTo(serviceRuntime) ? lockNote(zh ? 'Milo Cloud 的模型' : 'Milo Cloud models')
     : service.loading ? loadingCount(zh)
+    : service.error ? (zh ? '暂时不可用' : 'Unavailable')
     : modelCount(service.models.length, zh)
   const serviceRecent = !task && !usingService && isServiceModel(servicePick) ? servicePick : ''
-  const serviceActions = service.configured && !lockedTo(serviceRuntime) ? <button type="button" aria-label={zh ? '刷新 Milo Cloud 模型' : 'Refresh service models'} title={zh ? '刷新' : 'Refresh'} disabled={service.loading} onClick={service.refresh}><RefreshCw size={13} /></button> : undefined
+  const serviceActions = (service.configured || !!service.error) && !lockedTo(serviceRuntime) ? <button type="button" aria-label={zh ? '刷新 Milo Cloud 模型' : 'Refresh service models'} title={zh ? '刷新' : 'Refresh'} disabled={service.loading} onClick={service.refresh}><RefreshCw size={13} /></button> : undefined
 
   const content = searching ? <div className="model-search-results" role="group" aria-label={zh ? '搜索结果' : 'Search results'}>
       {serviceAvailable && !lockedTo(serviceRuntime) && serviceRows.map((model, index) => <ModelRow key={model.value} id={`${base}-search-${index}`} name={model.display_name} detail={serviceTitle} selected={value.model === model.value} onSelect={() => select({ runtime: serviceRuntime, model: model.value }, [])} model={model} zh={zh} />)}
@@ -340,7 +344,7 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
   // 左边一列运行时：本机的用官方标志，Milo Cloud 用 Milo 标志放在最下面；点一下中间换成它的模型。
   const rail = <nav className="model-rail" aria-label={zh ? '运行时' : 'Runtimes'}>
     {availableLocal.map(info => { const name = info.name || fallbackName(info.id); return <button key={info.id} type="button" className="model-rail-button" data-nav="" data-runtime="" aria-pressed={!searching && view === info.id} aria-label={zh ? `${name}（本机）` : `${name} on this computer`} title={name} data-current={!usingService && value.runtime === info.id || undefined} onClick={() => { setQuery(''); go(info.id) }}><RuntimeIcon runtime={info.id} size={32} /></button> })}
-    {serviceAvailable && <>{availableLocal.length > 0 && <hr />}<button type="button" className="model-rail-button" data-nav="" data-runtime="" aria-pressed={!searching && view === serviceRuntime} aria-label={serviceTitle} title={`${serviceTitle} · ${serviceDetail}`} data-current={usingService || undefined} onClick={() => { setQuery(''); go(serviceRuntime) }}><MiloMark size={32} /></button></>}
+    {serviceShown && <>{availableLocal.length > 0 && <hr />}<button type="button" className="model-rail-button" data-nav="" data-runtime="" aria-pressed={!searching && view === serviceRuntime} aria-label={serviceTitle} title={`${serviceTitle} · ${serviceDetail}`} data-current={usingService || undefined} onClick={() => { setQuery(''); go(serviceRuntime) }}><MiloMark size={32} /></button></>}
   </nav>
 
   // 右边一列思考强度：跟着当前选中的模型走，只列它支持的档位；「默认」沿用 CLI 自己的设置。

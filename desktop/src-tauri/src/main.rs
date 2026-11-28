@@ -426,6 +426,8 @@ struct UpdateInfo {
     available: bool,
     version: Option<String>,
     notes: Option<String>,
+    /// 查询失败的原因（网络、更新信息缺失等）：照常返回当前版本，界面据此给出友好提示。
+    error: Option<String>,
 }
 
 fn updates_configured<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -446,20 +448,26 @@ async fn app_update_check(
 ) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
     if !updates.enabled {
-        return Ok(UpdateInfo { enabled: false, current, available: false, version: None, notes: None });
+        return Ok(UpdateInfo { enabled: false, current, available: false, version: None, notes: None, error: None });
     }
-    let update = app
-        .updater()
-        .map_err(|error| error.to_string())?
-        .check()
-        .await
-        .map_err(|error| error.to_string())?;
+    let checked = match app.updater() {
+        Ok(updater) => updater.check().await.map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    let update = match checked {
+        Ok(update) => update,
+        Err(error) => {
+            eprintln!("Milo: update check failed: {error}");
+            return Ok(UpdateInfo { enabled: true, current, available: false, version: None, notes: None, error: Some(error) });
+        }
+    };
     Ok(UpdateInfo {
         enabled: true,
         current,
         available: update.is_some(),
         version: update.as_ref().map(|update| update.version.clone()),
         notes: update.and_then(|update| update.body),
+        error: None,
     })
 }
 

@@ -82,7 +82,7 @@
 .progress-graph-todos li.is-completed::before { border-color: var(--milo-accent); background: var(--milo-accent); }
 
 /* 「结果」打开时，同一个浮层换成交付物清单：只放文件，不放交代（用户 11-20：结果不放这么重的信息）。 */
-.progress-graph-body > div.is-results { width: min(380px, 90vw); padding: 8px; }
+.progress-graph-body > div.is-results { width: min(380px, 90vw); max-height: min(560px, calc(100vh - 140px)); overflow-y: auto; overscroll-behavior: contain; padding: 8px; }
 .progress-graph-body > div.is-results .task-output { padding: 8px 10px; border-radius: var(--milo-r-sm); }
 .progress-graph-body > div.is-results .task-output:hover { background: var(--milo-fill-hover); }
 .progress-graph-body > div.is-results .task-expected-deliverables { display: none; }

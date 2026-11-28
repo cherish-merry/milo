@@ -8,18 +8,18 @@ import { openInBrowser as openURL } from '../externalLink'
 // 这里在等待付款期间定时刷新，到期时间变了就停。服务没有开启订阅时整块不显示。
 type Entry = { id: number; kind: 'purchase' | 'refund' | 'grant'; days: number; expires_after: string; note?: string; created: string }
 type Order = { id: string; plan: string; plan_name: string; days: number; amount: string; currency: string; status: 'pending' | 'paid' | 'refunded'; checkout_url?: string; created: string }
-export type Plan = { id: string; name: string; price: string; days: number }
+export type Plan = { id: string; name: string; price: string; days: number; once?: boolean }
 // 额度：5 小时窗口和每周窗口已用的百分比（不含金额），reset 是窗口清零的时间，窗口还没开始时为空。
 type QuotaWindow = { limited: boolean; percent: number; reset?: string }
 export type Quota = { limited: boolean; five_hour: QuotaWindow; weekly: QuotaWindow }
-export type Billing = { enabled: boolean; exempt?: boolean; active: boolean; plan?: string; expires?: string; currency: string; checkout: boolean; plans: Plan[]; entries: Entry[]; orders: Order[]; quota?: Quota }
+export type Billing = { enabled: boolean; exempt?: boolean; active: boolean; plan?: string; expires?: string; currency: string; checkout: boolean; plans: Plan[]; entries: Entry[]; orders: Order[]; quota?: Quota; renewal?: 'active' | 'canceling' | 'past_due'; manage_url?: string }
 type BillingView = { configured: boolean; billing?: Billing }
 
 const POLL_MS = 5000, POLL_LIMIT_MS = 15 * 60 * 1000
 
 export function BillingPanel({ zh }: { zh: boolean }) {
   const [view, setView] = useState<BillingView>(), [error, setError] = useState('')
-  const [picked, setPicked] = useState(''), [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState('')
   const [waiting, setWaiting] = useState<{ url: string; since: number; expires: string }>()
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -61,18 +61,20 @@ export function BillingPanel({ zh }: { zh: boolean }) {
   const date = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', { year: 'numeric', month: 'long', day: 'numeric' })
   const time = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   const plans = billing.plans || []
-  const plan = plans.find(p => p.id === picked) || plans.find(p => p.id === billing.plan) || plans[0]
   const current = plans.find(p => p.id === billing.plan)
   const expired = !billing.active && !!billing.expires
   const status = billing.exempt ? (zh ? '免订阅' : 'No subscription needed') : billing.active ? (zh ? '已订阅' : 'Subscribed') : expired ? (zh ? '已到期' : 'Expired') : (zh ? '未订阅' : 'Not subscribed')
   const detail = billing.exempt ? (zh ? '这个账号不需要订阅就能用 Milo Cloud' : 'This account can use Milo Cloud without a subscription')
+    : billing.active && billing.renewal === 'active' ? (zh ? `${current ? `${current.name} · ` : ''}${date.format(new Date(billing.expires!))} 自动续费` : `${current ? `${current.name} · ` : ''}renews ${date.format(new Date(billing.expires!))}`)
+    : billing.active && billing.renewal === 'canceling' ? (zh ? `已取消自动续费，用到 ${date.format(new Date(billing.expires!))}` : `Auto-renewal canceled; available until ${date.format(new Date(billing.expires!))}`)
+    : billing.renewal === 'past_due' ? (zh ? '续费扣款没有成功，请在「管理订阅」里更新付款方式' : 'The renewal payment failed. Update your payment method in Manage subscription')
     : billing.active ? (zh ? `${current ? `${current.name} · ` : ''}${date.format(new Date(billing.expires!))} 到期` : `${current ? `${current.name} · ` : ''}ends ${date.format(new Date(billing.expires!))}`)
     : expired ? (zh ? `已于 ${date.format(new Date(billing.expires!))} 到期，续订后即可继续使用` : `Ended ${date.format(new Date(billing.expires!))}. Renew to keep using Milo Cloud`)
     : (zh ? '订阅后即可使用 Milo Cloud 的模型，订阅期内不按 token 计费' : 'Subscribe to use Milo Cloud models, with no per-token charges')
 
-  async function subscribe() {
-    if (!plan) return
-    setBusy(true); setError('')
+  async function subscribe(plan: Plan) {
+    if (busy) return
+    setBusy(plan.id); setError('')
     try {
       const order = await request<{ checkout_url: string }>('/api/inference/billing/subscribe', { method: 'POST', body: JSON.stringify({ plan: plan.id }) })
       openURL(order.checkout_url)
@@ -80,13 +82,28 @@ export function BillingPanel({ zh }: { zh: boolean }) {
     } catch (e) {
       setError((e as Error).message)
     } finally {
-      setBusy(false)
+      setBusy('')
     }
   }
 
   const kindLabel = (kind: Entry['kind']) => ({ purchase: zh ? '订阅' : 'Purchase', refund: zh ? '退款' : 'Refund', grant: zh ? '开通' : 'Granted' })[kind] ?? kind
   const days = (n: number) => zh ? `${n > 0 ? '+' : ''}${n} 天` : `${n > 0 ? '+' : ''}${n} days`
-  const action = billing.active ? (zh ? '续订' : 'Renew') : (zh ? '订阅' : 'Subscribe')
+  // 自动续费中（含扣款失败、Waffo 还在重试）：不再显示订阅按钮，避免多出一份每月扣款
+  const renewing = billing.renewal === 'active' || billing.renewal === 'past_due'
+  // 每个套餐一张卡片：自动续费的叫「订阅」，单次的叫「购买 N 天」，不随当前状态改名，免得用户猜意思
+  const option = (p: Plan) => {
+    const label = p.once ? (zh ? `购买 ${p.days} 天` : `Buy ${p.days} days`) : (zh ? '订阅' : 'Subscribe')
+    const note = p.once
+      ? (zh ? `付一次用 ${p.days} 天，不会自动扣款；到期前再买，天数接着往后加。支持支付宝、微信支付和银行卡。` : `Pay once for ${p.days} days with no automatic charges; buy again before it ends to add more days. Alipay, WeChat Pay and cards accepted.`)
+      : (zh ? '每期开始时自动扣款，可随时在「管理订阅」里取消，取消后用到本期结束。支持银行卡、Apple Pay 和 Google Pay。' : 'Charged automatically each period; cancel anytime in Manage subscription and keep access until the period ends. Cards, Apple Pay and Google Pay accepted.')
+    const loading = busy === p.id
+    return <div key={p.id} className="billing-option">
+      <div className="billing-option-head"><b>{p.name}</b><span className="billing-option-tag">{p.once ? (zh ? '不自动续费' : 'No auto-renewal') : (zh ? '按月自动续费' : 'Renews monthly')}</span></div>
+      <p className="billing-option-price"><b>{money(p.price)}</b><span> / {zh ? `${p.days} 天` : `${p.days} days`}</span></p>
+      <p className="billing-note">{note}</p>
+      <button type="button" className="billing-pay" disabled={!!busy} aria-busy={loading} onClick={() => void subscribe(p)}>{loading ? <LoaderCircle size={14} className="usage-spin" aria-hidden="true"/> : null}{loading ? (zh ? '正在下单…' : 'Creating order…') : `${label} ${money(p.price)}`}</button>
+    </div>
+  }
 
   const quotaRow = (label: string, w: QuotaWindow) => {
     const percent = Math.max(0, Math.min(100, w.percent))
@@ -118,13 +135,12 @@ export function BillingPanel({ zh }: { zh: boolean }) {
         <div><span>{zh ? 'Milo Cloud 订阅' : 'Milo Cloud subscription'}</span><b className={expired ? 'billing-negative' : undefined}>{status}</b>
           <small>{detail}</small></div>
       </div>
-      {billing.checkout && !billing.exempt && plans.length > 0 && <div className="billing-topup">
-        <div className="billing-presets" role="radiogroup" aria-label={zh ? '订阅套餐' : 'Plan'}>
-          {plans.map(p => <button key={p.id} type="button" role="radio" aria-checked={plan?.id === p.id} onClick={() => setPicked(p.id)}>{p.name} · {money(p.price)} / {zh ? `${p.days} 天` : `${p.days} days`}</button>)}
-        </div>
-        <button type="button" className="billing-pay" disabled={!plan || busy} onClick={() => void subscribe()}>{busy ? <LoaderCircle size={14} className="usage-spin" aria-hidden="true"/> : null}{busy ? (zh ? '正在下单…' : 'Creating order…') : plan ? `${action} ${money(plan.price)}` : action}</button>
+      {billing.manage_url && !billing.exempt && <div className="billing-topup">
+        <span className="billing-note">{zh ? '取消或恢复续费、更换付款方式、下载发票，都在 Waffo 顾客中心里操作，用付款时的邮箱登录。' : 'Cancel or resume renewal, change your payment method and download invoices in the Waffo customer portal. Sign in with the email you paid with.'}</span>
+        <button type="button" className="billing-manage" onClick={() => openURL(billing.manage_url!)}>{zh ? '管理订阅' : 'Manage subscription'}<ExternalLink size={13} aria-hidden="true"/></button>
       </div>}
-      {billing.checkout && !billing.exempt && <p className="billing-note">{zh ? '在浏览器的 Waffo 收银台付款，支持银行卡和电子钱包，税费按所在地另计。不会自动续费，到期前续订会接在原到期时间之后。' : 'Pay in the Waffo checkout in your browser; taxes are added by location. It does not renew automatically; renewing early extends from the current end date.'}</p>}
+      {billing.checkout && !billing.exempt && !renewing && plans.length > 0 && <div className="billing-options">{plans.map(option)}</div>}
+      {billing.checkout && !billing.exempt && !renewing && <p className="billing-note">{zh ? '在浏览器的 Waffo 收银台付款，税费按所在地另计。' : 'You pay in the Waffo checkout in your browser; taxes are added by location.'}</p>}
       {!billing.checkout && !billing.exempt && !billing.active && <p className="billing-note">{zh ? 'Milo Cloud 暂未开放在线订阅，请稍后再试。' : 'Online subscription is not open yet. Please check back later.'}</p>}
       {waiting && <p className="billing-waiting" role="status"><LoaderCircle size={14} className="usage-spin" aria-hidden="true"/>{zh ? '已在浏览器打开收银台，付款完成后订阅状态会自动更新。' : 'Checkout opened in your browser. Your subscription updates once payment completes.'} <a href={waiting.url} onClick={event => { event.preventDefault(); openURL(waiting.url) }}>{zh ? '没有打开？再次打开' : 'Not opened? Open again'}<ExternalLink size={13} aria-hidden="true"/></a></p>}
       {error && <p className="billing-error" role="alert">{error}</p>}

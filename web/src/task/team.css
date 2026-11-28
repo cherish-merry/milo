@@ -133,7 +133,7 @@ button.team-result-chip { border: 0; font: inherit; font-size: var(--milo-fs-xs)
 button.team-result-chip:hover, button.team-result-chip[aria-expanded=true] { background: var(--milo-success); color: #fff; }
 button.team-task-card-open { padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
 button.team-task-card-open:hover { text-decoration: underline; text-underline-offset: 2px; }
-.team-task-card-results { position: absolute; left: 0; right: 0; top: calc(100% + var(--milo-space-2)); z-index: 20; padding: var(--milo-space-2); border: 1px solid var(--milo-line); border-radius: var(--milo-r-md); background: var(--milo-raised); box-shadow: var(--milo-shadow-overlay); animation: team-pop 220ms cubic-bezier(0.16, 1, 0.3, 1); transform-origin: top left; }
+.team-task-card-results { max-height: min(480px, 60vh); overflow-y: auto; overscroll-behavior: contain; position: absolute; left: 0; right: 0; top: calc(100% + var(--milo-space-2)); z-index: 20; padding: var(--milo-space-2); border: 1px solid var(--milo-line); border-radius: var(--milo-r-md); background: var(--milo-raised); box-shadow: var(--milo-shadow-overlay); animation: team-pop 220ms cubic-bezier(0.16, 1, 0.3, 1); transform-origin: top left; }
 .team-task-card-results .task-output { padding: var(--milo-space-2) var(--milo-space-3); border-radius: var(--milo-r-sm); }
 .team-task-card-results .task-output:hover { background: var(--milo-fill-hover); }
 .team-task-card-results .task-expected-deliverables { display: none; }

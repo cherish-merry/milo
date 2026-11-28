@@ -49,7 +49,7 @@ make mac-dmg
 | `MILO_NOTARY_PROFILE` | `notarytool` 钥匙串配置名，设置后提交公证并装订 |
 | `MILO_OUT_DIR` | 输出目录，默认 `build/` |
 | `MILO_MILOHUB_URL` | 内置 MiloHub 地址。设置后用户不用配置就能安装 MiloHub 上的技能；不设置时需先在“设置 → 通用 → MiloHub”里填写 |
-| `MILO_SERVER_URL` | 内置的推理服务入口（调度服务）。客户端只连它，界面不显示也不能改；不登录也能使用 Milo 的本机功能，连接推理服务时怎么认证（Google 登录 / 管理员分配的令牌）由服务端决定。见 [远程推理 · 登录](remote-inference.md#登录-milo) |
+| `MILO_SERVER_URL` | 内置的推理服务入口（调度服务），不设时默认官方 Milo Cloud `https://service.amilo.top`。客户端只连它，界面不显示也不能改；不登录也能使用 Milo 的本机功能，连接推理服务时怎么认证（Google 登录 / 管理员分配的令牌）由服务端决定。见 [远程推理 · 登录](remote-inference.md#登录-milo) |
 
 飞书应用的 App ID / App Secret 是用户自己的本地数据：在「连接器 → 飞书」里复用本机 lark-cli 已注册的应用或扫码注册一个，只保存在本机 lark-cli 配置里，不打进安装包。
 

@@ -16,14 +16,18 @@ import (
 	"github.com/milo-dev/milo/internal/runner"
 )
 
-// builtinServerURL 是打包时内置的推理服务入口（调度服务）地址，由打包脚本通过 -ldflags -X 注入（MILO_SERVER_URL）。
+// defaultServerURL 是官方 Milo Cloud 的入口：打包时没有指定 MILO_SERVER_URL，就连这里。
+const defaultServerURL = "https://service.amilo.top"
+
+// builtinServerURL 是内置的推理服务入口（调度服务）地址：默认是官方 Milo Cloud；打包脚本设了 MILO_SERVER_URL 时
+// 通过 -ldflags -X 换成那个地址（比如本机测试服务 http://127.0.0.1:8800），设成空（-X …builtinServerURL=）则不带 Milo Cloud。
 // 客户端只连这一个入口：界面不显示、也不让用户填写地址；登录、模型目录、订阅、技能同步地址都向它要。
-// 本机开发时可以用环境变量 MILO_SERVER_URL 覆盖（见 serviceURL）。
+// 本机开发时可以用环境变量 MILO_SERVER_URL 临时覆盖（见 serviceURL）。
 //
 // 不登录也能使用 Milo 的本机功能；只有连接推理服务时才要认证。用什么方式认证（Google 登录 / 微信登录 / 访问令牌）
 // 由推理服务决定：连接前读它的 /api/auth/methods，客户端照着显示，本机不决定要不要登录。
 // 这里的「账号」就是推理服务的 Google 或微信登录：登录换来的令牌保存在推理服务设置里，退出登录就是断开推理服务。
-var builtinServerURL string
+var builtinServerURL = defaultServerURL
 
 const (
 	accountPrefix        = "/api/account"
@@ -33,7 +37,7 @@ const (
 	accountCheckInterval = 5 * time.Minute
 )
 
-// errNoService：这个版本没有内置推理服务入口（开发构建没设 MILO_SERVER_URL）。
+// errNoService：这个版本没有内置推理服务入口（打包时把 MILO_SERVER_URL 显式设成了空）。
 var errNoService = errors.New("这个版本的 Milo 没有配置 Milo Cloud，只能使用本机运行时")
 
 // ActivateWindowLine 是登录完成后后端写给桌面外壳的一行：外壳读到后把 Milo 窗口切到前台。

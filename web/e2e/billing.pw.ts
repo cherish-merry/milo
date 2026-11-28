@@ -1,23 +1,23 @@
 import { expect, test, type Page } from '@playwright/test'
 
-// 设置 → 用量顶部的余额与充值：推理服务开启计费时显示余额、充值金额和最近流水；
-// 点充值由本机后端下单，拿到收银台链接后打开，等待付款期间刷新余额，到账后提示消失。
+// 设置 → 订阅与用量顶部：两张套餐卡片（月度订阅 / 单次购买）各自有价格、说明和按钮；
+// 点哪张就按哪个套餐下单并打开收银台；按月续费中时不再显示套餐，只留「管理订阅」。
 const shots = process.env.BILLING_SHOTS || ''
 const zero = { turns: 0, requests: 0, input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, cost: 0 }
 const usage = { user: 'alice', from: '2026-11-18', to: '2026-11-24', timezone: 'UTC', currency: 'USD', priced: true, total: zero, days: Array.from({ length: 7 }, (_, i) => ({ date: `2026-11-${18 + i}`, ...zero })), models: [] }
+const plans = [{ id: 'monthly', name: '月度订阅', price: '9.90', days: 30 }, { id: 'once30', name: '单次购买', price: '9.90', days: 30, once: true }]
+type State = 'none' | 'canceling' | 'active'
 
-function billing(balance: number, entries = true) {
+function billing(state: State) {
+  const paid = state !== 'none'
   return {
-    enabled: true, currency: 'USD', balance: (balance / 1e6).toFixed(2), balance_micros: balance, topup: true, presets: ['10', '20', '50', '100'], min_topup: '5', max_topup: '1000',
-    entries: entries ? [
-      { id: 3, kind: 'usage', micros: -1590, balance_after_micros: balance, note: 'gpt-6-astra · 输入 280 · 输出 50', created: '2026-11-24T08:30:00Z' },
-      { id: 2, kind: 'topup', micros: 20_000_000, balance_after_micros: balance + 1590, note: '充值 20.00 USD', created: '2026-11-24T08:00:00Z' },
-    ] : [],
-    orders: [],
+    enabled: true, active: paid, plan: paid ? 'monthly' : undefined, expires: paid ? '2026-12-28T00:00:00Z' : undefined, currency: 'USD', checkout: true, plans,
+    renewal: state === 'none' ? undefined : state, manage_url: paid ? 'https://pancake.waffo.ai/consumer/portal/login' : undefined,
+    entries: paid ? [{ id: 1, kind: 'purchase', days: 30, expires_after: '2026-12-28T00:00:00Z', note: '月度订阅', created: '2026-11-28T08:00:00Z' }] : [], orders: [],
   }
 }
 
-async function open(page: Page, width: number, state: { balance: number }) {
+async function open(page: Page, width: number, state: State) {
   const posted: string[] = []
   await page.setViewportSize({ width, height: 900 })
   await page.addInitScript(() => { localStorage.setItem('milo.locale', 'zh-CN'); window.open = () => null })
@@ -25,10 +25,10 @@ async function open(page: Page, width: number, state: { balance: number }) {
     const url = new URL(route.request().url())
     if (url.pathname === '/api/settings/onboarding') return route.fulfill({ json: { completed_at: '2026-11-20T00:00:00Z', runtime: 'claude-code' } })
     if (url.pathname === '/api/inference/usage') return route.fulfill({ json: { configured: true, account: 'alice@example.com', usage } })
-    if (url.pathname === '/api/inference/billing') return route.fulfill({ json: { configured: true, billing: billing(state.balance, state.balance > 0) } })
-    if (url.pathname === '/api/inference/billing/topup') {
+    if (url.pathname === '/api/inference/billing') return route.fulfill({ json: { configured: true, billing: billing(state) } })
+    if (url.pathname === '/api/inference/billing/subscribe') {
       posted.push(route.request().postData() || '')
-      return route.fulfill({ json: { order_id: 'topup_1', checkout_url: 'https://pancake.waffo.ai/store/milo/checkout/cs_1', amount: '50.00', currency: 'USD' } })
+      return route.fulfill({ json: { order_id: 'ord_1', checkout_url: 'https://pancake.waffo.ai/store/milo/checkout/cs_1' } })
     }
     if (url.pathname === '/api/inference') return route.fulfill({ json: { url: '', has_token: false, managed: false } })
     if (url.pathname === '/api/inference/models') return route.fulfill({ json: { configured: false, models: [] } })
@@ -40,28 +40,39 @@ async function open(page: Page, width: number, state: { balance: number }) {
   await page.goto('/')
   if (width < 800) await page.getByRole('button', { name: '展开或收起导航', exact: true }).click()
   await page.getByRole('button', { name: '设置', exact: true }).click()
-  await page.getByRole('button', { name: '用量', exact: true }).click()
+  await page.getByRole('button', { name: /用量/ }).first().click()
+  await expect(page.locator('.billing-panel')).toBeVisible()
   return posted
 }
 
 for (const width of [1280, 390]) {
-  test(`余额为零时提示充值，充值后到账 ${width}`, async ({ page }) => {
-    const state = { balance: 0 }
-    const posted = await open(page, width, state)
+  test(`未订阅：两张套餐卡片各自下单 ${width}`, async ({ page }) => {
+    const posted = await open(page, width, 'none')
     const panel = page.locator('.billing-panel')
-    await expect(panel.getByText('余额不足，Milo Cloud 已暂停')).toBeVisible()
-    await expect(panel.locator('.billing-balance b')).toHaveText('US$0.00')
-    if (shots) await page.screenshot({ path: `${shots}/billing-empty-${width}.png`, fullPage: true })
-    await panel.getByRole('radio', { name: 'US$50.00' }).click()
-    await panel.getByRole('button', { name: '充值 US$50.00' }).click()
-    await expect(panel.getByRole('status')).toContainText('已在浏览器打开收银台')
-    expect(JSON.parse(posted[0])).toEqual({ amount: '50' })
-    // Waffo 回调到账后，轮询读到更高的余额，等待提示消失。
-    state.balance = 48_498_410
-    await expect(panel.locator('.billing-balance b')).toHaveText('US$48.50', { timeout: 15000 })
-    await expect(panel.getByRole('status')).toHaveCount(0)
-    await expect(panel.getByRole('row', { name: /充值 20.00 USD/ })).toContainText('+US$20.00')
-    await expect(panel.getByRole('row', { name: /gpt-6-astra/ })).toContainText('-US$0.0016')
-    if (shots) await page.screenshot({ path: `${shots}/billing-funded-${width}.png`, fullPage: true })
+    await expect(panel.locator('.billing-option')).toHaveCount(2)
+    await expect(panel.getByText('重新开启订阅')).toHaveCount(0)
+    if (shots) await panel.screenshot({ path: `${shots}/billing-none-${width}.png` })
+    await panel.getByRole('button', { name: '购买 30 天 US$9.90' }).click()
+    await expect.poll(() => posted.length).toBe(1)
+    expect(JSON.parse(posted[0])).toEqual({ plan: 'once30' })
   })
 }
+
+test('已取消续费：仍可选两种套餐，不出现「重新开启订阅」', async ({ page }) => {
+  const posted = await open(page, 1280, 'canceling')
+  const panel = page.locator('.billing-panel')
+  await expect(panel.locator('.billing-option')).toHaveCount(2)
+  await expect(panel.getByText('重新开启订阅')).toHaveCount(0)
+  if (shots) await panel.screenshot({ path: `${shots}/billing-canceling-1280.png` })
+  await panel.getByRole('button', { name: '订阅 US$9.90' }).click()
+  await expect.poll(() => posted.length).toBe(1)
+  expect(JSON.parse(posted[0])).toEqual({ plan: 'monthly' })
+})
+
+test('按月续费中：不显示套餐，只有管理订阅', async ({ page }) => {
+  await open(page, 1280, 'active')
+  const panel = page.locator('.billing-panel')
+  await expect(panel.locator('.billing-option')).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: /管理订阅/ })).toBeVisible()
+  if (shots) await panel.screenshot({ path: `${shots}/billing-active-1280.png` })
+})

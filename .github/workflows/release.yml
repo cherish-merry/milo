@@ -1,0 +1,184 @@
+name: Release
+
+# 推送 v* tag（如 v0.2.1）时自动发版：mac 和 Windows 并行打包，生成全部更新文件，
+# 汇总检查齐全后建 Release、上传、最后才公开。任何一步失败，Release 都不会公开，
+# 不会出现「安装包有了、更新文件没传」导致客户端检查更新报错的半成品。
+#
+# 发版：改 desktop/src-tauri/tauri.conf.json 等处的版本号并提交，然后
+#   git tag -a v0.2.1 -m "这次更新的说明（会显示在客户端的「有新版本」里）"
+#   git push origin v0.2.1
+#
+# 仓库设置里一次性配好（Settings → Secrets and variables → Actions）：
+#   Secrets  TAURI_SIGNING_PRIVATE_KEY           更新签名私钥文件的全文
+#            TAURI_SIGNING_PRIVATE_KEY_PASSWORD  私钥密码
+#   Variables MILO_UPDATER_PUBKEY                更新签名公钥（.pub 文件全文）
+#             MILO_SERVER_URL（可选）            内置的 Milo Cloud 地址；不设时用代码里的默认 https://service.amilo.top
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MILO_SERVER_URL: ${{ vars.MILO_SERVER_URL }}
+  MILO_UPDATER_PUBKEY: ${{ vars.MILO_UPDATER_PUBKEY }}
+  MILO_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download
+  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+jobs:
+  prepare:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      notes: ${{ steps.meta.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches app version, settings present
+        id: meta
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
+          if [[ "$tag" != "v$version" ]]; then
+            echo "::error::tag $tag 和 tauri.conf.json 的版本 $version 不一致，先改版本号再打 tag"
+            exit 1
+          fi
+          for name in MILO_UPDATER_PUBKEY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::仓库设置里缺少 $name（见本文件开头的说明）"
+              exit 1
+            fi
+          done
+          git fetch --force origin "refs/tags/$tag:refs/tags/$tag"
+          notes="$(git for-each-ref "refs/tags/$tag" --format='%(contents)' | sed '/-----BEGIN PGP SIGNATURE-----/,$d')"
+          [[ -n "${notes//[[:space:]]/}" ]] || notes="Milo $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<MILO_NOTES_EOF"
+            echo "$notes"
+            echo "MILO_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  macos:
+    name: macOS (universal)
+    needs: prepare
+    runs-on: macos-latest
+    env:
+      MILO_RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Install dependencies
+        run: npm --prefix web ci && npm --prefix desktop ci
+      - name: Build dmg and update files
+        run: bash scripts/package-mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          if-no-files-found: error
+          path: |
+            build/Milo-*.dmg
+            build/update/*
+
+  windows:
+    name: Windows (${{ matrix.arch }})
+    needs: prepare
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        arch: [x64]
+    env:
+      MILO_RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          npm --prefix web ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci (web) failed" }
+          npm --prefix desktop ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci (desktop) failed" }
+      - name: Build installer and update files
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            build/update/*
+
+  publish:
+    name: Publish release
+    needs: [prepare, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Collect files and merge latest.json
+        shell: bash
+        run: |
+          mkdir -p out
+          find dist -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.tar.gz' -o -name '*.json' \) -exec cp {} out/ \;
+          # 缺任何平台、版本号不一致或签名为空都会失败，Release 不会公开
+          # latest.json 里每个下载地址指向的文件也要在这次上传里
+          node scripts/release/merge-latest.mjs out --expect darwin-aarch64,darwin-x86_64,windows-x86_64 --require-files
+          ls -la out
+      - name: Create release (draft first, public last)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --draft --verify-tag --title "Milo $VERSION" --notes "$NOTES"
+          fi
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
+          # 公开后从公网核对客户端会读的地址
+          sleep 5
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
+          for f in latest.json darwin-aarch64.json darwin-x86_64.json windows-x86_64.json; do
+            code="$(curl -sL -o /dev/null -w '%{http_code}' "$base/$f")"
+            echo "$f -> $code"
+            [[ "$code" == 200 ]] || { echo "::error::$f 从公网下载失败（$code）"; exit 1; }
+          done

@@ -97,7 +97,28 @@
 .billing-custom input{width:168px;min-height:32px;padding:0 var(--milo-space-3);border:1px solid var(--milo-line);border-radius:var(--milo-r-sm);background:transparent;color:var(--milo-text);font-size:var(--milo-fs-sm)}
 .billing-custom input:focus-visible{outline:2px solid var(--milo-accent);outline-offset:1px}
 .billing-pay{display:inline-flex;align-items:center;gap:var(--milo-space-2);min-height:32px;padding:0 var(--milo-space-4);border:0;border-radius:var(--milo-r-sm);background:var(--milo-accent);color:var(--milo-on-accent,#fff);font-size:var(--milo-fs-sm);font-weight:500;cursor:pointer}
+.billing-pay{transition:background-color var(--milo-motion-fast) ease-out}
+.billing-pay:hover:not(:disabled){background:var(--milo-accent-hover,var(--milo-accent))}
+.billing-pay:active:not(:disabled){background:var(--milo-accent-press,var(--milo-accent-hover,var(--milo-accent)))}
+.billing-pay:focus-visible{outline:2px solid var(--milo-accent);outline-offset:2px}
 .billing-pay:disabled{opacity:.5;cursor:not-allowed}
+/* 套餐：每个一张卡片并排，各自写清价格、是否续费和付款方式，按钮在底部对齐、占满卡片宽度（加载时不跳宽） */
+.billing-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--milo-space-3)}
+.billing-option{display:flex;flex-direction:column;gap:var(--milo-space-2);padding:var(--milo-space-4);border:1px solid var(--milo-line);border-radius:var(--milo-r-md)}
+.billing-option-head{display:flex;align-items:center;justify-content:space-between;gap:var(--milo-space-2)}
+.billing-option-head b{font-size:var(--milo-fs-md);font-weight:600;color:var(--milo-text-strong)}
+.billing-option-tag{padding:0 var(--milo-space-2);border-radius:var(--milo-r-xs);background:var(--milo-fill-hover);font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-text-2);white-space:nowrap}
+.usage-stats .billing-option-price{margin:0;font-size:var(--milo-fs-sm);color:var(--milo-text-3);font-variant-numeric:tabular-nums}
+.billing-option-price b{font-size:var(--milo-fs-2xl);font-weight:600;line-height:1.2;color:var(--milo-text-strong)}
+.billing-option .billing-pay{justify-content:center;width:100%;margin-top:auto}
+.billing-option .billing-note{flex:1}
+@media (prefers-reduced-motion:reduce){.billing-pay{transition:none}}
+/* 管理订阅：次要操作，描边按钮；打开 Waffo 顾客中心取消或恢复续费 */
+.billing-manage{display:inline-flex;align-items:center;gap:var(--milo-space-2);min-height:32px;padding:0 var(--milo-space-4);border:1px solid var(--milo-line);border-radius:var(--milo-r-sm);background:transparent;color:var(--milo-text);font-size:var(--milo-fs-sm);font-weight:500;cursor:pointer;transition:background-color 150ms ease-out,border-color 150ms ease-out}
+.billing-manage:hover{background:var(--milo-fill-hover);border-color:var(--milo-line-strong,var(--milo-line))}
+.billing-manage:focus-visible{outline:2px solid var(--milo-accent);outline-offset:2px}
+.billing-manage:active{background:var(--milo-fill,var(--milo-fill-hover))}
+@media (prefers-reduced-motion:reduce){.billing-manage{transition:none}}
 .usage-stats .billing-note,.usage-stats .billing-waiting,.usage-stats .billing-error{margin:0;font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-text-3)}
 .usage-stats .billing-waiting{display:flex;flex-wrap:wrap;align-items:center;gap:var(--milo-space-2);color:var(--milo-text-2)}
 .billing-waiting a{display:inline-flex;align-items:center;gap:2px;color:var(--milo-accent)}

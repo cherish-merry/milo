@@ -6,10 +6,11 @@
 #   MILO_SIGN_IDENTITY   Developer ID 签名身份，缺省使用 ad-hoc 签名
 #   MILO_NOTARY_PROFILE  notarytool 钥匙串配置名，设置后提交公证并装订
 #   MILO_OUT_DIR         输出目录，默认 build/
-#   MILO_SERVER_URL      内置的推理服务入口，界面不显示也不能改；是否需要登录由服务端决定
+#   MILO_SERVER_URL      内置的推理服务入口，界面不显示也不能改；不设时默认官方 Milo Cloud（https://service.amilo.top）
 #   自动更新（三项都设置才启用，否则打出的包没有自动更新）：
-#   MILO_UPDATE_URL      更新文件的托管目录（https），客户端从 <目录>/darwin-<arch>.json 查询新版本，
-#                          把 build/update/ 下的文件原样上传到这个目录即可发布
+#   MILO_UPDATE_URL      更新文件的托管目录（https），客户端先读 <目录>/latest.json，读不到再读 <目录>/darwin-<arch>.json。
+#                          build/update/ 下的文件和 node scripts/release/merge-latest.mjs 合并出的 latest.json
+#                          都要上传；正常发版用 .github/workflows/release.yml，推 v* tag 自动完成
 #   MILO_UPDATER_PUBKEY  更新签名公钥（npx --prefix desktop tauri signer generate 生成的 .pub 内容）
 #   TAURI_SIGNING_PRIVATE_KEY(_PATH)  对应的私钥（内容或路径），有密码时再设 TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 #   MILO_RELEASE_NOTES   可选，更新说明，显示在客户端的“有新版本”提示里
@@ -84,7 +85,8 @@ if [[ -n "$update_url" || -n "${MILO_UPDATER_PUBKEY:-}" ]]; then
   fi
   tauri_config=(--config "$(UPDATE_URL="$update_url" node -e '
     console.log(JSON.stringify({ plugins: { updater: {
-      endpoints: [process.env.UPDATE_URL + "/{{target}}-{{arch}}.json"],
+      // 先读四个平台合一的 latest.json；读不到再读分平台文件（0.2.0 只认分平台文件，发版时两种都要传）。
+      endpoints: [process.env.UPDATE_URL + "/latest.json", process.env.UPDATE_URL + "/{{target}}-{{arch}}.json"],
       pubkey: process.env.MILO_UPDATER_PUBKEY,
       requireSignedVersion: true,
     } } }))')")
