@@ -124,8 +124,8 @@ Milo 把你已经在用的 Agent 放进同一个界面。把目标交给它：Ag
 
 到 [Releases](https://github.com/cherish-merry/milo/releases/latest) 下载：
 
-- **macOS 12+**（Apple 芯片和 Intel）：`Milo-<版本>.dmg`。安装包还没有公证，第一次打开时要在「系统设置 → 隐私与安全性」里点「仍要打开」，或者执行 `xattr -dr com.apple.quarantine /Applications/Milo.app`。
-- **Windows**（x64）：`Milo-<版本>-x64-setup.exe`。安装在当前用户下，SmartScreen 可能会让你确认一下。
+- **macOS 12+**（Apple 芯片和 Intel）：`Milo-<版本>-mac.dmg`。安装包还没有公证，第一次打开时要在「系统设置 → 隐私与安全性」里点「仍要打开」，或者执行 `xattr -dr com.apple.quarantine /Applications/Milo.app`。
+- **Windows**（x64）：`Milo-<版本>-windows-x64-setup.exe`。安装在当前用户下，SmartScreen 可能会让你确认一下。
 
 数据存在 `~/.milo`（Windows 是 `%USERPROFILE%\.milo`），任务数据可以在「设置 → 通用」里换个位置。
 

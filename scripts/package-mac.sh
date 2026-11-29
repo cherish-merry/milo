@@ -41,7 +41,7 @@ out_dir="${MILO_OUT_DIR:-$root/build}"
 stage="$out_dir/dmg-root"
 bundle="$root/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Milo.app"
 app="$stage/Milo.app"
-dmg="$out_dir/Milo-$version.dmg"
+dmg="$out_dir/Milo-$version-mac.dmg"
 
 if [[ "${SKIP_FRONTEND:-0}" != "1" ]]; then
   npm --prefix web run build
@@ -159,7 +159,7 @@ if [[ -n "$update_url" ]]; then
   # 旧版本的包不能被冒充成新版本推给用户。
   echo "==> 生成更新包"
   update_dir="$out_dir/update"
-  archive="Milo-$version-universal.app.tar.gz"
+  archive="Milo-$version-mac-update.app.tar.gz"
   rm -rf "$update_dir" && mkdir -p "$update_dir"
   COPYFILE_DISABLE=1 tar -czf "$update_dir/$archive" -C "$stage" Milo.app
   (cd desktop && npx tauri signer sign --app-version "$version" "$update_dir/$archive")

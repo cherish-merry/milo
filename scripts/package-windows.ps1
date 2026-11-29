@@ -124,7 +124,7 @@ try {
     $bundle = Join-Path $root "desktop/src-tauri/target/$triple/release/bundle/nsis"
     $installer = Get-ChildItem $bundle -Filter "*-setup.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $installer) { throw "没有找到 NSIS 安装包：$bundle" }
-    $target = Join-Path $outDir "Milo-$version-$Arch-setup.exe"
+    $target = Join-Path $outDir "Milo-$version-windows-$Arch-setup.exe"
     Copy-Item $installer.FullName $target -Force
 
     if ($updateUrl) {
@@ -132,7 +132,7 @@ try {
         Write-Host "==> 生成更新包"
         $updateDir = Join-Path $outDir "update"
         New-Item -ItemType Directory -Force $updateDir | Out-Null
-        $archive = "Milo-$version-$Arch-setup.exe"
+        $archive = "Milo-$version-windows-$Arch-setup.exe"
         Copy-Item $target (Join-Path $updateDir $archive) -Force
         Push-Location desktop
         try {
@@ -157,7 +157,7 @@ try {
     @"
 Milo 本地测试客户端 $version ($revision)
 
-1. 双击 Milo-$version-$Arch-setup.exe 安装（装在当前用户下，不需要管理员权限，一路“下一步”即可，
+1. 双击 Milo-$version-windows-$Arch-setup.exe 安装（装在当前用户下，不需要管理员权限，一路“下一步”即可，
    装完自动打开 Milo，开始菜单和桌面都有快捷方式）。
    若弹出蓝色的“Windows 已保护你的电脑”：点左侧小字“更多信息”，再点出现的“仍要运行”。只需一次。
    若浏览器提示“不常下载”：在下载列表里点“…”→“保留”→“仍然保留”。

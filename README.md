@@ -124,8 +124,8 @@ The app is free. With your own agents, you use your own subscriptions.
 
 Download from [Releases](https://github.com/cherish-merry/milo/releases/latest):
 
-- **macOS 12+**, Apple silicon and Intel: `Milo-<version>.dmg`. The build is not notarized yet; on first launch, allow it in System Settings → Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Milo.app`.
-- **Windows** (x64): `Milo-<version>-x64-setup.exe`. Installs for the current user; SmartScreen may ask you to confirm.
+- **macOS 12+**, Apple silicon and Intel: `Milo-<version>-mac.dmg`. The build is not notarized yet; on first launch, allow it in System Settings → Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Milo.app`.
+- **Windows** (x64): `Milo-<version>-windows-x64-setup.exe`. Installs for the current user; SmartScreen may ask you to confirm.
 
 Your data lives in `~/.milo` (`%USERPROFILE%\.milo` on Windows). You can move task data in Settings → General.
 
