@@ -77,11 +77,11 @@ type askToolServer struct {
 	ask      ProviderQuestionHandler
 	progress ProgressHandler
 	extra    []MiloTool
-	ctx     context.Context
-	cancel  context.CancelFunc
-	server  *http.Server
-	seq     atomic.Int64
-	once    sync.Once
+	ctx      context.Context
+	cancel   context.CancelFunc
+	server   *http.Server
+	seq      atomic.Int64
+	once     sync.Once
 }
 
 // startAskToolServer 开启这一轮的 AskUser 服务；ctx 结束或调用 Close 时撤回所有未回答的提问。

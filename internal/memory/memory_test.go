@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-
 func run(t *testing.T, s *Store, visible Visible, name string, args any) (string, error) {
 	t.Helper()
 	raw, _ := json.Marshal(args)
