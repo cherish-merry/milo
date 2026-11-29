@@ -1,141 +1,179 @@
 <p align="center">
-  <img src="web/public/favicon.svg" width="88" height="88" alt="Milo logo" />
+  <a href="https://service.amilo.top"><img src="web/public/favicon.svg" width="80" height="80" alt="Milo 标志" /></a>
 </p>
 
 <h1 align="center">Milo</h1>
 
-<p align="center"><b>不是回答完，是交付完。</b><br/>开源的 AI 工作伙伴：按你能验收的成果做计划，逐个交付，再把做成的方法沉淀成可复用的 Flow。</p>
+<p align="center"><b>把你的 AI Agent 收进一个工作台。</b><br/>定目标，看进展，验成果。</p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" /></a>
-  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange.svg" />
+  <a href="https://github.com/cherish-merry/milo/releases/latest"><strong>下载</strong></a> ·
+  <a href="https://service.amilo.top">官网</a> ·
   <a href="README.md">English</a>
 </p>
 
----
+<p align="center">
+  <a href="https://github.com/cherish-merry/milo/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/cherish-merry/milo?color=5b4ff5" /></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-5b4ff5" /></a>
+  <img alt="支持 macOS 和 Windows" src="https://img.shields.io/badge/macOS%20%7C%20Windows-5b4ff5" />
+</p>
 
-大多数 AI 工具以对话为中心，一轮回复结束就算完成。Milo 以**成果**为中心：你描述目标，Agent 先提出一份由成果组成的计划，每个成果都是你自己就能验收的东西；你确认后，Milo 按顺序逐个执行。每个成果的结果、文件和代码改动都挂在它下面，交付前还要过一遍交付检查。
+<p align="center">
+  <picture>
+    <source srcset=".github/readme/task-graph-dark.webp" media="(prefers-color-scheme: dark)" />
+    <img src=".github/readme/task-graph.webp" width="100%" alt="Milo 在做运营周报：进度图显示两项成果已完成，异常说明做到第 2 步" />
+  </picture>
+</p>
 
-Milo 运行在你自己的电脑上，驱动你已经在用的 Agent 命令行（Claude Code 或 Codex）。代码、文件和凭据都留在本地。
+Milo 把你已经在用的 Agent 放进同一个界面。把目标交给它：Agent 先列出你会拿到的几样成果，然后直接开工；你看进度图，不用盯着满屏日志。需要你拍板时，它在对话里问你；做完了，文件都放在一处，点开就能看。
 
-## 特性
+支持 **Claude Code**、**Codex**、**DeepSeek Harness**、**Grok Build**，都用你自己的账号；一个都不想装的话，用 **Milo Cloud** 也行。
 
-- **成果驱动的任务**：Agent 按成果做计划，每个成果写明预期结果和验收标准，不看代码也能判断是否完成。你确认计划之前，什么都不会开始执行。
-- **逐个成果执行**：Milo 在同一个 Agent 会话里按依赖顺序调度成果。执行中可以继续发消息，消息会排队处理。
-- **结果可核对**：每个成果只说三件事：你得到了什么、需要你做什么、有什么限制。技术细节、交付物和 Milo 观察到的 git 改动默认折叠在下面。
-- **交付检查**：单测、评审、合并、自测等作为检查项跟踪，需要你授权或确认的检查会停下来等你。
-- **可复用的 Flow**：把已交付的任务保存为 Flow（环节 + 连线），下次同类需求直接引用。Flow 只是推荐做法，不授予任何权限。
-- **MiloHub**：可选的自部署服务，用来在团队内分享 Flow 和技能。
-- **飞书连接器**：用你自己的飞书账号连接一次，所有任务都能通过飞书官方命令行 `lark-cli` 以你的身份操作飞书；缺权限时对话里会出现授权卡片。
-- **自动化**：按计划定时运行任务，支持没事不打扰、前置检查和 Webhook 通知。
-- **真实的权限审批**：每次审批只对应运行器实际发出的这一次工具请求，只能"仅允许这次"或"拒绝"，不会授予整个会话或长期权限。
-- **本地优先**：网页界面、Go 后端和 macOS 桌面客户端。本地接口只接受本机同源请求。
+## 你能得到什么
 
-## 快速开始
+<table>
+<tr>
+<td width="50%" valign="middle">
 
-需要 Go 1.26+、Node.js 24.15+（24.x）、`make`，以及已完成登录的 [Claude Code](https://code.claude.com/docs/en/setup)（`claude`）或 Codex CLI（`codex`）。
+### 进度，一眼看清
+
+每个任务是几样带验收标准的成果。进度图上看得到哪些做完了、哪个在做、卡在哪里。
+
+</td>
+<td width="50%">
+  <picture><source srcset=".github/readme/task-graph-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/task-graph.webp" alt="一个任务的五项成果进度图" width="100%" /></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 成果，直接打开
+
+做完的文件、报告和链接都放在一处，挂在产出它的那项成果下面，连同验证过什么一起给你。
+
+</td>
+<td width="50%">
+  <picture><source srcset=".github/readme/task-results-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/task-results.webp" alt="成果面板列出已交付的文件" width="100%" /></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Agent，随时换
+
+先用 Claude Code，下一步交给 Codex，再切回来。Milo 会把之前的对话转述过去，接手的 Agent 从上一个停下的地方继续。
+
+</td>
+<td width="50%">
+  <picture><source srcset=".github/readme/runtime-switch-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/runtime-switch.webp" alt="同一条对话里从 Claude Code 切到 Codex 再切回" width="100%" /></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 拉个群，当老板
+
+建几个角色拉进一个群，把目标交给群主。群主拆任务、派活，每份结果先替你验一轮再交给你。
+
+</td>
+<td width="50%">
+  <picture><source srcset=".github/readme/group-assign-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/group-assign.webp" alt="群主给规划师、资料员、工程师派活并验收结果" width="100%" /></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 由你说了算
+
+要执行命令时，授权请求写清楚具体做什么，等你点「允许这次」或「拒绝」，不会一次放开整个会话。
+
+</td>
+<td width="50%">
+  <picture><source srcset=".github/readme/task-approve-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/task-approve.webp" alt="输入框上方的授权请求，有允许这次和拒绝两个按钮" width="100%" /></picture>
+</td>
+</tr>
+</table>
+
+**还有这些：**
+
+- **自动化**：按计划定时跑任务，可以先检查再执行，没有新情况时不打扰你。
+- **飞书连接器**：连一次自己的飞书账号，任务就能通过官方 `lark-cli` 收发消息、处理云文档、表格和日程。
+- **技能与记忆**：直接用你给 Agent 装好的技能；记住你的偏好和纠正，下个任务照着做。
+- **文件留在本机**：代码和文件始终在你电脑上的工作目录里，用 Milo Cloud 时也一样。
+- **自动更新**，浅色和深色主题，中文和英文界面。
+
+## 支持的 Agent
+
+<p>
+  <a href="https://code.claude.com/docs/en/setup"><kbd>Claude Code</kbd></a> &nbsp;
+  <a href="https://github.com/openai/codex"><kbd>Codex</kbd></a> &nbsp;
+  <a href="https://deepseek-harness.github.io/deepseek-harness/"><kbd>DeepSeek Harness</kbd></a> &nbsp;
+  <a href="https://x.ai/cli"><kbd>Grok Build</kbd></a> &nbsp;
+  <a href="https://service.amilo.top/#pricing"><kbd><img src="web/public/favicon.svg" width="14" valign="middle" alt="" /> Milo Cloud</kbd></a>
+</p>
+
+装好任意一个命令行工具并登录，Milo 就能找到它，不用另外配置。
+
+## 要花钱吗？
+
+客户端免费。用你自己的 Agent 时，花的是你自己的订阅额度。
+
+唯一收费的是可选的 [Milo Cloud](https://service.amilo.top/#pricing)：用 Google 登录就能用云端模型，不用管任何 API 密钥，每月 9.90 美元（也可以单次买 30 天）。不订阅也能用全部本机功能。
+
+## 安装
+
+到 [Releases](https://github.com/cherish-merry/milo/releases/latest) 下载：
+
+- **macOS 12+**（Apple 芯片和 Intel）：`Milo-<版本>.dmg`。安装包还没有公证，第一次打开时要在「系统设置 → 隐私与安全性」里点「仍要打开」，或者执行 `xattr -dr com.apple.quarantine /Applications/Milo.app`。
+- **Windows**（x64）：`Milo-<版本>-x64-setup.exe`。安装在当前用户下，SmartScreen 可能会让你确认一下。
+
+数据存在 `~/.milo`（Windows 是 `%USERPROFILE%\.milo`），任务数据可以在「设置 → 通用」里换个位置。
+
+## 从源码构建
+
+需要 Go 1.26+、Node.js 24.x、npm 和 `make`。
 
 ```bash
-git clone https://github.com/milo-dev/milo.git
+git clone https://github.com/cherish-merry/milo.git
 cd milo
 make build
 npm --prefix web ci
+make web-dev        # 后端监听 8766，界面在 http://localhost:1420
 ```
 
-启动后端：
+Windows 上不需要 `make`：运行 `powershell -ExecutionPolicy Bypass -File scripts/run-windows.ps1`，构建完成后打开 <http://127.0.0.1:8766>。
 
-```bash
-mkdir -p "$HOME/.local/share/milo"
-./milo serve -data "$HOME/.local/share/milo" -project . -port 8766
-```
+客户端默认连接 Milo Cloud（`https://service.amilo.top`）。要连自己部署的推理服务，构建时这样指定：`make build MILO_SERVER_URL=http://127.0.0.1:8800`。
 
-在另一个终端启动网页界面：
+<details>
+<summary><b>目录结构</b></summary>
 
-```bash
-npm --prefix web run dev
-```
+| 路径 | 内容 |
+| --- | --- |
+| `cmd/milo/` | 入口：`milo serve`（开发用）、`milo app`（桌面客户端的后端） |
+| `internal/server/` | 本机 HTTP 接口：任务、群聊、自动化、连接器、设置 |
+| `internal/task/` | 任务文档、成果、进度、产出和 git 变更记录 |
+| `internal/runner/` | Claude Code、Codex、DeepSeek、Grok 适配，权限和模型设置 |
+| `internal/remoteturn/`、`internal/toolbridge/`、`internal/executor/` | Milo Cloud 客户端：云端 Agent 的每一轮，以及工具调用回到本机工作目录 |
+| `internal/team/` | 角色和群聊 |
+| `internal/automation/` | 定时自动化 |
+| `internal/memory/`、`internal/skillsync/` | 长期记忆；可选的技能同步到 Milo Cloud |
+| `internal/prompt/` | 内置系统提示词 |
+| `web/` | React + TypeScript + Vite 界面 |
+| `desktop/` | Tauri 外壳，把 Go 后端作为 sidecar 启动 |
 
-打开 <http://localhost:1420>。端口冲突、自定义端口和第一个任务的完整流程见 [快速上手](docs/getting-started.md)。
+Milo Cloud 的服务端是单独的服务，不在本仓库。
 
-### Windows
-
-后端和网页界面可以直接在 Windows 上构建和运行。`make` 目标面向 Unix，Windows 上用 PowerShell 脚本：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/run-windows.ps1
-```
-
-脚本会把前端构建进内嵌资源、用 `-tags miloui` 编译出 `milo.exe`，并在
-<http://127.0.0.1:8766> 上提供界面。可以用 `-Port`、`-Data`（默认 `.milo-data`）和
-`-SkipWeb` 改端口、改数据目录，或复用已有的前端构建。需要 `go` 和 `npm` 在 `PATH` 里；
-Agent 执行的命令默认用本机的 POSIX shell（装了 Git Bash 时），没有则退回 `cmd.exe`，
-也可以用 `MILO_SHELL` 指定。用 npm 安装的 Claude Code、Codex 和 `lark-cli` 同样可用：
-Milo 会绕过它们的 `.cmd` 包装脚本，直接启动背后的程序。
-
-桌面安装包（Tauri + NSIS）在 Windows 上用 `scripts/package-windows.ps1` 打，没有 Windows
-机器时可以运行 GitHub 上的 **Desktop (Windows)** 工作流。详见 [Windows 客户端](docs/desktop-windows.md)。
-
-## 工作方式
-
-```
- 你 ── 目标 ──▶ Agent 提出成果计划 ──▶ 你确认
-                                         │
-              ┌──────────────────────────┘
-              ▼
-   Milo 调度成果 1 ──▶ 结果 · 交付物 · git 改动
-   Milo 调度成果 2 ──▶ ...
-              │
-              ▼
-   交付检查 ──▶ 全部交付 ──▶（可选）沉淀为 Flow
-```
-
-| 模块 | 路径 | 职责 |
-| --- | --- | --- |
-| 网页界面 | `web/` | React + TypeScript + Vite 的任务工作台 |
-| 本地服务 | `internal/server/` | 任务、Flow、自动化、连接器和设置的本地 HTTP 接口 |
-| 任务 | `internal/task/` | 任务文档、成果调度、交付检查、交付物、git 改动观察 |
-| Flow | `internal/flow/` | Flow 定义与本地 Flow 库 |
-| 运行器 | `internal/runner/` | Claude Code 与 Codex 适配、工具审批、模型设置 |
-| 自动化 | `internal/automation/` | 定时自动化 |
-| 命令行 | `cmd/milo/` | 开发用 `milo serve`，桌面客户端用 `milo app` |
-| MiloHub | `cmd/milohub/`、`internal/milohub/` | 可选的 Flow 与技能分享服务 |
-| 桌面客户端 | `desktop/` | Tauri 外壳，把 Go 后端作为 sidecar 启动 |
-
-完整设计见 [技术设计](docs/architecture.md)。
-
-## 路线图
-
-Milo 处于 **alpha** 阶段，接口和数据格式在版本之间可能变化。
-
-- [x] 成果驱动的任务：计划确认、逐成果调度
-- [x] Claude Code 与 Codex 运行器、工具审批、交付检查
-- [x] Flow 库、MiloHub、自动化、macOS 桌面客户端
-- [x] 飞书连接器
-- [ ] **远程模式**：云端推理 + 本地执行，本机不装 Agent 命令行也能用
-- [ ] 更丰富的模型选择，按任务统计 token 用量和费用
-- [ ] 更多连接器（项目管理、代码托管、设计工具等）
-- [ ] Windows 与 Linux 桌面客户端、自动更新
-- [ ] 全部文档提供英文版
-
-有想法？欢迎 [提交功能建议](https://github.com/milo-dev/milo/issues/new/choose)。
-
-## 文档
-
-- [快速上手](docs/getting-started.md)：构建、启动、第一个任务、安全边界
-- [技术设计](docs/architecture.md)：任务文档、调度、运行器、权限
-- [远程推理](docs/remote-inference.md)：Agent 在团队共用的推理服务器上运行，读写文件和执行命令在本机
-- [前端开发说明](web/README.md)：界面契约、本地 HTTP 接口、设计变量
-- [MiloHub](docs/milohub.md)：自部署的 Flow 与技能分享服务
-- [macOS 桌面客户端](docs/desktop-macos.md)：打包、签名、分发
+</details>
 
 ## 安全
 
-Milo 以启动后端的系统账号运行 Agent，工作目录**不是**沙箱，本地接口也不应暴露到网络上。报告安全漏洞请看 [SECURITY.md](SECURITY.md)。
+Agent 以启动 Milo 的用户身份运行，工作目录**不是**沙箱。本机接口只接受本机同源请求，不要把它暴露到网络上。发现安全漏洞请按 [SECURITY.md](SECURITY.md) 报告。
 
 ## 参与贡献
 
-欢迎贡献。提交 PR 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并遵守 [行为准则](CODE_OF_CONDUCT.md)。
+欢迎用中文或英文提 issue 和 pull request。小而聚焦的改动最容易合并；较大的功能请先开 issue 讨论。动手前请先读 [CONTRIBUTING.md](CONTRIBUTING.md)，并遵守 [行为准则](CODE_OF_CONDUCT.md)。
 
 ## 许可证
 
-Milo 以 [Apache License 2.0](LICENSE) 授权，第三方署名见 [NOTICE](NOTICE)。
+[Apache License 2.0](LICENSE)，第三方声明见 [NOTICE](NOTICE)。

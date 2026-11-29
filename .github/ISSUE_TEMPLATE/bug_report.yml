@@ -36,8 +36,9 @@ body:
     attributes:
       label: How do you run Milo?
       options:
-        - Web UI (milo serve + npm run dev)
         - macOS desktop client
+        - Windows desktop client
+        - Web UI (milo serve + npm run dev)
     validations:
       required: true
   - type: dropdown
@@ -45,8 +46,11 @@ body:
     attributes:
       label: Runner
       options:
+        - Milo Cloud
         - Claude Code
         - Codex
+        - DeepSeek Harness
+        - Grok Build
         - Not related to a runner
     validations:
       required: true

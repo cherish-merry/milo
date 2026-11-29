@@ -4,9 +4,9 @@ Thanks for your interest in Milo! This guide explains how to set up a developmen
 
 ## Ways to contribute
 
-- **Report a bug**: [open a bug report](https://github.com/milo-dev/milo/issues/new/choose) with steps to reproduce.
+- **Report a bug**: [open a bug report](https://github.com/cherish-merry/milo/issues/new/choose) with steps to reproduce.
 - **Suggest a feature**: open a feature request and describe the problem you want solved, not only the solution.
-- **Improve the docs**: fixes, clarifications, and English translations of the Chinese guides are very welcome.
+- **Improve the docs**: fixes, clarifications and translations are very welcome.
 - **Send code**: pick an issue labeled `good first issue` or `help wanted`, or open an issue first for larger changes so we can agree on the approach.
 
 Security issues must **not** be reported in public issues. See [SECURITY.md](SECURITY.md).
@@ -17,8 +17,8 @@ Requirements:
 
 - Go 1.26 or later, `make`
 - Node.js 24.15 or later (24.x), npm
-- An authenticated [Claude Code](https://code.claude.com/docs/en/setup) or Codex CLI, to run real tasks
-- Optional: Rust toolchain, only to build the macOS desktop client
+- To run real tasks: an authenticated agent CLI ([Claude Code](https://code.claude.com/docs/en/setup), Codex, DeepSeek Harness or Grok Build), or a Milo Cloud sign-in
+- Optional: Rust toolchain, only to build the desktop client
 
 ```bash
 make build                 # builds ./milo
@@ -27,24 +27,22 @@ npm --prefix web ci
 npm --prefix web run dev   # in another terminal, then open http://localhost:1420
 ```
 
-Use a separate `-data` directory for development so you don't mix it with your everyday data. See [Getting started](docs/getting-started.md) for ports and proxy settings.
+Use a separate `-data` directory for development so you don't mix it with your everyday data. If 8766 is taken, start the backend with another `-port` and run the UI with `MILO_API_TARGET=http://127.0.0.1:<port> npm --prefix web run dev -- --port <ui-port>`.
 
 ## Project layout
 
 | Path | What lives there |
 | --- | --- |
 | `cmd/milo/` | Milo entry point (`milo serve`, `milo app`) |
-| `cmd/milohub/` | MiloHub entry point |
-| `internal/server/` | Local HTTP API: tasks, Flows, automations, connectors, settings |
-| `internal/task/` | Outcome-driven tasks: task document, plan scheduling, checks, deliverables, git changes |
-| `internal/flow/` | Flow definition and the local Flow library (revisions, import and export) |
-| `internal/runner/` | Claude Code and Codex adapters, tool approvals, model settings |
+| `internal/server/` | Local HTTP API: tasks, groups, automations, connectors, settings |
+| `internal/task/` | Task document, outcomes, progress, deliverables, git changes |
+| `internal/runner/` | Claude Code, Codex, DeepSeek and Grok adapters, permissions, model settings |
+| `internal/remoteturn/`, `internal/toolbridge/`, `internal/executor/` | Milo Cloud client and tool calls back to the workspace |
+| `internal/team/` | Roles and group chats |
 | `internal/automation/` | Scheduled automations and cron parsing |
 | `internal/prompt/` | Built-in system prompts and user overrides |
-| `internal/milohub/` | MiloHub registry and HTTP server |
 | `web/` | Web UI (React, TypeScript, Vite) |
 | `desktop/` | Tauri desktop shell |
-| `docs/` | Architecture and user guides |
 
 ## Before you open a pull request
 
@@ -73,7 +71,7 @@ We use [Conventional Commits](https://www.conventionalcommits.org/):
 ```
 feat: show token usage per outcome
 fix: keep the composer draft when switching tasks
-docs: translate the architecture guide
+docs: explain how to package the Windows client
 ```
 
 Common types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`.
@@ -81,7 +79,7 @@ Common types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, 
 ## Pull request process
 
 1. Fork the repository and create a branch from `main`.
-2. Keep each pull request focused on one change. Update docs and `CHANGELOG.md` (under **Unreleased**) when behavior changes.
+2. Keep each pull request focused on one change. Update the README or docs when behavior changes.
 3. Fill in the pull request template, including how you verified the change.
 4. A maintainer will review your pull request. Please respond to feedback; we squash-merge once it is approved and CI passes.
 

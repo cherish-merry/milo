@@ -35,8 +35,6 @@ jobs:
         run: GOOS=windows go vet ./...
       - name: Build milo
         run: make build
-      - name: Build MiloHub
-        run: make milohub-build
 
   windows:
     name: Go (Windows)

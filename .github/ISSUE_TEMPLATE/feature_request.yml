@@ -30,7 +30,8 @@ body:
       label: Area
       options:
         - Tasks and outcomes
-        - Flows and MiloHub
+        - Group chat and roles
+        - Milo Cloud
         - Automations
         - Runners and models
         - Desktop client

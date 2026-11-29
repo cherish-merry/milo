@@ -14,5 +14,4 @@
 
 - [ ] The pull request focuses on one change
 - [ ] Docs updated if behavior changed
-- [ ] `CHANGELOG.md` updated under **Unreleased** if users will notice the change
 - [ ] UI changes use the `--milo-*` design tokens and respect `prefers-reduced-motion`
