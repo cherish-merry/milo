@@ -1,18 +1,23 @@
 package runner
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestWithinDirs(t *testing.T) {
-	dirs := []string{"/data/tasks/x/work"}
+	work := filepath.Join(t.TempDir(), "work")
+	dirs := []string{work}
+	outside := filepath.Join(t.TempDir(), "outside")
 	cases := []struct {
 		paths []string
 		want  bool
 	}{
-		{[]string{"/data/tasks/x/work/task.json"}, true},
-		{[]string{"/data/tasks/x/work/deliverables/a.md", "/data/tasks/x/work/b"}, true},
-		{[]string{"/data/tasks/x/work/../task.json"}, false},
-		{[]string{"/data/tasks/x/work/a", "/etc/hosts"}, false},
-		{[]string{"work/a"}, false},
+		{[]string{filepath.Join(work, "task.json")}, true},
+		{[]string{filepath.Join(work, "deliverables", "a.md"), filepath.Join(work, "b")}, true},
+		{[]string{filepath.Join(work, "..", "task.json")}, false},
+		{[]string{filepath.Join(work, "a"), outside}, false},
+		{[]string{filepath.Join("work", "a")}, false},
 		{nil, false},
 	}
 	for _, c := range cases {
@@ -20,7 +25,7 @@ func TestWithinDirs(t *testing.T) {
 			t.Errorf("withinDirs(%v) = %v, want %v", c.paths, got, c.want)
 		}
 	}
-	if withinDirs([]string{"/data/tasks/x/work/a"}, nil) {
+	if withinDirs([]string{filepath.Join(work, "a")}, nil) {
 		t.Error("no task dirs should allow nothing")
 	}
 }

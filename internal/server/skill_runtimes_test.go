@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -20,13 +21,22 @@ func writeTestSkill(t *testing.T, dir string) {
 func TestSkillRuntimesAndShare(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		// Windows 上用户目录读的是 USERPROFILE，不认 HOME。
+		t.Setenv("USERPROFILE", home)
+	}
 	s := &Service{DataDir: t.TempDir()}
 	writeTestSkill(t, filepath.Join(home, ".claude", "skills", "only-claude"))
 	writeTestSkill(t, filepath.Join(home, ".dsh", "skills", "only-dsh"))
 	external := filepath.Join(home, "repo", "skills", "linked")
 	writeTestSkill(t, external)
-	os.MkdirAll(filepath.Join(home, ".grok", "skills"), 0o755)
-	os.Symlink(external, filepath.Join(home, ".grok", "skills", "linked"))
+	if err := os.MkdirAll(filepath.Join(home, ".grok", "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(external, filepath.Join(home, ".grok", "skills", "linked")); err != nil {
+		// Windows 普通用户默认不能建软链，这项能力没法验证。
+		t.Skipf("symlinks unavailable: %v", err)
+	}
 
 	if got := skillRuntimes("only-claude"); !slices.Equal(got, []string{"claude-code", "grok"}) {
 		t.Fatalf("claude dir is also read by grok: %v", got)

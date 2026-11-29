@@ -3,6 +3,7 @@ package task
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -55,9 +56,11 @@ func TestTaskFilesLiveInDataDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, "c.md"), []byte("丙"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// 路径里有 Windows 的反斜杠，拼进 JSON 前要转义，否则文档不是合法 JSON。
+	bPath := strings.ReplaceAll(filepath.Join(deliverables, "b.md"), `\`, `\\`)
 	doc := `{"task_id":"` + task.ID + `","plan":[],"outputs":[` +
 		`{"id":"a","type":"file","path":"deliverables/a.md"},` +
-		`{"id":"b","type":"file","path":"` + filepath.Join(deliverables, "b.md") + `"},` +
+		`{"id":"b","type":"file","path":"` + bPath + `"},` +
 		`{"id":"c","type":"file","path":"c.md"},` +
 		`{"id":"d","type":"file","path":"/etc/hosts"}]}`
 	if err := os.WriteFile(filepath.Join(dir, "task.json"), []byte(doc), 0o600); err != nil {
@@ -139,7 +142,7 @@ func TestLegacyTaskFilesStayInProject(t *testing.T) {
 	if err != nil || dir != legacy {
 		t.Fatalf("legacy files dir = %s, %v", dir, err)
 	}
-	if got := store.taskDirectory(task); got != legacy+"/" {
+	if got := store.taskDirectory(task); got != legacy+string(filepath.Separator) {
 		t.Fatalf("task_dir = %s", got)
 	}
 }

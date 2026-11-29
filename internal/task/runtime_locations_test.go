@@ -3,6 +3,7 @@ package task
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -28,6 +29,10 @@ func writeExecutable(t *testing.T, path string, mode os.FileMode) {
 
 // 四个运行时的命令都会去常见位置找：找到可执行文件就报出来，找不到或不可执行当没装。
 func TestFindOffPathCoversEveryRuntime(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// 测试写出的假可执行文件在 Windows 上没有可执行位（权限位不生效），会被当成不可执行。
+		t.Skip("executable-bit semantics are POSIX-only")
+	}
 	home := useFakeHome(t, "linux")
 	if got := FindOffPath("codex"); got != "" {
 		t.Fatalf("empty home found %q", got)

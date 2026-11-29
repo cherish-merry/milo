@@ -2,6 +2,7 @@ package task
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -26,14 +27,19 @@ func offPathPatterns(goos, home, name string) []string {
 	if goos == "windows" {
 		exe = name + ".exe"
 	}
-	join := func(parts ...string) string { return filepath.Join(append([]string{home}, parts...)...) }
+	// 按目标系统的分隔符拼路径：在 Windows 上为 darwin/linux 生成候选时也必须用 "/"。
+	joinPath := path.Join
+	if goos == "windows" {
+		joinPath = filepath.Join
+	}
+	join := func(parts ...string) string { return joinPath(append([]string{home}, parts...)...) }
 	var patterns []string
 	switch name {
 	case "codex":
 		if goos == "darwin" {
 			// ChatGPT 桌面应用自带 Codex CLI（2026-11 在本机查证：Contents/Resources/codex-cli/bin/codex）。
 			for _, app := range []string{"ChatGPT.app", "Codex.app"} {
-				patterns = append(patterns, filepath.Join("/Applications", app, "Contents", "Resources", "codex-cli", "bin", "codex"), join("Applications", app, "Contents", "Resources", "codex-cli", "bin", "codex"))
+				patterns = append(patterns, joinPath("/Applications", app, "Contents", "Resources", "codex-cli", "bin", "codex"), join("Applications", app, "Contents", "Resources", "codex-cli", "bin", "codex"))
 			}
 		}
 		// VS Code、Cursor 里的 Codex 插件自带 codex。

@@ -12,6 +12,10 @@ import (
 // 用 scripts/bench/stubs 里的假 ACP 运行器（python3）验证进程复用：第二轮不再启动进程和 initialize。
 func stubGrok(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		// 假运行器是带 python3 shebang 的 POSIX 脚本，Windows 上不能直接 exec。
+		t.Skip("bench stubs are POSIX shell scripts, not executable on Windows")
+	}
 	_, file, _, _ := runtime.Caller(0)
 	stub, _ := filepath.Abs(filepath.Join(filepath.Dir(file), "..", "..", "scripts", "bench", "stubs", "grok"))
 	if _, err := os.Stat(stub); err != nil {
