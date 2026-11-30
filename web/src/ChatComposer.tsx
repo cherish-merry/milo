@@ -45,7 +45,7 @@ export type MentionItem = { id: string; kind: 'task' | 'member'; name: string; s
 export type ComposerTarget = { id?: string; label: React.ReactNode; clear: () => void }
 export type ComposerMentions = { items: MentionItem[]; choose: (item: MentionItem) => void }
 // tabs 是贴在输入框顶边的标签页条，tabPanel 是展开的内容：都由调用方生成（见 task/ComposerTabs），这里只负责摆放。
-export function ChatComposer({ conversationId, send, streaming, queueWhileStreaming = false, blocked = false, stop, runtimeControl, modelControl, workspaceControl, permissionControl, connectorControl, contextControl, tabs, tabPanel, placeholder, target, mentions }: { placeholder?: string; target?: ComposerTarget; mentions?: ComposerMentions; tabs?: React.ReactNode; tabPanel?: React.ReactNode; queueWhileStreaming?: boolean; contextControl?: React.ReactNode; workspaceControl?: React.ReactNode; permissionControl?: React.ReactNode; connectorControl?: React.ReactNode; modelControl?: React.ReactNode; runtimeControl?: React.ReactNode; conversationId?: string; send: (text: string, images: ChatImage[], files: ChatFile[]) => Promise<{ ok: boolean; restoreDraft?: boolean; conversationId?: string }>; streaming: boolean; blocked?: boolean; stop: () => void }) {
+export function ChatComposer({ allowEmpty = false, conversationId, send, streaming, queueWhileStreaming = false, blocked = false, stop, runtimeControl, modelControl, workspaceControl, permissionControl, connectorControl, contextControl, tabs, tabPanel, placeholder, target, mentions }: { allowEmpty?: boolean; placeholder?: string; target?: ComposerTarget; mentions?: ComposerMentions; tabs?: React.ReactNode; tabPanel?: React.ReactNode; queueWhileStreaming?: boolean; contextControl?: React.ReactNode; workspaceControl?: React.ReactNode; permissionControl?: React.ReactNode; connectorControl?: React.ReactNode; modelControl?: React.ReactNode; runtimeControl?: React.ReactNode; conversationId?: string; send: (text: string, images: ChatImage[], files: ChatFile[]) => Promise<{ ok: boolean; restoreDraft?: boolean; conversationId?: string }>; streaming: boolean; blocked?: boolean; stop: () => void }) {
   const { t, locale } = useI18n()
   const zh = locale === 'zh-CN'
   const key = conversationId || ''
@@ -153,11 +153,12 @@ export function ChatComposer({ conversationId, send, streaming, queueWhileStream
   const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files')
   const canAttach = !busy && !blocked
   const filesPending = draft.files.some(item => item.status !== 'ready')
-  const hasContent = !!(draft.text.trim() || draft.images.length || draft.files.length)
+  // allowEmpty：在回答已选好选项的提问，不打字也能发送。
+  const hasContent = !!(allowEmpty || draft.text.trim() || draft.images.length || draft.files.length)
   const sendHint = draft.files.some(item => item.status === 'uploading') ? (zh ? '附件上传完成后才能发送' : 'Wait for attachments to finish uploading') : draft.files.some(item => item.status === 'error') ? (zh ? '有附件上传失败，请重试或移除' : 'Retry or remove the failed attachment') : undefined
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (mentionOpen || busy || (streaming && !queueWhileStreaming) || blocked || filesPending || (!draft.text.trim() && !draft.images.length && !draft.files.length)) return
+    if (mentionOpen || busy || (streaming && !queueWhileStreaming) || blocked || filesPending || (!allowEmpty && !draft.text.trim() && !draft.images.length && !draft.files.length)) return
     store.sending.add(key); store.notify(); setError('')
     const snapshot = store.get(key)
     const cleared = empty()

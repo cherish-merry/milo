@@ -48,3 +48,12 @@ export function submittedAnswerSequences(events: Event[]): Set<number> {
   }
   return result
 }
+
+// 群聊里记下的一次回答：新记录本来就是「问题：…」「你的回答：…」两行；
+// 旧记录是「问题」答案挤在一句（「问题」跳过了这个问题），展示时也拆成两行（用户 11-30）。
+export function answerRecordText(content: string): string {
+  const legacy = /^「([^」\n]+)」([\s\S]+)$/.exec(content.trim())
+  if (!legacy) return answerText(content)
+  const reply = legacy[2].trim() === '跳过了这个问题' ? '已跳过' : legacy[2].trim()
+  return `问题：${legacy[1]}\n你的回答：${reply}`
+}

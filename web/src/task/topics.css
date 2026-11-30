@@ -80,3 +80,15 @@
 .team-reply.is-done.is-clickable:hover { background: var(--milo-fill-hover); }
 .team-reply.is-done .team-reply-text small { margin-left: var(--milo-space-2); color: var(--milo-accent-text, var(--milo-accent)); }
 @media (prefers-reduced-motion: reduce) { .team-reply.is-done.is-clickable { transition: none; } }
+.team-reply-hint { margin: var(--milo-space-1) 0 0; color: var(--milo-text-3); font-size: var(--milo-fs-xs); }
+/* 群里的话被转进已有话题：主干里的入口行；结果回来后露出最新一条。 */
+.team-forward { display: grid; gap: var(--milo-space-1); margin: calc(var(--milo-space-2) * -1) 0 var(--milo-space-4); }
+.team-forward-link { display: inline-flex; align-items: center; gap: var(--milo-space-2); justify-self: start; padding: 0; border: 0; background: transparent; color: var(--milo-text-3); font: inherit; font-size: var(--milo-fs-xs); cursor: pointer; }
+.team-forward-link > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--milo-text-4); }
+.team-forward.has-news .team-forward-link { color: var(--milo-accent-text, var(--milo-accent)); font-weight: 600; }
+.team-forward.has-news .team-forward-link > i { background: var(--milo-accent); }
+.team-forward-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.team-forward-news { display: flex; align-items: flex-start; gap: var(--milo-space-2); max-width: 100%; padding: var(--milo-space-2) var(--milo-space-3); border: 1px solid var(--milo-line); border-radius: var(--milo-r-sm); background: var(--milo-raised); color: var(--milo-text); font: inherit; font-size: var(--milo-fs-sm); line-height: 1.6; text-align: left; cursor: pointer; }
+.team-forward-news:hover { border-color: var(--milo-line-strong); }
+.team-forward-news > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.team-forward-link:focus-visible, .team-forward-news:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; border-radius: var(--milo-r-sm); }

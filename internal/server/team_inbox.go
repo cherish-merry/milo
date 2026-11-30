@@ -436,23 +436,39 @@ func (s *Service) noteGroupAnswer(t *task.Task, text string) {
 	go s.noteTopic(groupOf(t), task.AutonomousEvent{Kind: "relay", Text: text, Origin: origin})
 }
 
-// answerSummary 把一次提问的答案写成一句：各题的答案按顺序，多选用顿号连。
-func answerSummary(items []runner.QuestionItem, answers map[string][]string, skipped bool) string {
-	if skipped {
-		return "跳过了这个问题"
-	}
-	var parts []string
-	for _, item := range items {
-		if values := answers[item.ID]; len(values) > 0 {
-			parts = append(parts, strings.Join(values, "、"))
+// answerRecord 把一次提问和回答记成「问题：…」「你的回答：…」，每题两行（用户 11-30：原先「问题」跳过了这个问题挤在一句里不好读）。
+// 多选用顿号连；跳过写「已跳过」。
+func answerRecord(items []runner.QuestionItem, answers map[string][]string, skipped bool) string {
+	reply := func(values []string) string {
+		if skipped {
+			return "已跳过"
 		}
+		if text := strings.TrimSpace(strings.Join(values, "、")); text != "" {
+			return text
+		}
+		return "（没有填）"
 	}
-	if len(parts) == 0 {
+	if len(items) == 0 {
+		var all []string
 		for _, values := range answers {
-			parts = append(parts, strings.Join(values, "、"))
+			all = append(all, values...)
 		}
+		return "你的回答：" + reply(all)
 	}
-	return strings.Join(parts, "；")
+	lines := make([]string, 0, len(items)*2)
+	for _, item := range items {
+		values := answers[item.ID]
+		if len(values) == 0 && len(items) == 1 {
+			for _, other := range answers {
+				values = append(values, other...)
+			}
+		}
+		if question := strings.TrimSpace(item.Question); question != "" {
+			lines = append(lines, "问题："+clipRunes(question, 120))
+		}
+		lines = append(lines, "你的回答："+reply(values))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ---- 验收与转发 ----
@@ -835,9 +851,20 @@ func (s *Service) topicMessages(parentID string, owner speaker, records map[stri
 	}
 	var turns []turn
 	seenUser, turnStart, lastReply := false, time.Time{}, -1
-	for _, e := range full.Events {
+	// 这一轮是谁叫醒的：成员交代、成员提问、系统提醒叫醒的那几轮，群主说的多是“还在成员手里”这类过程话，不进话题
+	// （用户 11-30：群里输出了大量无效信息）；任务做完或停下等你时，最后一条照常显示。
+	quiet, lastProposal := false, -1
+	quietAt := map[int]bool{}
+	for i, e := range full.Events {
+		if e.Kind == "proposal" && strings.TrimSpace(e.Text) != "" {
+			lastProposal = i
+		}
+	}
+	settled := full.PlanState() == task.PlanDone || full.PlanState() == task.PlanBlocked
+	for i, e := range full.Events {
 		switch e.Kind {
 		case "user":
+			quiet = e.Origin != nil && (e.Origin.Kind == "member" || e.Origin.Kind == "system")
 			// 第一条是群聊来的需求，话题根已经有了；群里转进来的话是群聊里的 relay 事件；带别的来源的是 Milo 转的过程消息。
 			if !seenUser {
 				seenUser = true
@@ -849,6 +876,9 @@ func (s *Service) topicMessages(parentID string, owner speaker, records map[stri
 		case "proposal":
 			if strings.TrimSpace(e.Text) != "" {
 				lastReply = say(parentID, e, "owner", owner)
+				if quiet && !(i == lastProposal && settled) {
+					quietAt[lastReply] = true
+				}
 			}
 		case "paused":
 			turns = append(turns, turn{turnStart, e.Time, lastReply})
@@ -896,7 +926,7 @@ func (s *Service) topicMessages(parentID string, owner speaker, records map[stri
 	}
 	// 还没归到哪一轮的产出（发布后没有回复、这一轮还没结束、或者是没有归档文件的链接 / 文字）挂在最后一条群主的话上。
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Who != "owner" {
+		if messages[i].Who != "owner" || quietAt[i] {
 			continue
 		}
 		for _, artifact := range projected.Artifacts {
@@ -906,18 +936,29 @@ func (s *Service) topicMessages(parentID string, owner speaker, records map[stri
 			if output.Status == "missing" {
 				continue
 			}
-			placed := false
-			for _, message := range messages {
+			placed, target := false, i
+			for j, message := range messages {
 				for _, have := range message.Results {
 					placed = placed || have.ID == output.ID
+					if output.NodeID != "" && have.NodeID == output.NodeID {
+						target = j
+					}
 				}
 			}
 			if !placed {
-				messages[i].Results = append(messages[i].Results, output)
+				messages[target].Results = append(messages[target].Results, output)
 			}
 		}
 		break
 	}
+	// 过程轮次里没带成果的回复（“还在成员手里”这类）不进话题。
+	kept := messages[:0]
+	for i, message := range messages {
+		if !quietAt[i] || len(message.Results) > 0 || len(message.Artifacts) > 0 {
+			kept = append(kept, message)
+		}
+	}
+	messages = kept
 	for _, record := range records {
 		if record.TaskID == "" {
 			continue

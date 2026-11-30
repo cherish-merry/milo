@@ -477,7 +477,7 @@ export function taskTranscript(events: TaskEvent[], status?: string, updatedAt?:
       const text = event.kind === 'user' || event.kind === 'scheduled' ? event.text : conversationText(activitySummary(event.text || event.proposal?.text || '', false))
       rows.push(text === event.text ? event : { ...event, text })
       group = undefined
-    } else if (event.kind === 'runtime_switched' || event.kind === 'queued' || event.kind === 'watch_created' || event.kind === 'group_task' || event.kind === 'group_note' || event.kind === 'relay' || event.kind === 'coordination') {
+    } else if (event.kind === 'runtime_switched' || event.kind === 'queued' || event.kind === 'watch_created' || event.kind === 'group_task' || event.kind === 'group_note' || event.kind === 'relay' || event.kind === 'coordination' || event.kind === 'owner_relay') {
       // 运行时切换、排队等执行名额是对话里的一条分隔提示，不并入执行过程。
       rows.push(event)
       group = undefined

@@ -157,6 +157,7 @@ function groupRows(group: Group, tasks: ListTask[], roles: Role[], zh: boolean):
 export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, create }: { team: TeamController; tasks: ListTask[]; zh: boolean; selectedId?: string; open: (id: string) => void; openTopic?: (chatId: string, taskId: string) => void; create: () => void }) {
   const [shut, setShut] = useState<Record<string, boolean>>({}), [expanded, setExpanded] = useState<Record<string, boolean>>({})
   // 左栏的任务行点了就打开任务（落到干活的那页），不再跳群聊话题（用户 11-20 夜）；openTopic 留给群行。
+  // 等你回答的也一样打开任务（用户 11-30：点击应该是打开任务，而不是展开话题）。
   const row = (item: BoardRow, _chatId?: string) => <TaskListRow key={item.task.id} task={item.task} zh={zh} status={item.status} selected={selectedId === item.task.id} open={() => open(item.task.id)} />
   // 选中的任务换到了收起的群里、或藏在「展开显示」后面时，把那个群展开一次（不然左栏没有当前项）；之后照样能手动收起。
   const selectedTask = selectedId ? tasks.find(task => task.id === selectedId) : undefined

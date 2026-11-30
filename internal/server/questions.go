@@ -442,10 +442,7 @@ func (s *Service) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 群里的任务：答案记进群聊里那个任务的话题，带上问的是什么。
-	summary := answerSummary(original, in.Answers, in.Skipped)
-	if len(original) > 0 {
-		summary = "「" + clipRunes(strings.TrimSpace(original[0].Question), 60) + "」" + summary
-	}
+	summary := answerRecord(original, in.Answers, in.Skipped)
 	if offline == nil {
 		s.noteGroupAnswer(t, summary)
 		writeJSON(w, http.StatusOK, map[string]any{"accepted": true, "skipped": in.Skipped})

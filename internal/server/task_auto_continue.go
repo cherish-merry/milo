@@ -55,3 +55,23 @@ func autoContinueEvent(t *task.Task, locale string) (task.AutonomousEvent, bool)
 func isAutoContinue(event *task.AutonomousEvent) bool {
 	return event.Origin != nil && event.Origin.Kind == "system" && event.Origin.Trigger == autoContinueTrigger
 }
+
+// waitingOnMembers：群下任务没做完的项都已派给成员时，群主收工是在等成员交回，不该再被续跑提醒叫醒
+// （用户 11-30：群里一遍遍刷“还在 gpt 手里”）。成员交回、提问时 Milo 自然会叫醒群主。
+func (s *Service) waitingOnMembers(t *task.Task) bool {
+	if t == nil || t.GroupID == "" || t.ChatOnly() || t.Parent != nil {
+		return false
+	}
+	records := s.readDelegations(t.ID)
+	open := 0
+	for _, node := range t.Plan {
+		if task.NodeFinished(node.Status) {
+			continue
+		}
+		open++
+		if record, ok := records[node.ID]; !ok || record.TaskID == "" {
+			return false
+		}
+	}
+	return open > 0
+}

@@ -72,3 +72,25 @@ fieldset:disabled .task-question-option{cursor:default}
   .task-question-option{padding:12px}
   .task-question-actions .task-question-submit{flex:1}
 }
+.task-question-hint.is-composer{margin-top:var(--milo-space-2,8px)}
+/* 输入框就是提交键：卡片里没有提交、跳过按钮；右上角关闭即跳过，多题时旁边是“上一题”和题号。 */
+.task-question-card{position:relative}
+.task-question-card:has(.task-question-corner) .task-question-step legend{padding-right:var(--milo-space-12)}
+.task-question-corner{position:absolute;top:var(--milo-space-2);right:var(--milo-space-2);display:flex;align-items:center;gap:var(--milo-space-1)}
+.task-question-count{padding:0 var(--milo-space-1);color:var(--milo-text-3);font-size:var(--milo-fs-xs);font-variant-numeric:tabular-nums}
+.task-question-close,.task-question-back-link{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 var(--milo-space-2);border:0;border-radius:var(--milo-r-sm);background:transparent;color:var(--milo-text-3);font:inherit;font-size:var(--milo-fs-xs);cursor:pointer;transition:background-color 150ms ease-out,color 150ms ease-out}
+.task-question-close{padding:0}
+.task-question-close:hover:not(:disabled),.task-question-back-link:hover:not(:disabled){background:var(--milo-fill-hover);color:var(--milo-text)}
+.task-question-close:active:not(:disabled),.task-question-back-link:active:not(:disabled){background:var(--milo-fill-strong)}
+.task-question-close:focus-visible,.task-question-back-link:focus-visible{outline:none;box-shadow:var(--milo-ring)}
+.task-question-close:disabled,.task-question-back-link:disabled{opacity:.45;cursor:default}
+@media (prefers-reduced-motion:reduce){.task-question-close,.task-question-back-link{transition:none}}
+/* 单选题的选项是按钮：点一项就是回答，没有“选中待提交”的中间态。 */
+.task-question-option.is-pick{width:100%;align-items:center;font:inherit;color:inherit;text-align:left}
+.task-question-option.is-pick:active:not(:disabled){background:var(--milo-fill-strong)}
+.task-question-option.is-pick:focus-visible{outline:none;box-shadow:var(--milo-ring);border-color:var(--milo-accent-line)}
+.task-question-option.is-pick:disabled{opacity:.45;cursor:default}
+.task-question-option.is-pick .task-question-label{flex:1}
+.task-question-pick-arrow{flex:none;color:var(--milo-text-3);transition:transform 150ms ease-out,color 150ms ease-out}
+.task-question-option.is-pick:hover:not(:disabled) .task-question-pick-arrow{color:var(--milo-text);transform:translateX(2px)}
+@media (prefers-reduced-motion:reduce){.task-question-pick-arrow{transition:none}.task-question-option.is-pick:hover .task-question-pick-arrow{transform:none}}

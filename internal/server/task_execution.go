@@ -304,6 +304,9 @@ func (s *Service) runTask(ctx context.Context, runtime task.TaskRuntime, id stri
 		if len(queued) == 0 && (latest.Status != "paused" || !task.HasUnreadSteeredMessages(latest)) {
 			// 清单没做完 Agent 就收工了：Milo 提醒一次再续一轮（见 autoContinueEvent）。
 			event, ok := autoContinueEvent(latest, runtime.Locale)
+			if ok && s.waitingOnMembers(latest) {
+				ok = false
+			}
 			if !ok || turn == maxFollowUpTurns {
 				return nil
 			}

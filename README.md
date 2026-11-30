@@ -1,135 +1,86 @@
 <p align="center">
-  <a href="https://service.amilo.top"><img src="web/public/favicon.svg" width="80" height="80" alt="Milo logo" /></a>
+  <a href="https://service.amilo.top"><img src="web/public/favicon.svg" width="72" height="72" alt="Milo logo" /></a>
 </p>
 
-<h1 align="center">Milo</h1>
+<h1 align="center">Milo · The Agent workbench</h1>
 
-<p align="center"><b>One workbench for your AI agents.</b><br/>Set the goal. Watch it move. Check the result.</p>
-
-<p align="center">
-  <a href="https://github.com/cherish-merry/milo/releases/latest"><strong>Download</strong></a> ·
-  <a href="https://service.amilo.top">Website</a> ·
-  <a href="README.zh-CN.md">简体中文</a>
-</p>
+<p align="center"><b>Every agent, one workbench.</b><br/>Give a goal, watch it move, open the results — and start a group when one agent isn't enough.</p>
 
 <p align="center">
-  <a href="https://github.com/cherish-merry/milo/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cherish-merry/milo?color=5b4ff5" /></a>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-5b4ff5" /></a>
-  <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/macOS%20%7C%20Windows-5b4ff5" />
+  <a href="https://github.com/cherish-merry/milo/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cherish-merry/milo?style=flat-square&color=5b4ff0" /></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-5b4ff0?style=flat-square" /></a>
+  <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/macOS%20%7C%20Windows-5b4ff0?style=flat-square" />
 </p>
 
 <p align="center">
-  <picture>
-    <source srcset=".github/readme/task-graph-dark.webp" media="(prefers-color-scheme: dark)" />
-    <img src=".github/readme/task-graph.webp" width="100%" alt="Milo working on a weekly report: the progress graph shows two outcomes done and the anomaly report two steps in" />
-  </picture>
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-Milo puts the agents you already use behind one interface. Hand it a goal: the agent lists the outcomes you will get, starts right away, and you watch the progress graph instead of a wall of logs. When it needs you, it asks in the conversation. When it is done, the files are waiting, ready to open.
-
-It works with **Claude Code**, **Codex**, **DeepSeek Harness** and **Grok Build** on your own accounts, or with **Milo Cloud** if you'd rather not set up any of them.
-
-## What you get
-
-<table>
-<tr>
-<td width="50%" valign="middle">
-
-### Progress at a glance
-
-Every task is a short list of outcomes, each with acceptance criteria. The graph shows what is done, what is running and where it is stuck.
-
-</td>
-<td width="50%">
-  <picture><source srcset=".github/readme/task-graph-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/task-graph.webp" alt="Progress graph of a task with five outcomes" width="100%" /></picture>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Results, ready to open
-
-Finished files, reports and links land in one place, attached to the outcome that produced them, together with what was checked.
-
-</td>
-<td width="50%">
-  <picture><source srcset=".github/readme/task-results-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/task-results.webp" alt="Outcomes panel listing delivered files" width="100%" /></picture>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Switch agents mid-task
-
-Start with Claude Code, hand the next step to Codex, switch back. Milo relays the conversation so the next agent picks up where the last one stopped.
-
-</td>
-<td width="50%">
-  <picture><source srcset=".github/readme/runtime-switch-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/runtime-switch.webp" alt="One conversation switching from Claude Code to Codex and back" width="100%" /></picture>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### Start a group. Be the boss.
-
-Create roles, put them in a group, and give the goal to the owner. It splits the work, assigns it, and checks each result before it reaches you.
-
-</td>
-<td width="50%">
-  <picture><source srcset=".github/readme/group-assign-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/group-assign.webp" alt="A group owner assigning work to a planner, a researcher and an engineer and accepting their results" width="100%" /></picture>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="middle">
-
-### You stay in control
-
-Permission requests show the exact command and wait for you: allow this once, or deny. Nothing is granted for the whole session.
-
-</td>
-<td width="50%">
-  <picture><source srcset=".github/readme/task-approve-dark.webp" media="(prefers-color-scheme: dark)" /><img src=".github/readme/task-approve.webp" alt="A permission request above the message box with Allow this time and Deny" width="100%" /></picture>
-</td>
-</tr>
-</table>
-
-**Also in the box:**
-
-- **Automations**: run a task on a schedule, check first, and stay quiet when nothing changed.
-- **Feishu (Lark) connector**: connect your own account once; tasks can then read and send messages, docs, sheets and calendar events through the official `lark-cli`.
-- **Skills and memory**: uses the skills you installed for your agents, and remembers your preferences and corrections for the next task.
-- **Your files stay local**: code and files live in a workspace on your computer, even when the agent runs in Milo Cloud.
-- **Automatic updates**, light and dark themes, English and Chinese.
-
-## Supported agents
-
-<p>
-  <a href="https://code.claude.com/docs/en/setup"><kbd>Claude Code</kbd></a> &nbsp;
-  <a href="https://github.com/openai/codex"><kbd>Codex</kbd></a> &nbsp;
-  <a href="https://deepseek-harness.github.io/deepseek-harness/"><kbd>DeepSeek Harness</kbd></a> &nbsp;
-  <a href="https://x.ai/cli"><kbd>Grok Build</kbd></a> &nbsp;
-  <a href="https://service.amilo.top/#pricing"><kbd><img src="web/public/favicon.svg" width="14" valign="middle" alt="" /> Milo Cloud</kbd></a>
+<p align="center">
+  <a href="#two-ways-to-work">Two ways to work</a> ·
+  <a href="#why-milo">Why Milo</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#faq">FAQ</a>
 </p>
 
-Install one of the CLIs and sign in, and Milo finds it. Nothing else to configure.
+<p align="center">
+  <img src=".github/readme/progress.webp" width="100%" alt="Milo working on a weekly report: the progress graph shows two outcomes running in parallel" />
+</p>
 
-## What does it cost?
+**Milo** is a workbench for AI agents. Hand it a goal: it lists the outcomes you will get and starts right away. Progress is drawn as a graph, so you can see how far it got and where it's stuck. Finished files wait in one place, ready to check, and it only stops to ask when it needs your yes.
 
-The app is free. With your own agents, you use your own subscriptions.
+The work is done by agents you already use — **Claude Code**, **Codex**, **DeepSeek Harness** and **Grok Build**, on your own accounts — or by **Milo Cloud** if you'd rather not set any of them up. Milo handles everything around them: splitting the goal into outcomes, drawing progress, collecting files, waiting for approval, and running a group of roles. Code and files stay in a workspace on your computer.
 
-[Milo Cloud](https://service.amilo.top/#pricing) is the optional paid part: sign in with Google and use the cloud models without managing any API keys, for US$9.90 a month (or 30 days at a time). Every local feature works without it.
+## Two ways to work
 
-## Install
+| | **Start a task** | **Start a group** |
+| --- | --- | --- |
+| Best for | One job one agent can finish: a weekly report, a page fix, a data check | Bigger work that needs several roles: planning, research, code, review |
+| How it runs | One agent splits your goal into outcomes and runs independent ones side by side | You tell the owner once; it splits the work, assigns roles and brings the results back |
+| You stay in control by | Chiming in mid-run without stopping it; approving each command with *Allow once* | The owner checks what comes back before it reaches you; you can speak up in the group anytime |
+| Delivers | Files, reports and checks attached to each outcome | Each role's results plus the owner's sign-off |
 
-Download from [Releases](https://github.com/cherish-merry/milo/releases/latest):
+Both live on the same workbench; the sidebar shows what's running and what's waiting for you.
 
-- **macOS 12+**, Apple silicon and Intel: `Milo-<version>-mac.dmg`. The build is not notarized yet; on first launch, allow it in System Settings → Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Milo.app`.
-- **Windows** (x64): `Milo-<version>-windows-x64-setup.exe`. Installs for the current user; SmartScreen may ask you to confirm.
+<p align="center">
+  <img src=".github/readme/group.webp" width="100%" alt="A group owner assigning a planner, a researcher and an engineer, and checking each result" />
+</p>
+
+<p align="center"><sub>A group: the owner splits the work, assigns it, and checks it first.</sub></p>
+
+## Why Milo
+
+Ask an agent in a terminal to do something and the result depends on that one run. It may skip the plan or stop halfway, and a wall of logs makes it hard to tell how far it got. Switch to another agent and you explain everything again.
+
+- **Every agent, one desk.** Pick Claude Code, Codex, DeepSeek, Grok or Milo Cloud in one place, and switch mid-task; Milo relays the conversation to the next one.
+- **Give the goal, not the steps.** Say the result you want; it splits it into outcomes you can check.
+- **Progress is a graph.** Not a wall of logs. Independent work runs side by side, and you see where it's stuck.
+- **Results file themselves; you just sign off.** Files and reports attach to the outcome that produced them. It only stops for commands and decisions that need you.
+- **One agent not enough? Start a group.** You're the boss, the owner leads, and whatever comes back is checked first.
+
+## Quick start
+
+1. Download from [Releases](https://github.com/cherish-merry/milo/releases/latest):
+   - **macOS 12+**, Apple silicon and Intel: `Milo-<version>-mac.dmg`. The build is not notarized yet; on first launch, allow it in System Settings → Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Milo.app`.
+   - **Windows** (x64): `Milo-<version>-windows-x64-setup.exe`. Installs for the current user; SmartScreen may ask you to confirm.
+2. Either sign in to Milo Cloud with Google, or install and sign in to any agent CLI; Milo finds it on its own.
+3. Type your goal under *What do you want to accomplish?* and send it.
+
+### What you need
+
+| I want to… | You need |
+| --- | --- |
+| Look around, create roles and groups, set up automations | Nothing; it works right after install |
+| Have agents do real work | A Milo Cloud sign-in, or one of [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://github.com/openai/codex), [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/) or [Grok Build](https://x.ai/cli) installed and signed in |
+| Let tasks work with Feishu (Lark) messages, docs, sheets and calendars | Connect your own Feishu account once under Plugins → Connectors |
 
 Your data lives in `~/.milo` (`%USERPROFILE%\.milo` on Windows). You can move task data in Settings → General.
 
-## Build from source
+<details>
+<summary><b>Build from source</b></summary>
+
+<br>
 
 You need Go 1.26+, Node.js 24.x, npm and `make`.
 
@@ -145,9 +96,6 @@ On Windows, `make` is not needed: `powershell -ExecutionPolicy Bypass -File scri
 
 The client connects to Milo Cloud at `https://service.amilo.top` by default. To use your own inference service, build with `make build MILO_SERVER_URL=http://127.0.0.1:8800`.
 
-<details>
-<summary><b>Project layout</b></summary>
-
 | Path | What lives there |
 | --- | --- |
 | `cmd/milo/` | Entry point: `milo serve` (development), `milo app` (desktop sidecar) |
@@ -158,13 +106,47 @@ The client connects to Milo Cloud at `https://service.amilo.top` by default. To 
 | `internal/team/` | Roles and group chats |
 | `internal/automation/` | Scheduled automations |
 | `internal/memory/`, `internal/skillsync/` | Long-term memory and optional skill sync to Milo Cloud |
-| `internal/prompt/` | Built-in system prompts |
 | `web/` | React + TypeScript + Vite UI |
 | `desktop/` | Tauri shell that runs the Go backend as a sidecar |
 
-The Milo Cloud server is a separate service and is not part of this repository.
-
 </details>
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| **Desk** | Agent, model, reasoning effort and permissions in one panel when you start a task; switch agents mid-task and the conversation is relayed. |
+| **Goals & outcomes** | A one-line goal becomes a few outcomes with acceptance criteria; files, reports and links attach to the outcome that produced them, with what was checked. |
+| **Progress graph** | Outcomes and steps drawn live, parallel work side by side; one line at the top says what's running and when it last moved. |
+| **Steering & approval** | Add a note anytime and it goes into the next step; commands show exactly what they'll do and wait for *Allow once* or *Deny*. |
+| **Group chat** | A role is a job description bound to an agent; the owner splits, assigns and checks, and you can speak up in the group anytime. |
+| **Automations** | Run tasks on a schedule, check first, and stay quiet when nothing changed. |
+| **Connectors** | Connect your own Feishu account once; tasks can then work with messages, docs, sheets and calendars. |
+| **Skills & memory** | Uses the skills you installed for your agents, and remembers your preferences and corrections for the next task. |
+| **Desktop apps** | macOS and Windows clients with automatic updates, light and dark themes, English and Chinese. |
+
+<p align="center">
+  <img src=".github/readme/results.webp" width="100%" alt="Results panel listing the comparison sheet and the weekly report, ready to open" />
+</p>
+
+<p align="center"><sub>Results file themselves: open and check them anytime.</sub></p>
+
+## FAQ
+
+**What does it cost?**
+The app is free. With your own agents you use your own subscriptions. Milo Cloud is an optional subscription ([pricing](https://service.amilo.top/#pricing)); every local feature works without it.
+
+**Where do my code and files go?**
+They stay in the workspace on your computer. With your own agents, each agent's own terms apply. With Milo Cloud, what the agent reads is sent to the cloud model, but files are not stored in the cloud; reading, writing and commands all run on your computer.
+
+**How is this different from using Claude Code or Codex directly?**
+Milo doesn't replace them; it puts them on one workbench. It splits the goal into outcomes, draws progress, collects files, waits for your sign-off, and lets several roles work together.
+
+**When should I start a task, and when a group?**
+Start a task when one agent can finish the job. Start a group when you want planning, building and review done by separate roles, or several agents working together.
+
+**Is there a Linux app?**
+Not yet; there are macOS and Windows clients. On Linux you can build from source and use it in the browser.
 
 ## Security
 
@@ -173,6 +155,8 @@ Agents run with the permissions of the user who starts Milo. The workspace is **
 ## Contributing
 
 Issues and pull requests are welcome in English or Chinese. Small, focused changes are the easiest to review; for larger features, open an issue first. Read [CONTRIBUTING.md](CONTRIBUTING.md) and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+If Milo is useful to you, a star helps others find it.
 
 ## License
 
