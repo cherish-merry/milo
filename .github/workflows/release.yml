@@ -69,7 +69,7 @@ jobs:
   macos:
     name: macOS (universal)
     needs: prepare
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       MILO_RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
     steps:
