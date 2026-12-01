@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, ImageUp, ListChecks, MoreHorizontal, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, ImageUp, ListChecks, MoreHorizontal, Trash2, X } from 'lucide-react'
 import { RuntimeIcon } from '../ui/BrandIcons'
 import { PlusIcon as Plus, Group as GroupIcon } from '../ui/MiloIcons'
 import type { ListTask, MemberState, Task } from './model'
@@ -15,6 +15,7 @@ import { roleColors, teamAPI, teamError, type Group, type Role, type RoleBinding
 import { taskStatus, type TaskStatus, type TaskTone } from './taskStatus'
 import { SidebarFold, SidebarHeading } from './Sidebar'
 import { TaskListRow } from './TaskListRow'
+import { useConfirmation } from '../Confirmation'
 import './team.css'
 import './roles.css'
 
@@ -158,6 +159,20 @@ export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, cre
   const [shut, setShut] = useState<Record<string, boolean>>({}), [expanded, setExpanded] = useState<Record<string, boolean>>({})
   // 左栏的任务行点了就打开任务（落到干活的那页），不再跳群聊话题（用户 11-20 夜）；openTopic 留给群行。
   // 等你回答的也一样打开任务（用户 11-30：点击应该是打开任务，而不是展开话题）。
+  // 群行上的「删除」：和群成员面板里的「解散」是同一件事（群聊、群下任务、成员子任务连同产出一起删，不可恢复），先确认；正开着这个群里的页面就回到新建页。
+  const { confirm, confirmation } = useConfirmation()
+  const [removing, setRemoving] = useState(''), [removeError, setRemoveError] = useState('')
+  async function removeGroup(group: Group) {
+    if (removing) return
+    const count = tasks.filter(task => task.group_id === group.id && task.mode !== 'chat' && !task.parent).length
+    if (!await confirm(zh
+      ? `删除群「${group.name}」？群聊${count ? `和群里的 ${count} 个任务` : ''}连同成员的子任务、产出会一起永久删除，无法恢复。角色和磁盘上的工作目录不受影响。`
+      : `Delete group “${group.name}”? The group chat${count ? ` and its ${count} ${count === 1 ? 'task' : 'tasks'}` : ''}, member subtasks and outputs will be permanently deleted. Roles and the working folder on disk are not affected.`)) return
+    setRemoving(group.id); setRemoveError('')
+    const inside = !!selectedId && (selectedId === group.chat_task || tasks.find(task => task.id === selectedId)?.group_id === group.id)
+    try { await teamAPI.deleteGroup(group.id); await team.refresh(); if (inside) open('') }
+    catch (e) { setRemoveError(teamError(e)) } finally { setRemoving('') }
+  }
   const row = (item: BoardRow, _chatId?: string) => <TaskListRow key={item.task.id} task={item.task} zh={zh} status={item.status} selected={selectedId === item.task.id} open={() => open(item.task.id)} />
   // 选中的任务换到了收起的群里、或藏在「展开显示」后面时，把那个群展开一次（不然左栏没有当前项）；之后照样能手动收起。
   const selectedTask = selectedId ? tasks.find(task => task.id === selectedId) : undefined
@@ -167,13 +182,14 @@ export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, cre
   useEffect(() => { if (hiddenIn) setExpanded(current => current[hiddenIn] ? current : { ...current, [hiddenIn]: true }) }, [hiddenIn])
   return <section className="sidebar-section team-groups" aria-label={zh ? '群' : 'Groups'}>
     <SidebarHeading title={zh ? '群' : 'Groups'} action={{ label: zh ? '拉一个群' : 'New group', icon: <Plus size={14} />, onClick: create }} />
+    {confirmation}{removeError && <p role="alert" className="task-action-error">{removeError}</p>}
     {team.loaded && !team.groups.length && <button type="button" className="task-nav-entry is-ghost" onClick={create}><GroupIcon size={18} aria-hidden="true" />{zh ? '拉一个群' : 'New group'}</button>}
     {team.groups.map(group => {
       const { recent: rows, older } = groupRows(group, tasks, team.roles, zh), selected = selectedId === group.chat_task, closed = !!shut[group.id]
       const all = !!expanded[group.id], visible = all ? [...rows, ...older] : rows.slice(0, groupCollapsedCount)
       const foldLabel = all ? (zh ? '收起' : 'Show less') : older.length ? (zh ? `更早的 ${older.length} 个` : `${older.length} older`) : (zh ? '展开显示' : 'Show all')
       const line = groupLine(group, tasks, team.roles, zh), listId = `group-tasks-${group.id}`
-      return <div className="team-group" key={group.id}>
+      return <div className="team-group" key={group.id} aria-busy={removing === group.id}>
         <div className={`task-list-row is-group${selected ? ' is-selected' : ''}`}>
           {/* 点整行：不在这个群里时开群聊并展开；已经在群里时再点就切换收起 / 展开（和目录行一样）。右边的箭头任何时候都只管收起 / 展开。 */}
           <button type="button" className="task-list-select" aria-current={selected ? 'page' : undefined} title={group.name} onClick={() => {
@@ -183,6 +199,7 @@ export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, cre
             <b className="task-list-title">{group.name}</b>
             <span className={`task-list-status ${line.wait ? 'is-wait' : 'is-idle'}`}><AvatarStack roles={membersOf(group, team.roles)} owner={ownerOf(group, team.roles, zh)} /><span className="task-list-status-text">{line.text}</span></span>
           </button>
+          <span className="task-folder-actions"><button type="button" className="task-folder-action is-danger" aria-label={zh ? `删除群「${group.name}」` : `Delete group “${group.name}”`} title={zh ? `删除群「${group.name}」` : `Delete group “${group.name}”`} disabled={!!removing} onClick={() => void removeGroup(group)}><Trash2 size={14} aria-hidden="true" /></button></span>
           {(rows.length > 0 || older.length > 0) && <button type="button" className="task-list-action" aria-expanded={!closed} aria-controls={listId} aria-label={closed ? (zh ? '展开任务' : 'Show tasks') : (zh ? '收起任务' : 'Hide tasks')} title={closed ? (zh ? '展开任务' : 'Show tasks') : (zh ? '收起任务' : 'Hide tasks')} onClick={() => setShut(value => ({ ...value, [group.id]: !closed }))}><ChevronRight size={14} aria-hidden="true" /></button>}
         </div>
         {!closed && (rows.length > 0 || older.length > 0) && <div className="task-list-nested" id={listId} role="list" aria-label={zh ? `「${group.name}」下的任务` : `Tasks in ${group.name}`}>

@@ -10,9 +10,10 @@ import (
 	"time"
 )
 
-// 没有截止时间的调用最多等这么久，避免连接半死时永远挂起。
+// 没有截止时间的调用最多等这么久，避免连接半死时永远挂起。读工作目录外的敏感位置时客户端要等用户在权限卡片上批准，
+// 所以给到 15 分钟；断线由连接关闭及时发现，不靠这个超时。
 const (
-	defaultCallTimeout = 2 * time.Minute
+	defaultCallTimeout = 15 * time.Minute
 	runCallMargin      = 30 * time.Second
 )
 

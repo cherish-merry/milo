@@ -300,7 +300,7 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.taskProviders(r.Context()).Resolve(runtimeID); err != nil {
-		writeError(w, 400, err)
+		writeError(w, 400, task.LocalizeError(err, runner.ResolveLocale(r.Header.Get("Accept-Language"))))
 		return
 	}
 	if input.PermissionMode == "full" && !task.SupportsFullAccess(runtimeID) {
@@ -760,7 +760,7 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if target != t.EffectiveRuntime() {
 			if _, err := s.taskProviders(r.Context()).Resolve(target); err != nil {
-				writeError(w, http.StatusBadRequest, err)
+				writeError(w, http.StatusBadRequest, task.LocalizeError(err, runner.ResolveLocale(r.Header.Get("Accept-Language"))))
 				return
 			}
 			device := ""

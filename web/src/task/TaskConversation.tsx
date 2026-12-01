@@ -205,7 +205,16 @@ function useTaskTabs({ task, active, busy, zh, actions, resumeAuth, inbox, topic
 export type ConversationOnboarding = { card?: React.ReactNode; guide?: React.ReactNode; notice?: React.ReactNode; blocked: boolean }
 export function TaskConversation({ task, active, busy, error, send, continueTask, stop, zh, runtime, runtimeControl, modelControl, workspaceControl, permissionControl, connectorControl, contextControl, actions = {}, queued, openAutomation, openTask, team, inbox, topics, focusTopic, onboarding }: { onboarding?: ConversationOnboarding; inbox: InboxController; topics?: Topics; focusTopic?: { id: string; nonce: number }; openTask?: (id: string) => void; team?: ConversationTeam; panelOpen?: boolean; contextControl?: React.ReactNode;  runtime?: string; openAutomation?: (id: string) => void; actions?: ConversationActions; queued?: QueuedMessage[]; continueTask?: (target: string, message: string, notice?: string) => Promise<boolean>; workspaceControl?: React.ReactNode; permissionControl?: React.ReactNode; connectorControl?: React.ReactNode; modelControl?: React.ReactNode; runtimeControl?: React.ReactNode; task?: Task; active: boolean; busy: boolean; error: string; send: (text: string, images: ChatImage[], files: ChatFile[]) => Promise<{ ok: boolean; restoreDraft?: boolean }>; stop: () => void; zh: boolean }) {
   void runtime
-  const messages = useRef<HTMLDivElement>(null), stick = useRef(true)
+  const messages = useRef<HTMLDivElement>(null), stick = useRef(true), lastTop = useRef(0)
+  // 跟不跟到底部看用户往哪边滚：只要往上滚了就停（哪怕只翻了一点，不然离底部不远时新内容一来又被拉回最底下）；
+  // 往下滚回底部附近才重新跟。内容变短被浏览器顶回底部不算往上翻。
+  function followScroll(el: HTMLDivElement) {
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight, top = el.scrollTop
+    if (gap <= 2) stick.current = true
+    else if (top < lastTop.current - 1) stick.current = false
+    else if (top > lastTop.current && gap < 120) stick.current = true
+    lastTop.current = top
+  }
   useEffect(() => { if (stick.current && messages.current) messages.current.scrollTop = messages.current.scrollHeight }, [task])
   // 运行中流式文字在两次轮询之间逐字长出来，内容变化时也跟到底部；用户往上翻过就不再跟。
   // 空闲时不跟，展开历史过程不会把点开的那一行顶走。
@@ -215,7 +224,7 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
     let frame = 0
     const observer = new MutationObserver(() => {
       if (!stick.current || frame) return
-      frame = requestAnimationFrame(() => { frame = 0; list.scrollTop = list.scrollHeight })
+      frame = requestAnimationFrame(() => { frame = 0; if (stick.current) list.scrollTop = list.scrollHeight })
     })
     observer.observe(list, { childList: true, subtree: true, characterData: true })
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
@@ -294,7 +303,7 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
   // 已登记的产出只在成果区给入口，对话正文里指向它的链接显示成文字。
   const registered = task ? registeredOutputMatcher(task.outputs, task.workspace?.path) : null
   return <MarkdownLinkContext.Provider value={openLocal}><RegisteredOutputContext.Provider value={registered}><ComposerAnswerProvider value={answers.registry}><section className={`chat task-chat${!task && !team ? ' is-home' : ''}`} aria-label={zh ? '任务对话' : 'Task conversation'}>
-    {task ? <div className="message-list" ref={messages} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120 }}>
+    {task ? <div className="message-list" ref={messages} onScroll={e => followScroll(e.currentTarget)}>
       {rows.map((event, index) => {
         if (!Array.isArray(event) && event.kind === 'failed' && permissionBlocked && permissionEvents.some(item => item.seq === event.seq) && /^(工具授权被运行时拒绝|这一步未获运行时许可)/.test(event.text || '')) return null
         if (Array.isArray(event)) {

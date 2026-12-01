@@ -48,6 +48,18 @@ func applyTaskDocument(t *Task, data []byte) bool {
 	}
 	if value, ok := fields["plan"]; ok {
 		if plan, err := taskDocumentPlan(value); err == nil {
+			// 轮次归 Milo 记：已有的项沿用原来的，新出现的项记当前这一轮。
+			rounds := map[string]int{}
+			for _, m := range t.Plan {
+				rounds[m.ID] = m.Round
+			}
+			for i := range plan {
+				if round, ok := rounds[plan[i].ID]; ok {
+					plan[i].Round = round
+				} else {
+					plan[i].Round = t.Rounds
+				}
+			}
 			t.Plan = plan
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path/filepath"
 	"sync"
 )
 
@@ -83,8 +84,24 @@ type pathParams struct {
 // PathPolicy 由 agentd 设置，拒绝允许目录之外的路径。
 type PathPolicy func(path string) error
 
+// OutsideAccess 决定一次落在允许目录之外的访问：write 为真表示写入或在那里执行命令。返回 nil 放行，
+// 可以阻塞等用户批准。只在 policy 判定越界时调用。
+type OutsideAccess func(ctx context.Context, path string, write bool) error
+
+// guard 是一次调用的路径检查：先看允许目录，越界时交给 outside（为 nil 时直接拒绝）。
+type guard struct {
+	policy  PathPolicy
+	outside OutsideAccess
+}
+
 // Serve 在 agentd 一侧处理服务端发来的调用，全部交给 exec 执行。policy 为 nil 时不限制路径。
 func Serve(ctx context.Context, r io.Reader, w io.Writer, exec Executor, policy PathPolicy) error {
+	return ServeGuarded(ctx, r, w, exec, policy, nil)
+}
+
+// ServeGuarded 和 Serve 一样，但允许目录之外的访问不直接拒绝，交给 outside 决定（比如按权限模式弹卡片）。
+func ServeGuarded(ctx context.Context, r io.Reader, w io.Writer, exec Executor, policy PathPolicy, outside OutsideAccess) error {
+	check := guard{policy: policy, outside: outside}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	decoder := json.NewDecoder(r)
@@ -123,7 +140,7 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, exec Executor, policy 
 		workers.Add(1)
 		go func(m message) {
 			defer workers.Done()
-			result, err := dispatch(callCtx, exec, policy, m.Method, m.Params)
+			result, err := dispatch(callCtx, exec, check, m.Method, m.Params)
 			mu.Lock()
 			delete(running, m.ID)
 			mu.Unlock()
@@ -139,19 +156,26 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, exec Executor, policy 
 	}
 }
 
-func allow(policy PathPolicy, paths ...string) error {
-	if policy == nil {
+func (g guard) allow(ctx context.Context, write bool, paths ...string) error {
+	if g.policy == nil {
 		return nil
 	}
 	for _, path := range paths {
-		if err := policy(path); err != nil {
+		err := g.policy(path)
+		if err != nil && g.outside != nil && errors.Is(err, ErrOutsideRoots) && filepath.IsAbs(path) {
+			err = g.outside(ctx, filepath.Clean(path), write)
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func dispatch(ctx context.Context, exec Executor, policy PathPolicy, method string, raw json.RawMessage) (any, error) {
+// writeMethods 是会改动设备上文件的调用；其余路径调用只读。
+var writeMethods = map[string]bool{"write_file": true, "create_file": true, "append_file": true, "mkdir_all": true, "mkdir": true}
+
+func dispatch(ctx context.Context, exec Executor, policy guard, method string, raw json.RawMessage) (any, error) {
 	decode := func(v any) error {
 		if len(raw) == 0 {
 			return nil
@@ -169,7 +193,7 @@ func dispatch(ctx context.Context, exec Executor, policy PathPolicy, method stri
 			return nil, err
 		}
 		root, _ := splitGlobRoot(q.Root, q.Pattern)
-		if err := allow(policy, root); err != nil {
+		if err := policy.allow(ctx, false, root); err != nil {
 			return nil, err
 		}
 		return exec.Glob(ctx, q)
@@ -178,7 +202,7 @@ func dispatch(ctx context.Context, exec Executor, policy PathPolicy, method stri
 		if err := decode(&q); err != nil {
 			return nil, err
 		}
-		if err := allow(policy, q.Root); err != nil {
+		if err := policy.allow(ctx, false, q.Root); err != nil {
 			return nil, err
 		}
 		return exec.Grep(ctx, q)
@@ -190,7 +214,7 @@ func dispatch(ctx context.Context, exec Executor, policy PathPolicy, method stri
 		if c.Dir == "" {
 			return nil, errors.New("command directory is required")
 		}
-		if err := allow(policy, c.Dir); err != nil {
+		if err := policy.allow(ctx, true, c.Dir); err != nil {
 			return nil, err
 		}
 		return exec.Run(ctx, c)
@@ -199,7 +223,7 @@ func dispatch(ctx context.Context, exec Executor, policy PathPolicy, method stri
 		if err := decode(&q); err != nil {
 			return nil, err
 		}
-		if err := allow(policy, q.Base); err != nil {
+		if err := policy.allow(ctx, false, q.Base); err != nil {
 			return nil, err
 		}
 		return exec.ReadConfined(ctx, q)
@@ -208,7 +232,7 @@ func dispatch(ctx context.Context, exec Executor, policy PathPolicy, method stri
 	if err := decode(&p); err != nil {
 		return nil, err
 	}
-	if err := allow(policy, p.Path); err != nil {
+	if err := policy.allow(ctx, writeMethods[method], p.Path); err != nil {
 		return nil, err
 	}
 	switch method {
@@ -234,7 +258,7 @@ func dispatch(ctx context.Context, exec Executor, policy PathPolicy, method stri
 			return nil, err
 		}
 		// 符号链接可能指向允许目录之外，解析后的路径再校验一次。
-		if err = allow(policy, canonical); err != nil {
+		if err = policy.allow(ctx, false, canonical); err != nil {
 			return nil, err
 		}
 		return canonical, nil

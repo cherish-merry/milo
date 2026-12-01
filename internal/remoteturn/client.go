@@ -147,7 +147,11 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 	defer stop()
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
-	go func() { _ = executor.Serve(serveCtx, link.execIn, link.execWriter(), executor.Local{}, policy) }()
+	// 允许目录之外的访问按权限模式决定：帮我批准时只有敏感位置弹权限卡片（见 access.go）。
+	guard := newAccessGuard(r.Locale, r.PermissionMode, r.SessionID, r.PermissionHandler, c.Settings.Root)
+	go func() {
+		_ = executor.ServeGuarded(serveCtx, link.execIn, link.execWriter(), executor.Local{}, policy, guard.check)
+	}()
 
 	done := make(chan Done, 1)
 	var asks sync.WaitGroup
@@ -266,6 +270,7 @@ func (c Client) Invoke(ctx context.Context, r runner.AgentRequest) (result runne
 	start := Start{SessionID: r.SessionID, Resume: r.Resume, Model: model, Prompt: r.Prompt, Instructions: r.Instructions, Effort: r.Effort, Images: r.Images, PermissionMode: r.PermissionMode, Locale: r.Locale, Task: r.Task, OutputSchema: r.OutputSchema, Reporting: r.Reporting, RequirementReadiness: r.RequirementReadiness, MaxBudgetUSD: r.MaxBudgetUSD, Workspace: r.Workspace}
 	start.ReadRoots = append(append([]string(nil), local.SkillRoots...), r.TaskDirs...)
 	start.Questions = r.QuestionHandler != nil
+	start.DeviceDecides = true
 	if err = link.send(chanTurn, msgStart, start); err != nil {
 		return runner.AgentResponse{}, errConnectionLost
 	}

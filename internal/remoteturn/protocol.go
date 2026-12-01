@@ -97,6 +97,9 @@ type Start struct {
 	Workspace            string             `json:"workspace"`
 	// ReadRoots 是客户端在工作目录之外开放读取的目录（技能）。
 	ReadRoots []string `json:"read_roots,omitempty"`
+	// DeviceDecides 表示客户端会按权限模式自己决定工作目录之外的访问（放行、弹权限卡片或拒绝）；
+	// 老客户端不带这一项，推理服务器照旧只让免确认的读取工具看开放的目录。
+	DeviceDecides bool `json:"device_decides,omitempty"`
 	// Questions 表示客户端能回答运行器的提问；旧版客户端不带，推理服务器就不开放提问工具。
 	Questions bool `json:"questions,omitempty"`
 }

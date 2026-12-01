@@ -35,7 +35,10 @@ type TaskSchedule struct {
 type Task struct {
 	// Mode 是任务创建时定下的模式：chat 只做对话；空值是成果模式（拆解计划、展示成果），
 	// 也是开关出现之前所有旧任务的模式。创建后不再随设置变化，避免同一会话中途换规则。
-	Mode       string              `json:"mode,omitempty"`
+	Mode string `json:"mode,omitempty"`
+	// Rounds 是用户（或定时任务）到现在一共发了几条消息；清单项第一次出现时记下当时的值（MilestoneUpdate.Round），
+	// 进度图据此只画最近一轮，以前各轮收起。
+	Rounds     int                 `json:"rounds,omitempty"`
 	Schedules  []TaskSchedule      `json:"schedules,omitempty"`
 	Automation *TaskAutomationLink `json:"automation,omitempty"`
 	Outputs    []TaskOutput        `json:"outputs,omitempty"`
@@ -283,6 +286,10 @@ func (f *Store) prepareTaskSaveWith(t *Task, refresh bool) ([]byte, error) {
 	var raw []byte
 	if loadErr == nil {
 		raw = previous.raw
+		// 轮次只增不减：载入较早的副本保存时不能把它改回去。
+		if previous.rounds > t.Rounds {
+			t.Rounds = previous.rounds
+		}
 		if len(previous.document) > 0 && string(previous.document) != string(t.Document) {
 			applyTaskDocument(t, previous.document)
 			// 磁盘上的记录与内存不一致（例如观察者刚采纳了工作目录里的新文档）：照旧以工作目录为准重读一次。
@@ -562,6 +569,9 @@ func (f *Store) taskEvent(t *Task, e AutonomousEvent, refreshDocument bool) erro
 		return err
 	}
 	t.Events = append(t.Events, e)
+	if startsRound(e) {
+		t.Rounds++
+	}
 	// 元数据不含事件，也不在这里更新活动时间：遥测事件通常不改元数据，比对后就无需写盘。
 	data, err := marshalTaskMetadata(t)
 	if err != nil {
@@ -571,4 +581,12 @@ func (f *Store) taskEvent(t *Task, e AutonomousEvent, refreshDocument bool) erro
 		return nil
 	}
 	return f.writeTaskMetadata(t)
+}
+
+// startsRound 判断一条事件是不是新一轮的开始：用户发的话和定时触发算，Milo 自己的提醒、成员的汇报不算。
+func startsRound(e AutonomousEvent) bool {
+	if e.Kind != "user" && e.Kind != "scheduled" {
+		return false
+	}
+	return e.Origin == nil || e.Origin.Kind != "system" && e.Origin.Kind != "member"
 }

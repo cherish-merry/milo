@@ -339,7 +339,7 @@ func (s *Service) applyAutomationInput(r *http.Request, a *automation.Automation
 			return err
 		}
 		if _, err := s.taskProviders(r.Context()).Resolve(runtime); err != nil {
-			return err
+			return task.LocalizeError(err, runner.ResolveLocale(r.Header.Get("Accept-Language")))
 		}
 		if permission == "" {
 			permission = task.DefaultTaskPermissionMode

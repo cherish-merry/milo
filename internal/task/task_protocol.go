@@ -18,6 +18,8 @@ type MilestoneUpdate struct {
 	// Steps 是这一项的子步骤进度，Origin 标记是用户要的（user）还是 Agent 自己加的（agent）；都只用于界面展示。
 	Steps  *StepProgress `json:"steps,omitempty"`
 	Origin string        `json:"origin,omitempty"`
+	// Round 是这一项第一次出现在清单里时任务的轮次（Task.Rounds），由 Milo 记，文档里写的不算。
+	Round int `json:"round,omitempty"`
 	// Delegate 是群主写的派活请求；Delegation 只在投影里出现，是 Milo 对这次派活的记录（见 TaskDelegation）。
 	Delegate            *DelegateRequest `json:"delegate,omitempty"`
 	Delegation          *TaskDelegation  `json:"delegation,omitempty"`

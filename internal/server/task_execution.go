@@ -136,7 +136,7 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 	}
 	if _, err = providers.Resolve(t.EffectiveRuntime()); err != nil {
 		unlock()
-		return err
+		return task.LocalizeError(err, runner.ResolveLocale(r.Header.Get("Accept-Language")))
 	}
 	if t.Session != "" {
 		owner := t.SessionRuntime

@@ -26,7 +26,10 @@ type Session struct {
 	Root string
 	// ReadRoots 是 Read/Glob/Grep 在任务工作目录之外还能免确认读取的目录，比如技能目录。
 	ReadRoots []string
-	Shell     string
+	// DeviceDecides 表示工作目录之外的路径交给设备一侧决定：Milo Cloud 的客户端按任务的权限模式放行、
+	// 弹权限卡片或拒绝（见 oss 客户端 remoteturn/access.go），工具桥不再一律拒绝。
+	DeviceDecides bool
+	Shell         string
 	// Server 是推理服务器本机开放给 Agent 的目录（记忆目录）：这里面的路径不转回设备，在推理服务器上读写。
 	Server *ServerDir
 }

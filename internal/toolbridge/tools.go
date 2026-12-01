@@ -55,7 +55,7 @@ var readOnly = schema{"readOnlyHint": true}
 var toolDefinitions = []schema{
 	{
 		"name":        "Read",
-		"description": "读取任务工作目录内的文件。文本按 cat -n 格式返回带行号的内容，默认从第 1 行读最多 2000 行，长文件用 offset/limit 分段读；PNG、JPEG、GIF、WebP 图片直接呈现给你看，截图后用它查看。修改文件前先读。工作目录外的文件用 Bash 读取。",
+		"description": "读取文件，相对路径按任务工作目录解析。文本按 cat -n 格式返回带行号的内容，默认从第 1 行读最多 2000 行，长文件用 offset/limit 分段读；PNG、JPEG、GIF、WebP 图片直接呈现给你看，截图后用它查看。修改文件前先读。工作目录外的位置可能要用户批准或不开放：用户拒绝后不要换别的工具绕过，按报错提示处理。",
 		"inputSchema": schema{"type": "object", "required": []string{"file_path"}, "properties": schema{
 			"file_path": property("string", "文件路径：绝对路径，或相对任务工作目录的路径"),
 			"offset":    property("integer", "从第几行开始读（从 1 开始）"),
@@ -188,7 +188,11 @@ func (s *Session) execFor(path string) (executor.Executor, error) {
 
 // confine 限制免确认的只读工具（Read/Glob/Grep）只看任务工作目录、ReadRoots 和推理服务器上开放的目录：
 // 它们不经过权限判断，读其他位置要用 Bash，由运行器的权限模式决定，与本地模式“工作目录外需要确认”一致。
+// DeviceDecides 时由设备一侧按权限模式决定，这里不拦。
 func (s *Session) confine(path string) error {
+	if s.DeviceDecides {
+		return nil
+	}
 	roots := append([]string{s.Root}, s.ReadRoots...)
 	if s.Server != nil {
 		roots = append(roots, s.Server.Dir)

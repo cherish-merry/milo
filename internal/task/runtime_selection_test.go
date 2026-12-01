@@ -2,6 +2,7 @@ package task
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +59,28 @@ func TestCodexAuthStatus(t *testing.T) {
 	}
 	if got := codexAuthStatus(nil, errors.New("timeout"), false); got != AuthUnknown {
 		t.Fatalf("unknown probe: got %q", got)
+	}
+}
+
+func TestResolveExplainsUnavailableRuntime(t *testing.T) {
+	providers := TaskProviders{
+		"codex": {Info: RuntimeInfo{ID: "codex", Name: "Codex", Installed: true, Reason: "probe_failed"}},
+		"grok":  {Info: RuntimeInfo{ID: "grok", Name: "Grok", Reason: "not_installed"}},
+	}
+	cases := []struct{ id, locale, want string }{
+		{"codex", "zh-CN", "Codex 本机检测没有通过"},
+		{"grok", "zh-CN", "本机没有找到 Grok"},
+		{"codex", "en", "The local check for Codex failed"},
+		{"grok", "", "Grok was not found"},
+	}
+	for _, c := range cases {
+		_, err := providers.Resolve(c.id)
+		got := LocalizeError(err, c.locale)
+		if got == nil || !strings.Contains(got.Error(), c.want) || strings.Contains(got.Error(), "task protocol") {
+			t.Errorf("Resolve(%s) in %q = %v, want message containing %q", c.id, c.locale, got, c.want)
+		}
+	}
+	if LocalizeError(nil, "zh-CN") != nil {
+		t.Error("nil stays nil")
 	}
 }

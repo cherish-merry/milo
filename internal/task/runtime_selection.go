@@ -45,6 +45,10 @@ const (
 	InstallManual     = "manual"
 )
 
+// helpProbeTimeout 是 Claude Code、Codex 能力探测（--help）的超时：十来个探测进程同时启动，
+// 机器忙（刚跑完构建、Windows 杀毒扫描）时原来的 2 秒会把可用的 CLI 误判成探测失败。
+const helpProbeTimeout = 8 * time.Second
+
 // deepSeekProbeTimeout 是 dsh ACP 能力探测的超时：dsh 是 Node 程序，加载 ACP profile 冷启动实测
 // 可达 5–12 秒，原来的 8 秒会把可用的 dsh 误判成探测失败。
 const deepSeekProbeTimeout = 20 * time.Second
@@ -116,13 +120,62 @@ func (p TaskProviders) Resolve(id string) (runner.Agent, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown runtime %q", id)
 	}
-	if !provider.Info.TaskCapable {
-		return nil, errors.New("runtime does not support the task protocol")
-	}
-	if !provider.Info.Available || provider.Agent == nil {
-		return nil, errors.New("runtime is unavailable; refresh local discovery")
+	if !provider.Info.TaskCapable || !provider.Info.Available || provider.Agent == nil {
+		return nil, unavailableError(provider.Info)
 	}
 	return provider.Agent, nil
+}
+
+// RuntimeUnavailableError 说明运行时为什么用不了、用户该做什么，不再笼统地说“不支持任务协议”。
+// Error() 是英文；给用户看时按界面语言用 Message（见 LocalizeError）。
+type RuntimeUnavailableError struct {
+	ID, Name, Reason string
+}
+
+func unavailableError(info RuntimeInfo) error {
+	name := info.Name
+	if name == "" {
+		name = info.ID
+	}
+	return &RuntimeUnavailableError{ID: info.ID, Name: name, Reason: info.Reason}
+}
+
+func (e *RuntimeUnavailableError) Error() string { return e.Message("en") }
+
+// Message 按 locale 给出提示：zh 开头用中文，其余英文。
+func (e *RuntimeUnavailableError) Message(locale string) string {
+	zh := strings.HasPrefix(strings.ToLower(locale), "zh")
+	pick := func(chinese, english string) string {
+		if zh {
+			return chinese
+		}
+		return english
+	}
+	switch e.Reason {
+	case "not_installed":
+		return pick(fmt.Sprintf("本机没有找到 %s，请安装后在设置的运行时里重新检测，或换一个运行时", e.Name),
+			fmt.Sprintf("%s was not found on this computer. Install it and detect runtimes again in Settings, or switch to another runtime", e.Name))
+	case "probe_failed":
+		return pick(fmt.Sprintf("%s 本机检测没有通过（命令超时或启动失败），请在设置的运行时里重新检测后再发送", e.Name),
+			fmt.Sprintf("The local check for %s failed (the command timed out or did not start). Detect runtimes again in Settings, then resend", e.Name))
+	case "missing_capabilities":
+		return pick(fmt.Sprintf("%s 版本太旧，缺少 Milo 需要的功能，请升级后在设置的运行时里重新检测", e.Name),
+			fmt.Sprintf("%s is too old and lacks features Milo needs. Update it, then detect runtimes again in Settings", e.Name))
+	case "not_configured":
+		return pick(fmt.Sprintf("%s 还没有登录，请先在设置里登录", e.Name),
+			fmt.Sprintf("%s is not signed in. Sign in from Settings first", e.Name))
+	}
+	return pick(fmt.Sprintf("%s 暂时不可用，请在设置的运行时里重新检测", e.Name),
+		fmt.Sprintf("%s is unavailable right now. Detect runtimes again in Settings", e.Name))
+}
+
+// LocalizeError 把运行时不可用的错误换成 locale 对应语言的提示，其他错误原样返回。
+func LocalizeError(err error, locale string) error {
+	var unavailable *RuntimeUnavailableError
+	if errors.As(err, &unavailable) {
+		return errors.New(unavailable.Message(locale))
+	}
+	return err
 }
 
 func (t *Task) EffectiveRuntime() string {
@@ -233,7 +286,7 @@ func discoverClaude(ctx context.Context, agent runner.Agent) TaskProvider {
 			defer wg.Done()
 			auth, account = claudeAuth(probeOutput(ctx, 5*time.Second, path, "auth", "status"))
 		}()
-		out, err := probeOutput(ctx, 2*time.Second, path, "--help")
+		out, err := probeOutput(ctx, helpProbeTimeout, path, "--help")
 		if err != nil {
 			claude.Reason = "probe_failed"
 		} else {
@@ -294,7 +347,7 @@ func discoverCodex(ctx context.Context, agent runner.Agent) TaskProvider {
 		wg.Add(1)
 		go func(i int, command []string) {
 			defer wg.Done()
-			probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			probeCtx, cancel := context.WithTimeout(ctx, helpProbeTimeout)
 			defer cancel()
 			probe := platform.CommandContext(probeCtx, codexBinary, command...)
 			probe.WaitDelay = time.Second
@@ -353,7 +406,7 @@ func discoverGrok(ctx context.Context, agent runner.Agent) TaskProvider {
 		return TaskProvider{Info: info, Agent: grok}
 	}
 	info.Installed = true
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, helpProbeTimeout)
 	defer cancel()
 	probe := platform.CommandContext(probeCtx, path, "--no-auto-update", "agent", "--help")
 	probe.WaitDelay = time.Second

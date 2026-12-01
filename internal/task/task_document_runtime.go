@@ -47,6 +47,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	}
 	if rt.Providers != nil {
 		rt.Agent, err = rt.Providers.Resolve(t.EffectiveRuntime())
+		err = LocalizeError(err, rt.Locale)
 	} else if t.EffectiveRuntime() != LegacyTaskRuntime {
 		err = errors.New("task runtime has no registered adapter")
 	}

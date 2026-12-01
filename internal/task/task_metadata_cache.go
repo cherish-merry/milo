@@ -17,6 +17,7 @@ type metadataSnapshot struct {
 	workspace      *TaskWorkspace
 	runtime        string
 	sessionRuntime string
+	rounds         int
 }
 
 // metadataCache 以 task.json 的绝对路径为键，所有 Store 共用（同一数据目录可能有多个 Store 值）。
@@ -31,7 +32,7 @@ func (f *Store) metadataPath(id string) (string, error) {
 }
 
 func snapshotOf(info os.FileInfo, raw []byte, t *Task) *metadataSnapshot {
-	snapshot := &metadataSnapshot{info: info, raw: raw, document: append(json.RawMessage(nil), t.Document...), runtime: t.Runtime, sessionRuntime: t.SessionRuntime}
+	snapshot := &metadataSnapshot{info: info, raw: raw, document: append(json.RawMessage(nil), t.Document...), runtime: t.Runtime, sessionRuntime: t.SessionRuntime, rounds: t.Rounds}
 	if t.Workspace != nil {
 		workspace := *t.Workspace
 		snapshot.workspace = &workspace

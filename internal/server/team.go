@@ -765,7 +765,7 @@ func (s *Service) startDelegation(parent *task.Task, g *team.Group, node task.Mi
 	}
 	runtimeID := runner.TaskRuntimeFor(role.Binding.Runtime, role.Binding.Model)
 	if _, err = s.taskProviders(context.Background()).Resolve(runtimeID); err != nil {
-		return fail("它的运行时现在用不了（" + err.Error() + "）")
+		return fail("它的运行时现在用不了（" + task.LocalizeError(err, "zh-CN").Error() + "）")
 	}
 	child, err := s.Store.CreateTaskSharingWorkspace(nodeTitle(node), runtimeID, s.sharedWorkspace(parent))
 	if err != nil {
