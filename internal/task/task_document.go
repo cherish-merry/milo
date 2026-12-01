@@ -57,7 +57,8 @@ func applyTaskDocument(t *Task, data []byte) bool {
 				if round, ok := rounds[plan[i].ID]; ok {
 					plan[i].Round = round
 				} else {
-					plan[i].Round = t.Rounds
+					// 第一条消息之前就定好的项（开任务时带的清单）算第一轮。
+					plan[i].Round = max(1, t.Rounds)
 				}
 			}
 			t.Plan = plan

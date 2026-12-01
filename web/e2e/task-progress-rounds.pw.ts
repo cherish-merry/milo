@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 import type { Task, TaskEvent } from '../src/task/model'
 
-// 聊了好几轮的任务：进度图只画最近一轮新加的项和以前没做完的项，以前做完的收成「此前 N 项」，点开是按轮分组的列表。
+// 聊了好几轮的任务：进度图只画最近一轮新加的项和以前没做完的项，以前各轮各是一张图，在浮层里往上滚着看。
 // 只用 GET 桩数据，不连后端。
 const shots = resolve(process.cwd(), '../.milo/tasks/progress-rounds')
 const start = Date.parse('2026-12-01T09:00:00Z')
@@ -45,42 +45,82 @@ const long: Item[] = [
 ]
 const asks = ['讲一下自动更新怎么做', '打一版带自动更新的安装包', '把 Milo Cloud 上线到美服，并加备份', '官网下载改成去 GitHub，再精简首屏']
 
-test('图里只有最近一轮和以前没做完的项，头部只数这些；以前做完的收成一个节点', async ({ page }) => {
+test('展开停在当前这一轮：这张图里只有最近一轮和以前没做完的项，头部只数这些；没有「此前」节点', async ({ page }) => {
   await open(page, fixture(long, asks))
   const head = page.locator('.progress-graph-head')
   await expect(head.locator('.progress-graph-right')).toContainText('本轮 1/4')
   await head.hover()
-  await expect(page.locator('.pnode:not(.is-result):not(.is-history)')).toHaveCount(4)
-  await expect(page.locator('.pnode', { hasText: '精简官网首屏' })).toHaveClass(/is-active/)
-  await expect(page.locator('.pnode', { hasText: '给安装包做公证' })).toHaveClass(/is-wait/)
-  await expect(page.locator('.pnode', { hasText: '讲清自动更新机制' })).toHaveCount(0)
-  await expect(page.locator('.pnode.is-history .lbl')).toHaveText('此前 8 项')
+  const current = page.locator('.progress-graph-round.is-current')
+  await expect(current.locator('.pnode:not(.is-result)')).toHaveCount(4)
+  await expect(current.locator('.pnode', { hasText: '精简官网首屏' })).toHaveClass(/is-active/)
+  await expect(current.locator('.pnode', { hasText: '给安装包做公证' })).toHaveClass(/is-wait/)
+  await expect(page.locator('.pnode', { hasText: '此前' })).toHaveCount(0)
+  await expect(current).toBeInViewport({ ratio: 0.9 })
+  const atBottom = await page.locator('.progress-graph-rounds').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2 && el.scrollHeight > el.clientHeight)
+  expect(atBottom).toBe(true)
   await page.waitForTimeout(300)
-  await page.screenshot({ path: resolve(shots, 'graph-this-round.png') })
+  await page.screenshot({ path: resolve(shots, 'rounds-current.png') })
 })
 
-test('点「此前 N 项」换成按轮分组的列表，新的在上，写着那一轮用户说了什么和每项交付了什么；能回到本轮', async ({ page }) => {
+test('往上滚是以前各轮，一轮一张图，从旧到新排，写着那一轮用户说了什么', async ({ page }) => {
   await open(page, fixture(long, asks))
-  await page.locator('.progress-graph-head').hover()
-  await page.locator('.pnode.is-history').click()
+  await page.locator('.progress-graph-head').click()
   const rounds = page.locator('.progress-graph-round')
-  await expect(rounds).toHaveCount(3)
-  await expect(rounds.nth(0).locator('h4')).toContainText('第 3 轮')
-  await expect(rounds.nth(0).locator('h4')).toContainText('把 Milo Cloud 上线到美服')
-  await expect(rounds.nth(0).locator('li')).toHaveCount(3)
-  await expect(rounds.nth(2).locator('li').first()).toContainText('讲清自动更新机制，已验收。')
+  await expect(rounds).toHaveCount(4)
+  await expect(rounds.nth(0).locator('h4')).toContainText('第 1 轮')
+  await expect(rounds.nth(0).locator('h4')).toContainText('讲一下自动更新怎么做')
+  await expect(rounds.nth(0).locator('.pnode:not(.is-result)')).toHaveCount(3)
+  await expect(rounds.nth(1).locator('.pnode:not(.is-result)')).toHaveCount(2)
+  await expect(rounds.nth(2).locator('.pnode.is-result')).toHaveClass(/is-done/)
+  await expect(rounds.nth(0)).not.toBeInViewport()
+  await page.locator('.progress-graph-rounds').hover()
+  await page.mouse.wheel(0, -170)
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: resolve(shots, 'rounds-scrolled-up.png') })
+  await page.mouse.wheel(0, -2000)
+  await expect(rounds.nth(0)).toBeInViewport()
+  await rounds.nth(0).locator('.pnode', { hasText: '讲清自动更新机制' }).hover()
+  await expect(page.locator('.progress-graph-caption')).toContainText('讲清自动更新机制，已验收。')
   await page.waitForTimeout(300)
-  await page.screenshot({ path: resolve(shots, 'history-list.png') })
-  await page.locator('.progress-graph-back').click()
-  await expect(page.locator('.pnode.is-history')).toBeVisible()
+  await page.screenshot({ path: resolve(shots, 'rounds-top.png') })
 })
 
-test('只有一轮、或旧任务没有轮次时照旧全画，不出现「此前」', async ({ page }) => {
-  await open(page, fixture(long.slice(0, 3).map(item => ({ ...item, round: undefined })), asks.slice(0, 1)))
+test('只有一轮、或旧任务没有轮次时照旧只有一张图', async ({ page }) => {
+  // 旧任务：清单项没有轮次，任务也没有轮次计数。
+  const task = fixture(long.slice(0, 3).map(item => ({ ...item, round: undefined })), asks.slice(0, 1))
+  delete task.rounds
+  await open(page, task)
   const head = page.locator('.progress-graph-head')
   await expect(head.locator('.progress-graph-right')).toContainText('3/3')
   await expect(head.locator('.progress-graph-right')).not.toContainText('本轮')
   await head.hover()
   await expect(page.locator('.pnode:not(.is-result)')).toHaveCount(3)
-  await expect(page.locator('.pnode.is-history')).toHaveCount(0)
+  await expect(page.locator('.progress-graph-rounds')).toHaveCount(0)
+})
+
+test('上一轮都做完后又来一条消息、这一轮还没加清单项：进度条换成这一轮，不再写上一轮的几分之几；上一轮的图在上面', async ({ page }) => {
+  const task = fixture(long.slice(0, 3), asks.slice(0, 2))
+  await open(page, task)
+  const head = page.locator('.progress-graph-head')
+  await expect(head.locator('.progress-graph-title')).toHaveText('在做')
+  await expect(head.locator('.progress-graph-right')).not.toContainText('3/3')
+  await head.hover()
+  await expect(page.locator('.progress-graph-round.is-current .pnode:not(.is-result)')).toHaveCount(0)
+  await expect(page.locator('.progress-graph-round').first().locator('.pnode:not(.is-result)')).toHaveCount(3)
+  await expect(page.locator('.progress-graph-caption')).toContainText('这一轮没加新清单项')
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: resolve(shots, 'new-round-no-items.png') })
+})
+
+test('这一轮没加清单项但 Agent 列了待办：当前这一轮是待办，上一轮的图在上面', async ({ page }) => {
+  const task = fixture(long.slice(0, 3), asks.slice(0, 2))
+  task.events.push({ seq: task.events.length + 1, kind: 'todos', time: time(task.events.length * 60), todos: [{ id: '1', text: '改对比表里的旧说法', status: 'in_progress' }, { id: '2', text: '重读一遍报告', status: 'pending' }] } as TaskEvent)
+  await open(page, task)
+  const head = page.locator('.progress-graph-head')
+  await expect(head.locator('.progress-graph-meta')).toContainText('改对比表里的旧说法')
+  await head.hover()
+  await expect(page.locator('.progress-graph-round.is-current .progress-graph-todos li')).toHaveCount(2)
+  await expect(page.locator('.progress-graph-round').first().locator('.pnode:not(.is-result)')).toHaveCount(3)
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: resolve(shots, 'new-round-todos.png') })
 })
