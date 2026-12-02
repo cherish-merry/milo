@@ -7,6 +7,7 @@ import { UsageSettings } from './UsageStats'
 import { DataDirSettings } from './DataDirSettings'
 import { AppUpdateSettings } from './AppUpdateSettings'
 import { BetaSettings } from './features'
+import { MobileAccessSettings } from './MobileAccessSettings'
 import { runtimeStatusText, type RuntimeInfo } from './runtimeStatus'
 import { RuntimeOverviewSettings, type OnboardingController } from './Onboarding'
 import { InferenceServiceDialog, preferServiceModel, serviceRuntime, useServiceModels } from './InferenceService'
@@ -81,7 +82,7 @@ export function RuntimeSettings({ controller, onboarding, close, zh, focus }: { 
     <main className="runtime-settings" aria-labelledby="runtime-settings-title">
       <div className="settings-content">
         <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '订阅与用量' : 'Subscription and usage') : (zh ? '通用' : 'General')}</h1>{section === 'general' && <p>{zh ? '个性化你的 Milo 工作区。' : 'Personalize your Milo workspace.'}</p>}{section === 'usage' && <p>{zh ? '你的 Milo Cloud 订阅和用量。' : 'Your usage of Milo Cloud.'}</p>}</header>
-        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/>{onboarding && <RuntimeOverviewSettings zh={zh} ob={onboarding}/>}<BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><DataDirSettings zh={zh}/><AppUpdateSettings zh={zh}/></>}
+        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/>{onboarding && <RuntimeOverviewSettings zh={zh} ob={onboarding}/>}<BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><MobileAccessSettings zh={zh} openBilling={() => setSection('usage')}/><DataDirSettings zh={zh}/><AppUpdateSettings zh={zh}/></>}
       </div>
     </main>{confirmation}
   </div>

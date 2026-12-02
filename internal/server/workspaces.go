@@ -17,6 +17,10 @@ import (
 
 // 目录操作只允许本机页面直连；不信任代理头，避免远程调用、DNS 重绑定和跨站请求。
 func localWorkspaceRequest(r *http.Request) bool {
+	// 经手机访问白名单进来的请求（见 mobile_access.go）：不是本机请求，但来自用户自己登录并放行的手机页面。
+	if trustedMobileRequest(r) {
+		return true
+	}
 	if !loopbackRequest(r) {
 		return false
 	}

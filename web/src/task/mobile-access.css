@@ -1,0 +1,14 @@
+/* 设置里的「手机访问」：状态行、二维码和地址。 */
+.mobile-access-status{display:flex;align-items:center;gap:8px;color:var(--muted)}
+.mobile-access-status::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.mobile-access-status.is-online{color:var(--milo-success)}
+.mobile-access-status.is-online::before{background:var(--milo-success)}
+.mobile-access-status.is-blocked{color:var(--milo-danger,#b3261e)}
+.mobile-access-status.is-blocked::before{background:var(--milo-danger,#b3261e)}
+.mobile-access-link{padding:0;border:0;background:none;color:var(--accent);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.settings-row.mobile-access-open{justify-content:flex-start;align-items:flex-start;gap:20px}
+.mobile-access-qr{flex:none;width:136px;height:136px;border-radius:8px;border:1px solid var(--line)}
+.mobile-access-url{display:flex;align-items:center;gap:8px;min-width:0}
+.mobile-access-url code{min-width:0;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
+.mobile-access-url button{flex:none;min-height:28px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit;font:inherit;font-size:12px;cursor:pointer}
+@media(max-width:600px){.settings-row.mobile-access-open{flex-direction:column}}

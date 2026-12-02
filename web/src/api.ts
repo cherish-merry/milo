@@ -1,6 +1,11 @@
 import { fetchWithDiagnostics, friendlyTransportError, requestLocale } from './apiPresentation'
 
-export const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+// 接口地址默认是当前页面的同源地址。手机网页经 Milo Cloud 转到某台电脑时，在启动时用 configureApi 换成那台电脑的转发前缀，
+// 并给每个请求带上手机页面的标记头（见 mobile/）。模块用到 API_URL 时都是现取的，改了立即生效。
+export let API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+let extraHeaders: Record<string, string> = {}
+export function configureApi(base: string, headers: Record<string, string> = {}) { API_URL = base.replace(/\/$/, ''); extraHeaders = headers }
+export function apiHeaders(): Record<string, string> { return extraHeaders }
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly diagnostics: string = message) {
@@ -26,7 +31,7 @@ export function openExternalURL(url: string): Promise<unknown> {
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetchWithDiagnostics(`${API_URL}${path}`, {
     ...init,
-    headers: { Accept: 'application/json', 'Accept-Language': requestLocale(), 'Content-Type': 'application/json', ...init?.headers },
+    headers: { ...extraHeaders, Accept: 'application/json', 'Accept-Language': requestLocale(), 'Content-Type': 'application/json', ...init?.headers },
   })
   if (!response.ok) {
     const body = (await response.text()) || response.statusText
@@ -75,6 +80,7 @@ export function uploadChatFile(file: File, progress: (ratio: number) => void, si
     xhr.open('POST', `${API_URL}/api/uploads`)
     xhr.setRequestHeader('Accept', 'application/json')
     xhr.setRequestHeader('Accept-Language', requestLocale())
+    for (const [key, value] of Object.entries(extraHeaders)) xhr.setRequestHeader(key, value)
     xhr.upload.onprogress = event => { if (event.lengthComputable) progress(event.loaded / event.total) }
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) { try { resolve(JSON.parse(xhr.responseText)) } catch { reject(new ApiError(xhr.responseText || 'invalid response', xhr.status)) } }

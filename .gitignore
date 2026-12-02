@@ -8,6 +8,7 @@
 /.milo-data/
 /web/node_modules/
 /web/dist/
+/web/dist-mobile/
 /web/.env.local
 /web/.env.*.local
 *.log

@@ -107,6 +107,9 @@ type Service struct {
 	bridgeBase string
 	proxyTools bool
 	remoteOnly bool
+	// mobile 是手机访问的开关和到 Milo Cloud 的连接（见 mobile_access.go）。
+	mobileOnce sync.Once
+	mobile     *mobileAccess
 }
 
 func New(dataDir, projectRoot string) *Service {
@@ -154,6 +157,8 @@ func (s *Service) Handler() http.Handler {
 		if s.skillSync != nil {
 			go s.skillSync.Run(context.Background())
 		}
+		// 上次开着手机访问的，启动后自动连回 Milo Cloud。
+		s.mobileAccess().start()
 	})
 	mux := http.NewServeMux()
 	s.registerTasks(mux)
@@ -168,6 +173,7 @@ func (s *Service) Handler() http.Handler {
 	s.registerAccount(mux)
 	s.registerConnectors(mux)
 	s.registerRemote(mux)
+	s.registerMobileAccess(mux)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/debug", func(w http.ResponseWriter, _ *http.Request) {

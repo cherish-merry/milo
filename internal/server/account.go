@@ -332,6 +332,8 @@ func (s *Service) completeAccountLogin(ctx context.Context, current *accountLogi
 	}
 	// 换了账号：立即按新的账号同步技能。
 	s.skillSync.Wake()
+	// 开着手机访问的话，用新的登录马上重连。
+	s.mobileAccess().nudge()
 	return result, nil
 }
 
@@ -344,6 +346,7 @@ func (s *Service) logoutAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	revokeInferenceLogin(old)
+	s.mobileAccess().nudge()
 	writeJSON(w, http.StatusOK, s.accountView(r.Context()))
 }
 

@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "dev:mobile": "vite --config vite.mobile.config.ts",
+    "build:mobile": "tsc -b && vite build --config vite.mobile.config.ts",
     "test:layout": "playwright test"
   },
   "dependencies": {
@@ -19,6 +21,7 @@
     "@tiptap/starter-kit": "^3.31.4",
     "@vitejs/plugin-react": "^6.1.1",
     "lucide-react": "^1.47.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-markdown": "^10.1.0",
