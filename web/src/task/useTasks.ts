@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChatFile, ChatImage } from '../model'
-import { ApiError } from '../api'
+import { ApiError, onPhone } from '../api'
 import { taskAPI } from './api'
 import { subscribeTaskStream, taskStreamConnected, type LiveText } from './taskStream'
 import type { Task, TaskSnapshot } from './model'
@@ -27,8 +27,11 @@ function timed(parent: AbortSignal) {
 export function mergeSnapshot(old: TaskSnapshot | undefined, next: TaskSnapshot): TaskSnapshot {
   const from = next.events_from || 0
   if (!from || !old || old.task.id !== next.task.id) return next
-  const kept = old.task.events.slice(0, from)
-  if (kept.length < from) return next
+  // 手机第一次打开任务时只拿到最近的一段记录（不从第 1 条开始），按记录序号对齐。
+  const offset = Math.max((old.task.events[0]?.seq || 1) - 1, 0), count = from - offset
+  if (count < 0) return next
+  const kept = old.task.events.slice(0, count)
+  if (kept.length < count) return next
   return { ...next, task: { ...next.task, events: [...kept, ...next.task.events] } }
 }
 // 推送来的未落盘流式文字，附上收到的时间。
@@ -62,6 +65,9 @@ export function useTasks(locale: string) {
   useEffect(() => {
     const abort = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined, listTimer: ReturnType<typeof setTimeout> | undefined
     let inflight = false, againTask = false, againList = false, lastList = 0
+    // 手机上任务列表隔几秒才取一次：每次都要经加密通道收下、解密、重画整个侧栏，任务运行时每秒一次会让界面发卡；
+    // 正在看的任务不受影响，它的新记录照常立刻取。
+    const listGap = onPhone() ? 5000 : 1000
     // 列表与当前任务并行请求、互不等待；当前任务被别处删除时列表照常刷新，并回到新建页。
     // 有推送连接（/api/stream）时任务一有变化就取：当前任务立即增量取，列表最多每秒一次；定时轮询只作兜底
     // （运行中 3s、空闲 10s）。没有推送时与以前一样：运行中 500ms、空闲 1s。
@@ -100,11 +106,12 @@ export function useTasks(locale: string) {
         void poll(task, list); return
       }
       const streaming = taskStreamConnected()
-      timer = setTimeout(poll, document.hidden ? 3000 : streaming ? (running.current ? 3000 : 10000) : running.current ? 500 : 1000)
+      // 兜底的定时刷新在手机上同样不必每次都带上列表。
+      timer = setTimeout(() => void poll(true, !onPhone() || Date.now() - lastList >= listGap), document.hidden ? 3000 : streaming ? (running.current ? 3000 : 10000) : running.current ? 500 : 1000)
     }
     function pushed(task: boolean) {
       if (document.hidden) return
-      const wait = lastList + 1000 - Date.now()
+      const wait = lastList + listGap - Date.now()
       if (wait <= 0) { void poll(task, true); return }
       if (task) void poll(true, false)
       if (!listTimer) listTimer = setTimeout(() => { listTimer = undefined; void poll(false, true) }, wait)

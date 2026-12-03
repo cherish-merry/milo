@@ -8,9 +8,13 @@
     "build": "tsc -b && vite build",
     "dev:mobile": "vite --config vite.mobile.config.ts",
     "build:mobile": "tsc -b && vite build --config vite.mobile.config.ts",
+    "build:app": "tsc -b && vite build --config vite.mobile.config.ts && node scripts-build-app.mjs",
     "test:layout": "playwright test"
   },
   "dependencies": {
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "@tiptap/extension-placeholder": "^3.31.4",
     "@tiptap/extension-table": "^3.31.4",
     "@tiptap/extension-task-item": "^3.31.4",

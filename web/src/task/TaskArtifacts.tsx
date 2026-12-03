@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, ArrowLeft, ExternalLink, Eye, FileText, FolderOpen, History, Link2, LoaderCircle, MonitorPlay, Package, SquareArrowOutUpRight, Trash2, X } from 'lucide-react'
-import { API_URL, ApiError } from '../api'
+import { API_URL, ApiError, apiTransport, onPhone } from '../api'
+import { useApiSrc } from '../apiMedia'
 import { externalLink } from '../externalLink'
 import { taskAPI } from './api'
 import { ArtifactDocument, boundedText } from './ArtifactDocument'
@@ -20,8 +21,10 @@ export function taskArtifactDisplayName(artifact: TaskArtifact, outputs?: TaskOu
 // 预览弹窗挂在 body 上：结果浮层的「点外面收起」「移开收起」「Esc 收起」都要把它当成自己的一部分，否则一点预览浮层就收起、预览跟着被卸掉。
 export function artifactPreviewOpen() { return !!document.querySelector('.task-artifact-modal-backdrop') }
 export function insideArtifactPreview(target: EventTarget | null) { return target instanceof Element && !!target.closest('.task-artifact-modal-backdrop') }
-export type TaskArtifactFormat = 'markdown' | 'pdf' | 'image' | 'text' | 'unsupported'
+export type TaskArtifactFormat = 'markdown' | 'pdf' | 'image' | 'text' | 'html' | 'unsupported'
 export function taskArtifactFormat(name: string): TaskArtifactFormat {
+  // 网页类产出在电脑上交给默认浏览器打开；手机上没有这条路，直接在预览里显示。
+  if (/\.html?$/i.test(name) && onPhone()) return 'html'
   if (/\.(md|markdown)$/i.test(name)) return 'markdown'
   if (/\.pdf$/i.test(name)) return 'pdf'
   if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return 'image'
@@ -34,7 +37,7 @@ function useArtifactOpener(taskID: string, zh: boolean) {
   const [opening, setOpening] = useState(''), [errors, setErrors] = useState<Record<string, string>>({})
   async function open(artifact: TaskArtifact, reveal = false) {
     setOpening(artifact.id); setErrors(({ [artifact.id]: _, ...rest }) => rest)
-    try { await taskAPI.openArtifact(taskID, artifact.id, zh ? 'zh-CN' : 'en', reveal) }
+    try { if (onPhone()) await saveToPhone(taskID, artifact); else await taskAPI.openArtifact(taskID, artifact.id, zh ? 'zh-CN' : 'en', reveal) }
     catch (e) {
       // 路由不存在时服务端返回纯文本 “404 page not found”：后端还是没有打开接口的旧版本。
       const stale = e instanceof ApiError && e.status === 404 && /page not found/i.test(e.message)
@@ -49,9 +52,10 @@ function useArtifactOpener(taskID: string, zh: boolean) {
 // 用默认应用打开、在访达/资源管理器里显示所在文件夹，两个按钮成对出现。
 function OpenArtifactButtons({ artifact, name, zh, opener, className }: { artifact: TaskArtifact; name: string; zh: boolean; opener: ReturnType<typeof useArtifactOpener>; className?: string }) {
   const busy = opener.opening === artifact.id
-  const openLabel = zh ? '用默认应用打开' : 'Open with default app', revealLabel = zh ? '打开所在文件夹' : 'Show in folder'
+  const phone = onPhone()
+  const openLabel = phone ? (zh ? '保存到手机' : 'Save to phone') : (zh ? '用默认应用打开' : 'Open with default app'), revealLabel = zh ? '打开所在文件夹' : 'Show in folder'
   return <>
-    <button type="button" className={className} disabled={busy} onClick={() => void opener.open(artifact, true)} aria-label={`${revealLabel} · ${name}`} title={revealLabel}><FolderOpen size={15} /></button>
+    {!phone && <button type="button" className={className} disabled={busy} onClick={() => void opener.open(artifact, true)} aria-label={`${revealLabel} · ${name}`} title={revealLabel}><FolderOpen size={15} /></button>}
     <button type="button" className={className} disabled={busy} onClick={() => void opener.open(artifact)} aria-label={`${openLabel} · ${name}`} title={openLabel}>{busy ? <LoaderCircle size={15} className="spin" /> : <SquareArrowOutUpRight size={15} />}</button>
   </>
 }
@@ -90,14 +94,54 @@ function PdfPreview({ url, title, zh }: { url: string; title: string; zh: boolea
   return <iframe title={title} src={src} />
 }
 
+// 手机上预览网页类产出：取回内容后放进隔离的框里显示。框没有同源权限，读不到这个界面的任何数据（包括配对凭据），
+// 也不能把整个界面带走；页面自己的脚本可以运行，所以单文件的网页、小游戏能直接看。引用旁边其他文件的页面只能显示它自己那部分。
+const HTML_PREVIEW_LIMIT = 8 << 20
+function HtmlPreview({ url, title, zh }: { url: string; title: string; zh: boolean }) {
+  const [text, setText] = useState<string>(), [error, setError] = useState(''), [retry, setRetry] = useState(0)
+  useEffect(() => {
+    const abort = new AbortController(); setText(undefined); setError('')
+    void fetch(url, { signal: abort.signal }).then(async response => {
+      if (!response.ok) throw new Error(`${zh ? '预览失败' : 'Preview failed'} (${response.status})`)
+      const value = await boundedText(response, HTML_PREVIEW_LIMIT); if (!abort.signal.aborted) setText(value)
+    }).catch(e => { if (!abort.signal.aborted) setError((e as Error).message === 'too-large' ? (zh ? '文件太大，无法在这里预览，可以保存到手机后打开。' : 'Too large to preview here. Save it to your phone to open it.') : (e as Error).message) })
+    return () => abort.abort()
+  }, [url, zh, retry])
+  if (error) return <div role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>{zh ? '重试' : 'Retry'}</button></div>
+  if (text === undefined) return <p role="status">{zh ? '正在加载预览…' : 'Loading preview…'}</p>
+  return <iframe title={title} className="task-artifact-html" sandbox="allow-scripts allow-forms allow-pointer-lock" srcDoc={text} />
+}
+
+function ArtifactImage({ url, name, zh }: { url: string; name: string; zh: boolean }) {
+  const { src, failed } = useApiSrc(url)
+  if (failed) return <div role="alert">{zh ? '图片加载失败' : 'Could not load the image'}</div>
+  if (!src) return <p role="status">{zh ? '正在加载预览…' : 'Loading preview…'}</p>
+  return <img src={src} alt={name} />
+}
+
+// 在手机上「打开」产出：App 里经加密通道取回文件，交给原生外壳存到手机并调出系统的分享 / 打开方式；
+// 手机网页里交给浏览器下载。
+async function saveToPhone(taskID: string, artifact: TaskArtifact) {
+  const url = taskArtifactURL(taskID, artifact.id), via = apiTransport()
+  if (!via) { window.open(url, '_blank', 'noopener'); return }
+  if (!window.ReactNativeWebView) throw new Error('save unavailable')
+  const response = await via.fetch(url)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  let binary = ''
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'save', name: artifact.name, mime: response.headers.get('Content-Type') || 'application/octet-stream', data: btoa(binary) }))
+}
+
 function ArtifactBody({ taskID, artifact, zh }: { taskID: string; artifact: TaskArtifact; zh: boolean }) {
   const url = taskArtifactURL(taskID, artifact.id), format = taskArtifactFormat(artifact.name)
   return <>
     {format === 'markdown' && <TextPreview key={`${url}:${artifact.sha256}`} url={url} zh={zh} markdown />}
     {format === 'text' && <TextPreview key={`${url}:${artifact.sha256}`} url={url} zh={zh} />}
     {format === 'pdf' && <PdfPreview key={`${url}:${artifact.sha256}`} url={url} title={artifact.name} zh={zh} />}
-    {format === 'image' && <img src={url} alt={artifact.name} />}
-    {format === 'unsupported' && <p role="status">{zh ? '此格式无法在这里预览，请用本机默认应用打开。' : 'This format cannot be previewed here. Open it with the default app.'}</p>}
+    {format === 'image' && <ArtifactImage url={url} name={artifact.name} zh={zh} />}
+    {format === 'html' && <HtmlPreview key={`${url}:${artifact.sha256}`} url={url} title={artifact.name} zh={zh} />}
+    {format === 'unsupported' && <p role="status">{onPhone() ? (zh ? '此格式无法在这里预览，可以保存到手机后打开。' : 'This format cannot be previewed here. Save it to your phone to open it.') : (zh ? '此格式无法在这里预览，请用本机默认应用打开。' : 'This format cannot be previewed here. Open it with the default app.')}</p>}
   </>
 }
 

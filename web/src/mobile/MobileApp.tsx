@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ChevronRight, LogOut, Monitor, Plus } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowLeft, Check, ChevronRight, LogOut, Monitor, Pencil, Plus, X } from 'lucide-react'
 import { configureApi, request } from '../api'
 import { useI18n } from '../i18n'
 import { MiloMark } from '../ui/BrandIcons'
-import { useTasks } from '../task/useTasks'
-import { useInbox } from '../task/Topics'
-import { TaskConversation } from '../task/TaskConversation'
-import { TaskProgressGraph } from '../task/TaskProgressGraph'
-import { PanelBoundary } from '../task/PanelBoundary'
-import { firstLine, taskStatus } from '../task/taskStatus'
-import { relativeTime } from '../task/TaskListRow'
-import type { ListTask } from '../task/model'
+import { AccountProvider } from '../Account'
+import { TaskWorkspace } from '../task/TaskWorkspace'
+import { PairedApp, inApp } from './PairedApp'
 
 // 手机网页：登录 Milo Cloud（和电脑上同一个账号），选一台开着「允许手机访问」的电脑，之后看到的任务、发的消息、
 // 回答的提问都经 Milo Cloud 转给那台电脑（接口前缀换成 /api/mobile/hosts/<电脑>/x）。任务仍在电脑上执行，
@@ -41,7 +36,12 @@ async function cloud<T>(path: string, init?: RequestInit): Promise<T> {
 
 const hostFromURL = () => new URLSearchParams(location.search).get('host') || ''
 
+// App 里（原生外壳会注入 MILO_APP）不登录 Milo Cloud，而是扫码配对后直连或经中转连电脑，见 PairedApp.tsx。
 export function MobileApp() {
+  return inApp() ? <PairedApp /> : <WebApp />
+}
+
+function WebApp() {
   const { locale } = useI18n(), zh = locale === 'zh-CN'
   const [session, setSession] = useState<Session>(), [failure, setFailure] = useState('')
   const [hosts, setHosts] = useState<Host[]>(), [hostId, setHostId] = useState(hostFromURL)
@@ -104,7 +104,7 @@ export function MobileApp() {
     <button type="button" className="m-button is-quiet" onClick={() => void signOut()}>{zh ? '退出登录' : 'Sign out'}</button>
   </Shell>
   const host = hosts?.find(item => item.id === hostId)
-  if (hostId && (host || !hosts)) return <HostScreen key={hostId} id={hostId} name={host?.name || ''} zh={zh} locale={locale} leave={() => choose('')} many={(hosts?.length || 0) > 1} />
+  if (hostId && (host || !hosts)) return <HostScreen key={hostId} name={host?.name || ''} zh={zh} locale={locale} leave={() => choose('')} many={(hosts?.length || 0) > 1} configure={() => configureApi(`${MOBILE}/hosts/${encodeURIComponent(hostId)}/x`, HEADERS)} />
   return <Shell wide>
     <h1>{zh ? '选择电脑' : 'Choose a computer'}</h1>
     {hostId && hosts && <p className="m-note" role="alert">{zh ? '这台电脑现在不在线。请确认电脑上的 Milo 开着，并且在设置里打开了「允许手机访问」。' : 'That computer is offline. Make sure Milo is running on it with “Allow phone access” turned on in Settings.'}</p>}
@@ -115,7 +115,7 @@ export function MobileApp() {
   </Shell>
 }
 
-function Shell({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
+export function Shell({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
   return <main className={`m-shell${wide ? ' is-wide' : ''}`}><header className="m-brand"><MiloMark size={28} /><b>Milo</b></header>{children}</main>
 }
 
@@ -149,66 +149,10 @@ function SignIn({ zh, methods, error, clearError, done }: { zh: boolean; methods
   </Shell>
 }
 
-// HostScreen 是进了一台电脑之后的界面：任务列表、任务页、新建任务。
-function HostScreen({ id, name, zh, locale, leave, many }: { id: string; name: string; zh: boolean; locale: string; leave: () => void; many: boolean }) {
-  // 在第一次渲染、任何请求发出之前把接口前缀换成这台电脑的转发地址。
-  useState(() => { configureApi(`${MOBILE}/hosts/${encodeURIComponent(id)}/x`, HEADERS) })
-  const controller = useTasks(locale)
-  const [screen, setScreen] = useState<'list' | 'task' | 'new'>('list')
-  const [defaults, setDefaults] = useState<Defaults>({}), [workspace, setWorkspace] = useState('')
-  const inbox = useInbox(controller.snapshot?.inbox, zh)
-  // 手机上总是从任务列表开始，不沿用上次选中的任务。
-  const started = useRef(false)
-  useEffect(() => { if (!started.current) { started.current = true; if (controller.id) controller.select('') } })
-  useEffect(() => {
-    let alive = true
-    request<Defaults>('/api/mobile/defaults').then(value => {
-      if (!alive) return
-      setDefaults(value); setWorkspace(value.workspace_id || '')
-      // 新建任务的思考强度由任务钩子从本地草稿里读：把电脑上最近用的那一档放进去。
-      if (value.runtime) { try { if (value.effort) localStorage.setItem(`milo.task.draft.effort.${value.runtime}`, value.effort); else localStorage.removeItem(`milo.task.draft.effort.${value.runtime}`) } catch { /* 存不了就用运行时默认的。 */ } }
-    }, () => undefined)
-    return () => { alive = false }
-  }, [])
-  const task = controller.snapshot?.task
-  const shown = useMemo(() => (controller.tasks as ListTask[]).filter(item => !item.archived && !item.parent), [controller.tasks])
-  function open(taskId: string) { controller.select(taskId); setScreen('task') }
-  function back() { controller.select(''); setScreen('list') }
-  const title = name || (zh ? '我的电脑' : 'My computer')
-
-  if (screen === 'list') return <main className="m-host">
-    <header className="m-bar">{many ? <button type="button" className="m-icon" aria-label={zh ? '换一台电脑' : 'Switch computer'} onClick={leave}><ArrowLeft size={20} /></button> : <span className="m-icon" aria-hidden="true"><MiloMark size={24} /></span>}<div className="m-bar-title"><h1>{title}</h1><small>{zh ? '任务' : 'Tasks'}</small></div><button type="button" className="m-icon is-accent" aria-label={zh ? '新建任务' : 'New task'} onClick={() => { controller.select(''); setScreen('new') }}><Plus size={22} /></button></header>
-    {controller.error && !shown.length ? <p className="m-note is-error" role="alert">{controller.error}</p> : null}
-    {controller.loading && !controller.listed ? <p className="m-note" role="status">{zh ? '正在读取任务…' : 'Loading tasks…'}</p>
-      : shown.length ? <ul className="m-list is-tasks">{shown.map(item => <TaskRow key={item.id} task={item} zh={zh} open={() => open(item.id)} />)}</ul>
-      : <div className="m-empty"><b>{zh ? '这台电脑上还没有任务' : 'No tasks on this computer yet'}</b><p>{zh ? '点右上角的加号，从手机上发起第一个任务。' : 'Tap the plus button to start one from your phone.'}</p></div>}
-    {!many && <footer className="m-footer"><button type="button" className="m-text-button" onClick={leave}>{zh ? '电脑列表' : 'Computers'}</button></footer>}
-  </main>
-
-  const creating = screen === 'new' && !controller.id
-  const workspaces = defaults.workspaces || []
-  return <main className="m-host is-task">
-    <header className="m-bar"><button type="button" className="m-icon" aria-label={zh ? '返回任务列表' : 'Back to tasks'} onClick={back}><ArrowLeft size={20} /></button><div className="m-bar-title"><h1>{creating ? (zh ? '新任务' : 'New task') : firstLine(task?.name || task?.goal || '') || (zh ? '正在加载任务…' : 'Loading task…')}</h1><small>{title}</small></div></header>
-    {task && task.mode !== 'chat' && (!!task.plan?.length || !!controller.snapshot?.active) && <div className="m-progress"><TaskProgressGraph task={task} active={!!controller.snapshot?.active} zh={zh} openTask={open} /></div>}
-    {!creating && !task ? <p className="m-note" role={controller.error ? 'alert' : 'status'}>{controller.error || (zh ? '正在加载任务…' : 'Loading task…')}</p>
-      : <PanelBoundary key={`chat:${controller.id || 'new'}`} zh={zh}><TaskConversation key={controller.id || 'new'} task={task} zh={zh} runtime={task?.runtime || defaults.runtime || 'claude-code'} openTask={open} queued={controller.snapshot?.queued} inbox={inbox}
-        actions={{ applySnapshot: controller.applySnapshot, approve: () => void controller.approvePlan(), resume: () => void controller.resume(), setCheck: (checkId, status) => void controller.setCheck(checkId, status), startNewTask: () => void controller.startNewTask(), dismissNewTask: () => void controller.dismissNewTask() }}
-        workspaceControl={creating && workspaces.length ? <label className="m-workspace"><span>{zh ? '目录' : 'Folder'}</span><select value={workspace} onChange={event => setWorkspace(event.target.value)}><option value="">{zh ? '不指定' : 'None'}</option>{workspaces.map(item => <option key={item.id} value={item.id}>{item.name || item.path}</option>)}</select></label> : undefined}
-        active={!!controller.snapshot?.active} busy={controller.busy} error={controller.error} continueTask={controller.continueTask}
-        send={async (text, images, files) => {
-          const result = await controller.send(text, images, creating ? defaults.runtime : undefined, creating ? workspace || undefined : undefined, creating ? (defaults.permission_mode as never) : undefined, creating ? defaults.model || undefined : undefined, files)
-          if (result.ok && creating) setScreen('task')
-          return result
-        }} stop={() => void controller.stop()} /></PanelBoundary>}
-  </main>
-}
-
-function TaskRow({ task, zh, open }: { task: ListTask; zh: boolean; open: () => void }) {
-  const status = taskStatus(task, zh), title = firstLine(task.name || task.goal) || (zh ? '未命名任务' : 'Untitled task')
-  const tail = status.tone === 'wait' ? (zh ? '等你' : 'Needs you') : status.tone === 'stop' ? (zh ? '停了' : 'Stopped') : relativeTime(task.updated_at, zh)
-  return <li><button type="button" className="m-row" onClick={open}>
-    <i className={`m-dot is-${status.tone}`} aria-hidden="true" />
-    <span className="m-row-main"><b>{title}</b><small>{status.text}</small></span>
-    <span className={`m-row-tail is-${status.tone}`}>{tail}</span>
-  </button></li>
+// HostScreen 是进了一台电脑之后的界面：用的就是电脑端那一整套（TaskWorkspace——任务侧栏、目录分组、群聊、自动化、
+// 插件、进度图、模型面板），手机上不另做一套简化版。只在最上面多一条连接状态；不能在手机上做的操作由电脑拒绝并说明。
+export function HostScreen({ name, zh, leave, configure, banner }: { name: string; zh: boolean; locale?: string; leave: () => void; many?: boolean; configure: () => void; banner?: React.ReactNode }) {
+  // 在第一次渲染、任何请求发出之前把接口指到这台电脑（网页版是云端的转发前缀，App 是加密通道）。
+  useState(() => { configure() })
+  return <div className="m-frame">{banner}<AccountProvider><TaskWorkspace phone={{ name: name || (zh ? '我的电脑' : 'My computer'), leave }} /></AccountProvider></div>
 }

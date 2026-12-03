@@ -110,6 +110,12 @@ type Service struct {
 	// mobile 是手机访问的开关和到 Milo Cloud 的连接（见 mobile_access.go）。
 	mobileOnce sync.Once
 	mobile     *mobileAccess
+	// mobileDirectState 是手机 App 的同网直连入口、配对和已配对的手机（见 mobile_direct.go）。
+	mobileDirectOnce  sync.Once
+	mobileDirectState *mobileDirect
+	// mobilePushState 盯着任务变化给手机发系统通知（见 mobile_push.go）。
+	mobilePushOnce  sync.Once
+	mobilePushState *mobilePusher
 }
 
 func New(dataDir, projectRoot string) *Service {
@@ -159,6 +165,8 @@ func (s *Service) Handler() http.Handler {
 		}
 		// 上次开着手机访问的，启动后自动连回 Milo Cloud。
 		s.mobileAccess().start()
+		_ = s.mobileDirect().start()
+		go s.mobilePusher().run(context.Background())
 	})
 	mux := http.NewServeMux()
 	s.registerTasks(mux)
@@ -174,6 +182,7 @@ func (s *Service) Handler() http.Handler {
 	s.registerConnectors(mux)
 	s.registerRemote(mux)
 	s.registerMobileAccess(mux)
+	s.registerMobileDirect(mux)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/debug", func(w http.ResponseWriter, _ *http.Request) {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -9,8 +10,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -73,6 +76,8 @@ type mobileAccess struct {
 	wake     chan struct{}
 	// viewers 是正开着任务变化推送的手机页面数。
 	viewers atomic.Int32
+	// relay 是这次连接实际连上的中转地址：Milo Cloud 配了独立的中转服务时是它，否则就是 Milo Cloud 本身。
+	relay string
 }
 
 func (s *Service) mobileAccess() *mobileAccess {
@@ -134,7 +139,8 @@ func (m *mobileAccess) view() mobileView {
 	defer m.mu.Unlock()
 	m.load()
 	view := mobileView{Available: serviceURL() != "", Enabled: m.settings.Enabled, Status: m.status, Code: m.code, Message: m.message, Name: mobileHostName(), Viewers: int(m.viewers.Load())}
-	if view.Available && m.settings.Enabled && m.settings.HostID != "" {
+	// 手机网页（/m）只在电脑连的是 Milo Cloud 本身时可用；连的是独立中转时只有 App 能连进来。
+	if view.Available && m.settings.Enabled && m.settings.HostID != "" && (m.relay == "" || m.relay == serviceURL()) {
 		view.URL = serviceURL() + "/m/?host=" + m.settings.HostID
 	}
 	return view
@@ -199,7 +205,8 @@ func (m *mobileAccess) pause(ctx context.Context, d time.Duration) {
 }
 
 func (m *mobileAccess) run(ctx context.Context, hostID string) {
-	handler := m.service.mobileHandler()
+	// 经云端转来的既有手机网页的请求，也有手机 App 的加密通道（见 mobile_direct.go）。
+	handler := m.service.mobileRelayHandler()
 	backoff := mobileRetryBase
 	for ctx.Err() == nil {
 		service, err := (runner.ModelSettingsStore{Root: m.service.DataDir}).LoadInferenceService()
@@ -212,7 +219,8 @@ func (m *mobileAccess) run(ctx context.Context, hostID string) {
 		header.Set("Authorization", "Bearer "+service.Token)
 		header.Set(hostlink.HostIDHeader, hostID)
 		header.Set(hostlink.HostNameHeader, base64.RawURLEncoding.EncodeToString([]byte(mobileHostName())))
-		conn, reader, err := hostlink.Dial(ctx, service.URL, header)
+		relay := mobileRelayBase(ctx, service.URL)
+		conn, reader, err := hostlink.Dial(ctx, relay, header)
 		if ctx.Err() != nil {
 			return
 		}
@@ -238,6 +246,9 @@ func (m *mobileAccess) run(ctx context.Context, hostID string) {
 			continue
 		}
 		backoff = mobileRetryBase
+		m.mu.Lock()
+		m.relay = relay
+		m.mu.Unlock()
 		m.set(mobileStatusOnline, "", "")
 		var notice hostlink.Notice
 		_ = hostlink.Serve(ctx, conn, reader, handler, func(n hostlink.Notice) { notice = n })
@@ -373,6 +384,7 @@ func (s *Service) mobileRoutes(mux *http.ServeMux) {
 func (s *Service) mobileHandler() http.Handler {
 	mux := http.NewServeMux()
 	s.mobileRoutes(mux)
+	s.mobileMoreRoutes(mux)
 	access := s.mobileAccess()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := mux.Handler(r); pattern == "" {
@@ -383,8 +395,86 @@ func (s *Service) mobileHandler() http.Handler {
 			access.viewers.Add(1)
 			defer access.viewers.Add(-1)
 		}
-		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mobileRequestKey{}, true)))
+		r = r.WithContext(context.WithValue(r.Context(), mobileRequestKey{}, true))
+		if mobileCompressible(r) {
+			serveCompressed(w, r, mux)
+			return
+		}
+		mux.ServeHTTP(w, r)
 	})
+}
+
+// mobileTaskTail 是手机第一次打开任务时最多带的记录条数。手机访问经 Milo Cloud 中转，
+// 聊了很久的任务整份能有好几 MB（记录里还有贴进来的图片），整份下发要几十秒；
+// 手机上只看最近的进展，更早的记录在电脑上看。之后的刷新照常只取新增记录。
+const mobileTaskTail = 300
+
+// mobileTail 只留最后 mobileTaskTail 条记录，返回留下的记录和它们的起点（前面略过的条数）。
+func mobileTail(events []task.AutonomousEvent) ([]task.AutonomousEvent, int) {
+	if len(events) <= mobileTaskTail {
+		return events, 0
+	}
+	cut := len(events) - mobileTaskTail
+	return events[cut:], cut
+}
+
+// mobileCompressMin 以下的回答不压缩：小回答压了也省不了多少时间。
+const mobileCompressMin = 16 << 10
+
+// mobileCompressible：手机的 GET 请求、浏览器接受 gzip、又不是一直不结束的变化推送或文件下载时，回答压缩后再发。
+// 手机访问的回答要经 Milo Cloud 中转（电脑多在国内、云端在海外），一个聊了很久的任务的 JSON 能有好几 MB，
+// 不压缩时超过手机页面的等待时间就一直重试打不开；任务 JSON 压缩后通常只剩一成左右。
+func mobileCompressible(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.URL.Path == "/api/stream" || strings.Contains(r.URL.Path, "/artifacts/") || strings.HasSuffix(r.URL.Path, "/files") {
+		return false
+	}
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		if name, _, _ := strings.Cut(strings.TrimSpace(part), ";"); strings.EqualFold(name, "gzip") {
+			return true
+		}
+	}
+	return false
+}
+
+// serveCompressed 先把回答完整收下，是较大的 JSON 就 gzip 后发出，否则原样发出。
+func serveCompressed(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	capture := &capturedResponse{header: http.Header{}, status: http.StatusOK}
+	next.ServeHTTP(capture, r)
+	header := w.Header()
+	for key, values := range capture.header {
+		header[key] = values
+	}
+	header.Add("Vary", "Accept-Encoding")
+	body := capture.body.Bytes()
+	if len(body) >= mobileCompressMin && strings.HasPrefix(capture.header.Get("Content-Type"), "application/json") {
+		var packed bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&packed, gzip.BestSpeed)
+		if _, err := zw.Write(body); err == nil && zw.Close() == nil {
+			header.Set("Content-Encoding", "gzip")
+			header.Del("Content-Length")
+			body = packed.Bytes()
+		}
+	}
+	w.WriteHeader(capture.status)
+	_, _ = w.Write(body)
+}
+
+type capturedResponse struct {
+	header http.Header
+	status int
+	wrote  bool
+	body   bytes.Buffer
+}
+
+func (c *capturedResponse) Header() http.Header { return c.header }
+func (c *capturedResponse) WriteHeader(status int) {
+	if !c.wrote {
+		c.status, c.wrote = status, true
+	}
+}
+func (c *capturedResponse) Write(p []byte) (int, error) {
+	c.wrote = true
+	return c.body.Write(p)
 }
 
 // mobileCreateTask 是手机上的新建任务：不接受「完全访问」权限，也不能指定执行设备，其余和电脑上一样。
@@ -443,5 +533,36 @@ func (s *Service) mobileDefaults(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	view["workspaces"] = workspaces
+	// 最近任务用的目录后来被移除了：不再作为默认，否则手机上新建任务会报「工作空间不存在」。
+	if id, _ := view["workspace_id"].(string); id != "" && !slices.ContainsFunc(workspaces, func(item workspaceView) bool { return item.ID == id }) {
+		delete(view, "workspace_id")
+	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// mobileRelayBase 问 Milo Cloud 手机访问该连哪个中转（GET /api/mobile/relay）。Milo Cloud 配了独立的中转服务时
+// 返回它的 https 地址；没配、旧版不支持或一时问不到时，照旧连 Milo Cloud 本身。
+func mobileRelayBase(ctx context.Context, service string) string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(service, "/")+"/api/mobile/relay", nil)
+	if err != nil {
+		return service
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return service
+	}
+	defer response.Body.Close()
+	var answer struct {
+		URL string `json:"url"`
+	}
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&answer) != nil {
+		return service
+	}
+	address := strings.TrimSuffix(strings.TrimSpace(answer.URL), "/")
+	if target, err := url.Parse(address); err != nil || target.Host == "" || target.Scheme != "https" && !(target.Scheme == "http" && strings.HasPrefix(service, "http://")) {
+		return service
+	}
+	return address
 }

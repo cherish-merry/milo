@@ -78,3 +78,27 @@ button.m-icon:active { background: var(--milo-fill); }
   .m-button, .m-row { transition: none; }
   .m-button:active { transform: none; }
 }
+
+/* App 模式：连接方式的状态条，和「我的电脑」里带移除按钮的行。 */
+.m-link { flex: none; margin: 0; padding: var(--milo-space-1) var(--milo-space-4); padding-top: max(var(--milo-space-1), env(safe-area-inset-top)); font-size: 12px; line-height: 1.5; text-align: center; color: var(--milo-success); background: var(--milo-success-soft); }
+.m-link.is-relay { color: var(--milo-accent-text); background: var(--milo-accent-soft); }
+.m-link.is-retrying { color: var(--milo-warning); background: var(--milo-warning-soft); }
+.m-link + .m-bar { padding-top: 0; }
+.m-host-row { display: flex; align-items: center; }
+.m-host-row .m-row { flex: 1; min-width: 0; }
+.m-host-row .m-icon { margin-right: var(--milo-space-2); color: var(--milo-text-3); }
+
+/* 任务页顶栏里的改名。 */
+.m-rename { display: flex; align-items: center; gap: var(--milo-space-1); flex: 1; min-width: 0; }
+.m-rename input { flex: 1; min-width: 0; min-height: 40px; padding: 0 var(--milo-space-3); border: 1px solid var(--milo-line-strong); border-radius: var(--milo-r-sm); background: var(--milo-raised); color: var(--milo-text-strong); font: inherit; font-size: 16px; }
+.m-rename input:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.m-icon:disabled { opacity: .4; cursor: default; }
+
+/* 进了一台电脑之后是电脑端那一整套界面：外面只包一层，把连接状态条放在最上面，其余高度都给它。 */
+/* 高度跟着页面走（html、body、#root 都是 100%），不用 dvh：华为等手机自带的旧浏览器内核不认识它，整条规则会被丢掉、界面塌成一片空白。 */
+.m-frame { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+.m-frame .task-app { flex: 1 1 0; min-height: 0; height: auto; }
+/* 状态条占掉的高度不能再让里面按整屏算：设置页、引导这类全屏层也跟着外框走。 */
+.m-frame .m-link { flex: none; }
+/* 全局有一条 main{height:100vh;height:100dvh}（电脑上外框就是整屏）；这里外框少了状态条那一截，主区域跟着外框走。 */
+.m-frame main.task-main { height: auto; min-height: 0; }

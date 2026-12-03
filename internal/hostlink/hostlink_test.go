@@ -213,3 +213,106 @@ func TestNoticeReachesTheHostAndPendingRequestsFailWhenTheLinkDrops(t *testing.T
 	}
 	var _ net.Conn = conn
 }
+
+// 双向流：云端边写边读，电脑上的处理把收到的每条消息原样回一条；云端关掉写端后电脑读到结尾。
+func TestDuplexStreamCarriesFramedMessagesBothWays(t *testing.T) {
+	session := pair(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		conn := NewFramedConn(r.Body, w, nil)
+		for {
+			kind, data, err := conn.ReadMessage()
+			if err != nil {
+				_ = conn.WriteMessage(TextMessage, []byte("bye"))
+				return
+			}
+			_ = conn.WriteMessage(kind, append([]byte("echo:"), data...))
+		}
+	}))
+	stream, err := session.Open(context.Background(), "/mobile/link", nil)
+	if err != nil || stream.Status != http.StatusOK {
+		t.Fatalf("open: %v %+v", err, stream)
+	}
+	defer stream.Close()
+	conn := NewFramedConn(stream, stream, nil)
+	for _, text := range []string{"one", strings.Repeat("x", 100<<10)} {
+		if err := conn.WriteMessage(BinaryMessage, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		kind, data, err := conn.ReadMessage()
+		if err != nil || kind != BinaryMessage || string(data) != "echo:"+text {
+			t.Fatalf("kind=%d len=%d err=%v", kind, len(data), err)
+		}
+	}
+	stream.CloseWrite()
+	if _, data, err := conn.ReadMessage(); err != nil || string(data) != "bye" {
+		t.Fatalf("after close-write: %q %v", data, err)
+	}
+}
+
+// WebSocket：握手、文本和大的二进制消息来回、对端关闭后读到结束。
+func TestWebSocketRoundTrip(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := AcceptWS(w, r)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			kind, data, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if string(data) == "close-me" {
+				conn.CloseWith(4001, "unauthorized")
+				return
+			}
+			_ = conn.WriteMessage(kind, data)
+		}
+	}))
+	defer server.Close()
+	conn, err := DialWS("ws"+strings.TrimPrefix(server.URL, "http")+"/mobile/link", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	big := strings.Repeat("y", 300<<10)
+	for _, item := range []struct {
+		kind int
+		text string
+	}{{TextMessage, "hello"}, {BinaryMessage, big}, {BinaryMessage, ""}} {
+		if err := conn.WriteMessage(item.kind, []byte(item.text)); err != nil {
+			t.Fatal(err)
+		}
+		kind, data, err := conn.ReadMessage()
+		if err != nil || kind != item.kind || string(data) != item.text {
+			t.Fatalf("kind=%d len=%d err=%v", kind, len(data), err)
+		}
+	}
+	_ = conn.WriteMessage(TextMessage, []byte("close-me"))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("read after the server closed must fail")
+	}
+	if response, err := http.Get(server.URL); err != nil || response.StatusCode != http.StatusUpgradeRequired {
+		t.Fatalf("plain request answered %v %v", response, err)
+	}
+}
+
+// 很短的回答（头和结束几乎同时到）不能被当成断线：连着发很多次，每次都要拿到状态码和内容。
+func TestShortResponsesAreNeverMistakenForADroppedLink(t *testing.T) {
+	session := pair(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, "no")
+	}))
+	for i := 0; i < 3000; i++ {
+		response, err := session.Do(context.Background(), "POST", "/denied", nil, strings.NewReader("{}"))
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		data, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.Status != http.StatusForbidden || string(data) != "no" {
+			t.Fatalf("request %d: %d %q", i, response.Status, data)
+		}
+	}
+}

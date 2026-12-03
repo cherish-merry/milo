@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "Milo",
+    "slug": "milo-mobile",
+    "scheme": "milo",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "top.amilo.mobile",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "和同一网络里你自己的电脑上的 Milo 直接连接。"
+      }
+    },
+    "android": {
+      "package": "top.amilo.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#F6F6F8",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-asset",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "扫描电脑上的 Milo 配对二维码。",
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-sharing"
+    ]
+  }
+}

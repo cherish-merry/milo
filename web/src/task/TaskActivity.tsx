@@ -1,3 +1,4 @@
+import { useApiSrc } from '../apiMedia'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useI18n } from '../i18n'
@@ -205,8 +206,11 @@ function ActivityThought({ text, live, zh }: { text: string; live: boolean; zh: 
 }
 
 // 读过的图片直接显示（点开在新标签看大图）；不在工作目录里或读不到时给一句话，不留空框。
-function ActivityImage({ src, name, zh }: { src: string; name: string; zh: boolean }) {
-  const [failed, setFailed] = useState(false)
+function ActivityImage({ src: url, name, zh }: { src: string; name: string; zh: boolean }) {
+  const [broken, setFailed] = useState(false)
+  // 手机 App 里图片要经加密通道取回（见 apiMedia.ts）；取回之前先占位。
+  const loaded = useApiSrc(url), src = loaded.src, failed = broken || loaded.failed
+  if (url && !src && !failed) return <p className="muted" role="status">{zh ? '正在加载图片…' : 'Loading image…'}</p>
   if (!src || failed) return <p className="muted">{zh ? `图片无法在这里预览：${name}` : `Image cannot be previewed here: ${name}`}</p>
   return <a className="activity-image" href={src} target="_blank" rel="noopener noreferrer"><img src={src} alt={name} loading="lazy" onError={() => setFailed(true)} /></a>
 }

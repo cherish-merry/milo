@@ -12,3 +12,11 @@
 .mobile-access-url code{min-width:0;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
 .mobile-access-url button{flex:none;min-height:28px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit;font:inherit;font-size:12px;cursor:pointer}
 @media(max-width:600px){.settings-row.mobile-access-open{flex-direction:column}}
+/* 配对新手机、移除手机的按钮；二维码旁的按钮组。 */
+.mobile-access-action{flex:none;min-height:32px;padding:0 var(--milo-space-4);border:1px solid var(--milo-line-strong);border-radius:var(--milo-r-sm);background:var(--milo-raised);color:var(--milo-text-strong);font:inherit;font-size:13px;cursor:pointer;transition:background-color 150ms ease-out}
+.mobile-access-action:hover{background:var(--milo-fill-hover)}
+.mobile-access-action:active{background:var(--milo-fill)}
+.mobile-access-action:disabled{opacity:.5;cursor:default}
+.mobile-access-action:focus-visible,.mobile-access-url button:focus-visible{outline:2px solid var(--milo-accent);outline-offset:2px}
+.settings-row.mobile-access-open:not(:has(.mobile-access-qr)){justify-content:space-between;align-items:center}
+@media (prefers-reduced-motion:reduce){.mobile-access-action{transition:none}}

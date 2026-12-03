@@ -515,7 +515,7 @@ button.team-relay-to:hover { opacity: 1; text-decoration: underline; text-underl
 
 /* 输入框的去向芯片和 @ 候选 */
 .task-app .composer-flow-chip.is-target { display: inline-flex; align-items: center; gap: var(--milo-space-1); }
-.composer-mentions { max-height: min(480px, 60dvh); }
+.composer-mentions { max-height:min(480px, 60vh);max-height:min(480px, 60dvh); }
 .composer-mentions [role=option] { gap: var(--milo-space-2); }
 .composer-mentions [role=option] span { font-weight: 500; }
 .composer-mentions [role=option] small.is-wait { color: var(--milo-warning); }

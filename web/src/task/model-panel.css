@@ -4,7 +4,7 @@
  */
 .model-menu.model-panel { width: min(560px, calc(100vw - var(--milo-space-8))); max-height: none; padding: 0; border: 0; border-radius: var(--milo-r-lg); background: var(--milo-overlay); box-shadow: var(--milo-e4); overflow: visible; animation: milo-float-in var(--milo-motion-base) var(--milo-ease-out); }
 .model-menu.model-panel.has-effort { width: min(760px, calc(100vw - var(--milo-space-8))); }
-.model-panel-body { display: grid; grid-template-columns: 64px minmax(0, 1fr); height: min(400px, 56dvh); border-radius: var(--milo-r-lg) var(--milo-r-lg) 0 0; overflow: hidden; }
+.model-panel-body { display: grid; grid-template-columns: 64px minmax(0, 1fr); height:min(400px, 56vh);height:min(400px, 56dvh); border-radius: var(--milo-r-lg) var(--milo-r-lg) 0 0; overflow: hidden; }
 .model-panel.has-effort .model-panel-body { grid-template-columns: 64px minmax(0, 1fr) 216px; }
 
 /* 运行时一列 */
@@ -78,12 +78,12 @@
 
 /* 首页的输入框在中间，面板向下展开时矮一点 */
 .task-app .chat.task-chat.is-home .composer-wrap .model-menu.model-panel { max-height: none; }
-.task-app .chat.task-chat.is-home .composer-wrap .model-panel-body { height: min(400px, 38dvh); }
+.task-app .chat.task-chat.is-home .composer-wrap .model-panel-body { height:min(400px, 38vh);height:min(400px, 38dvh); }
 .task-app .chat.task-chat.is-home .composer-wrap .model-permission-menu { bottom: auto; top: calc(100% + var(--milo-space-2)); }
 
 @media (max-width: 600px) {
   .model-menu.model-panel, .model-menu.model-panel.has-effort { position: absolute; left: 0; right: 0; width: auto; max-width: none; }
-  .model-panel.has-effort .model-panel-body { grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: min(520px, 70dvh); }
+  .model-panel.has-effort .model-panel-body { grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height:min(520px, 70vh);height:min(520px, 70dvh); }
   .model-panel .model-rail { grid-row: 1 / span 2; }
   .model-effort { flex-direction: row; flex-wrap: wrap; align-items: center; border-left: 0; border-top: 1px solid var(--milo-line); max-height: 132px; }
   .model-effort header { width: 100%; height: 28px; border-bottom: 0; }

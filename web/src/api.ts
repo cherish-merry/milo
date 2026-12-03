@@ -4,8 +4,47 @@ import { fetchWithDiagnostics, friendlyTransportError, requestLocale } from './a
 // 并给每个请求带上手机页面的标记头（见 mobile/）。模块用到 API_URL 时都是现取的，改了立即生效。
 export let API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 let extraHeaders: Record<string, string> = {}
-export function configureApi(base: string, headers: Record<string, string> = {}) { API_URL = base.replace(/\/$/, ''); extraHeaders = headers }
+// 手机 App 不走浏览器的网络请求，而是把请求放进和电脑之间的加密通道（见 mobile/link）：给了 transport 时，
+// request、任务变化推送和附件上传都改走它。
+export type ApiTransport = { fetch: (path: string, init?: { method?: string; headers?: Record<string, string>; body?: Uint8Array | string; signal?: AbortSignal }) => Promise<Response> }
+let transport: ApiTransport | undefined
+export function configureApi(base: string, headers: Record<string, string> = {}, via?: ApiTransport) { API_URL = base.replace(/\/$/, ''); extraHeaders = headers; transport = via; if (via) routeFetchThroughTransport() }
+
+// 有些组件直接用 fetch 取接口内容（产出预览等）。App 里没有可以直接访问的后端，把以 /api/ 开头的请求也改走加密通道。
+let fetchPatched = false
+function routeFetchThroughTransport() {
+  if (fetchPatched || typeof window === 'undefined') return
+  fetchPatched = true
+  const original = window.fetch.bind(window)
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    if (!transport || !url.startsWith('/api/')) return original(input, init)
+    const headers: Record<string, string> = {}
+    new Headers(init?.headers).forEach((value, key) => { headers[key] = value })
+    return transport.fetch(url, { method: init?.method, headers, body: typeof init?.body === 'string' ? init.body : undefined, signal: init?.signal || undefined })
+  }
+}
+
+// onPhone：界面跑在手机上（App 里走加密通道，或手机网页经云端转发）。产出文件此时存到手机，而不是在电脑上打开。
+export function onPhone() { return !!transport || API_URL.startsWith('/api/mobile/') }
+
+// apiObjectURL 给图片这类要填进 src 的地址用：浏览器里原样返回；App 里先经加密通道取回内容，再给一个本地地址。
+const objectURLs = new Map<string, Promise<string>>()
+export function apiObjectURL(url: string): Promise<string> {
+  if (!transport || !url) return Promise.resolve(url)
+  let pending = objectURLs.get(url)
+  if (!pending) {
+    const via = transport
+    pending = via.fetch(url).then(async response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return URL.createObjectURL(await response.blob()) })
+    pending.catch(() => objectURLs.delete(url))
+    objectURLs.set(url, pending)
+    // 只留最近的一些，免得看过很多图片后占着内存。
+    if (objectURLs.size > 60) { const oldest = objectURLs.keys().next().value; if (oldest !== undefined) { void objectURLs.get(oldest)?.then(value => URL.revokeObjectURL(value), () => undefined); objectURLs.delete(oldest) } }
+  }
+  return pending
+}
 export function apiHeaders(): Record<string, string> { return extraHeaders }
+export function apiTransport(): ApiTransport | undefined { return transport }
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly diagnostics: string = message) {
@@ -29,10 +68,10 @@ export function openExternalURL(url: string): Promise<unknown> {
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetchWithDiagnostics(`${API_URL}${path}`, {
-    ...init,
-    headers: { ...extraHeaders, Accept: 'application/json', 'Accept-Language': requestLocale(), 'Content-Type': 'application/json', ...init?.headers },
-  })
+  const headers = { ...extraHeaders, Accept: 'application/json', 'Accept-Language': requestLocale(), 'Content-Type': 'application/json', ...(init?.headers as Record<string, string> | undefined) }
+  const response = transport
+    ? await transport.fetch(path, { method: init?.method, headers, body: typeof init?.body === 'string' ? init.body : init?.body instanceof Blob ? new Uint8Array(await init.body.arrayBuffer()) : undefined, signal: init?.signal || undefined })
+    : await fetchWithDiagnostics(`${API_URL}${path}`, { ...init, headers })
   if (!response.ok) {
     const body = (await response.text()) || response.statusText
     throw new ApiError(body, response.status)
@@ -75,6 +114,20 @@ export async function getSkill(id: string, source: string): Promise<InstalledSki
 
 // 暂存对话附件；用 XHR 才能拿到上传进度。
 export function uploadChatFile(file: File, progress: (ratio: number) => void, signal: AbortSignal): Promise<import('./model').ChatFile> {
+  if (transport) {
+    // 加密通道里没有上传进度：整份发完再回。
+    const via = transport
+    return (async () => {
+      const form = new FormData()
+      form.append('file', file, file.name)
+      const packed = new Response(form)
+      const response = await via.fetch('/api/uploads', { method: 'POST', headers: { Accept: 'application/json', 'Accept-Language': requestLocale(), 'Content-Type': packed.headers.get('Content-Type') || 'multipart/form-data' }, body: new Uint8Array(await packed.arrayBuffer()), signal })
+      const text = await response.text()
+      if (!response.ok) throw new ApiError(text || response.statusText, response.status)
+      progress(1)
+      return JSON.parse(text)
+    })()
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_URL}/api/uploads`)

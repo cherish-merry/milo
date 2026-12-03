@@ -142,7 +142,7 @@
 .automation-template .automation-chips { margin-top: auto; padding-top: 4px; }
 
 /* ---------- 新建 / 编辑弹窗 ---------- */
-.automation-dialog { width: min(780px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--milo-line); border-radius: var(--milo-r-xl); background: var(--milo-overlay); color: var(--milo-text); box-shadow: var(--milo-shadow-overlay); animation: milo-dialog-in var(--milo-motion-enter) var(--milo-ease-out); overflow: hidden; }
+.automation-dialog { width: min(780px, calc(100vw - 32px)); max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px); padding: 0; border: 1px solid var(--milo-line); border-radius: var(--milo-r-xl); background: var(--milo-overlay); color: var(--milo-text); box-shadow: var(--milo-shadow-overlay); animation: milo-dialog-in var(--milo-motion-enter) var(--milo-ease-out); overflow: hidden; }
 .automation-dialog[open] { display: flex; }
 .automation-dialog > form { display: flex; flex-direction: column; width: 100%; min-height: 0; }
 .automation-dialog-head { display: flex; align-items: flex-start; gap: 16px; padding: 24px 24px 16px; }
@@ -217,7 +217,7 @@
 
 @media (max-width: 800px) {
   .automation-page { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .automation-list { max-height: 40dvh; border-right: 0; border-bottom: 1px solid var(--milo-line); }
+  .automation-list { max-height:40vh;max-height:40dvh; border-right: 0; border-bottom: 1px solid var(--milo-line); }
   .automation-detail { padding: 20px 16px 32px; }
   .automation-row { grid-template-columns: 1fr; gap: 6px; }
   .automation-notify { margin-left: 0; }

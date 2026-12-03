@@ -99,4 +99,5 @@
 .progress-graph-round h4 i { flex: none; margin-left: auto; font-style: normal; font-weight: 400; color: var(--milo-text-4); }
 .progress-graph-round.is-current h4 { color: var(--milo-text-2); }
 @media (prefers-reduced-motion: reduce) { .progress-graph, .progress-graph-body, .progress-graph .halo, .progress-graph-dot { animation: none; transition: none; } }
-@media (max-width: 800px) { .progress-graph { max-width: 60%; margin: 0 8px; } .progress-graph-meta, .progress-graph-right > span { display: none; } }
+/* 窄屏：标题太长时自己省略，不能把右边的「结果」挤出屏幕。 */
+@media (max-width: 800px) { .progress-graph { min-width: 0; max-width: 60%; margin: 0 8px; } .progress-graph-meta, .progress-graph-right > span { display: none; } .progress-graph-head { min-width: 0; } .progress-graph-title { flex: 0 1 auto; min-width: 0; } .progress-graph-right { flex: none; } }

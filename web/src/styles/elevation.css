@@ -183,4 +183,10 @@
 /* 首页没有结果面板，工作区不用裁切，好让向下展开的菜单完整露出 */
 .task-app .task-workspace:has(.chat.task-chat.is-home), .task-app .task-workspace:has(.chat.task-chat.is-home) .task-conversation-column { overflow: visible; }
 .task-app .chat.task-chat.is-home:has(.composer-wrap [aria-expanded=true]) { overflow: visible; }
-.task-app .chat.task-chat.is-home .composer-wrap .model-menu.model-catalog:not(.model-panel) { max-height: min(480px, 44dvh); }
+.task-app .chat.task-chat.is-home .composer-wrap .model-menu.model-catalog:not(.model-panel) { max-height:min(480px, 44vh);max-height:min(480px, 44dvh); }
+
+/* 窄屏（手机、很窄的窗口）：左栏是浮在内容上的抽屉，要有自己的底色和投影——上面把左栏设成透明是给并排布局用的，
+   抽屉透明的话会和下面的内容叠在一起看不清。 */
+@media (max-width: 800px) {
+  .task-app .task-sidebar { background: var(--milo-sidebar); box-shadow: var(--milo-shadow-overlay, 8px 0 32px rgb(16 16 28 / .18)); padding-top: env(safe-area-inset-top); }
+}

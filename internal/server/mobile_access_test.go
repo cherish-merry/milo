@@ -109,10 +109,10 @@ func TestMobileAccessServesOnlyAllowlistedRoutes(t *testing.T) {
 	}
 	denied := [][2]string{
 		{"GET", "/api/settings/data-dir"}, {"PUT", "/api/settings/data-dir"}, {"PUT", "/api/settings/features"}, {"PUT", "/api/settings/mobile"},
-		{"GET", "/api/model-settings"}, {"GET", "/api/inference"}, {"PUT", "/api/inference"}, {"GET", "/api/account"}, {"POST", "/api/account/logout"},
-		{"GET", "/api/skills"}, {"POST", "/api/skills/import"}, {"GET", "/api/connectors"}, {"GET", "/api/debug/prompts"}, {"PUT", "/api/debug/prompts"},
-		{"POST", "/api/workspaces"}, {"POST", "/api/workspaces/pick"}, {"POST", "/api/open-url"}, {"POST", "/api/tasks/t1/manage"}, {"POST", "/api/tasks/t1/open"},
-		{"POST", "/api/tasks/t1/artifacts/a1/open"}, {"PUT", "/api/tasks/t1/document"}, {"POST", "/api/runtimes/codex/install"}, {"POST", "/api/automations"}, {"GET", "/api/agent/devices"},
+		{"PUT", "/api/model-settings/codex"}, {"POST", "/api/model-settings/codex/connections"}, {"PUT", "/api/inference"}, {"POST", "/api/inference/billing/subscribe"}, {"POST", "/api/inference/sync/privacy"}, {"POST", "/api/account/login"}, {"POST", "/api/account/logout"},
+		{"DELETE", "/api/skills/x"}, {"POST", "/api/skills/x/share"}, {"POST", "/api/skills/import"}, {"POST", "/api/connectors/feishu/install"}, {"DELETE", "/api/connectors/feishu"}, {"GET", "/api/debug/prompts"}, {"PUT", "/api/debug/prompts"},
+		{"POST", "/api/workspaces"}, {"POST", "/api/workspaces/pick"}, {"POST", "/api/open-url"}, {"POST", "/api/tasks/t1/open"},
+		{"POST", "/api/tasks/t1/artifacts/a1/open"}, {"PUT", "/api/tasks/t1/document"}, {"POST", "/api/runtimes/codex/install"}, {"POST", "/api/automations/notify-test"}, {"PUT", "/api/settings/onboarding"}, {"GET", "/api/settings/mobile/direct"}, {"POST", "/api/inference/sync"},
 		{"GET", "/"}, {"GET", "/api/mcp/token"},
 	}
 	for _, item := range denied {
@@ -276,5 +276,100 @@ func TestPhoneAnswersQuestionAndPermissionThroughTheLink(t *testing.T) {
 	}
 	if status, body := phoneCall(t, session, "GET", "/api/tasks/"+id, ""); status != http.StatusOK || !strings.Contains(body, "选了 Postgres，权限 allow_once") {
 		t.Fatalf("task after the answers: %d %s", status, body)
+	}
+}
+
+// 手机能管理任务，但只限安全的那几样：改名、归档等可以，删除、复制、完全访问不行；
+// 模型和运行时清单可以读，返回里没有密钥。
+func TestPhoneManagesTasksWithinLimits(t *testing.T) {
+	cloud := newFakeMobileCloud(t)
+	s := newMobileService(t, cloud.server.URL, "good")
+	if _, err := (runner.ModelSettingsStore{Root: s.DataDir}).Save("claude-code", runner.ModelSettingsUpdate{Provider: "anthropic", BaseURL: "https://gateway.example.com", Model: "claude-x", APIKey: "sk-secret-do-not-leak"}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := s.Store.CreateTaskInWorkspace("原来的名字", task.LegacyTaskRuntime, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.mobileAccess().enable(true); err != nil {
+		t.Fatal(err)
+	}
+	<-cloud.hostID
+	session := <-cloud.sessions
+	manage := "/api/tasks/" + created.ID + "/manage"
+	if status, body := phoneCall(t, session, "POST", manage, `{"action":"rename","name":"手机上改的名字"}`); status != http.StatusOK {
+		t.Fatalf("rename from the phone: %d %s", status, body)
+	}
+	if renamed, _ := s.Store.LoadTask(created.ID); renamed == nil || renamed.Name != "手机上改的名字" {
+		t.Fatalf("task after rename: %+v", renamed)
+	}
+	if status, body := phoneCall(t, session, "POST", manage, `{"action":"archive"}`); status != http.StatusOK {
+		t.Fatalf("archive from the phone: %d %s", status, body)
+	}
+	for _, body := range []string{`{"action":"delete"}`, `{"action":"duplicate"}`, `{"action":"delete_workflow","node_ids":["a"]}`, `{"action":"delete_version","artifact_id":"a"}`, `{"action":"set_permission_mode","permission_mode":"full"}`, `{"action":"something_new"}`, `not json`} {
+		if status, answer := phoneCall(t, session, "POST", manage, body); status != http.StatusForbidden {
+			t.Fatalf("manage %s answered %d %s", body, status, answer)
+		}
+	}
+	if still, err := s.Store.LoadTask(created.ID); err != nil || still == nil {
+		t.Fatalf("the task was removed from the phone: %v", err)
+	}
+	for _, path := range []string{"/api/model-settings", "/api/runtimes", "/api/inference"} {
+		status, body := phoneCall(t, session, "GET", path, "")
+		if status != http.StatusOK || strings.Contains(body, "sk-secret-do-not-leak") || strings.Contains(body, `"token":"good"`) {
+			t.Fatalf("%s answered %d and leaked a secret: %v", path, status, strings.Contains(body, "sk-secret"))
+		}
+		// 确认读到的是真的设置（有这条连接），只是不带密钥。
+		if path == "/api/model-settings" && (!strings.Contains(body, "gateway.example.com") || !strings.Contains(body, `"has_api_key":true`)) {
+			t.Fatalf("model settings over the phone: %s", body)
+		}
+	}
+}
+
+// 手机上用的是电脑端同一套界面：它要读的状态（账号、群和角色、自动化、技能、工作目录等）手机读得到，
+// 群和角色可以在手机上建；账号令牌不在返回里。
+func TestPhoneReadsWhatTheDesktopInterfaceNeeds(t *testing.T) {
+	cloud := newFakeMobileCloud(t)
+	s := newMobileService(t, cloud.server.URL, "good")
+	if _, err := s.mobileAccess().enable(true); err != nil {
+		t.Fatal(err)
+	}
+	<-cloud.hostID
+	session := <-cloud.sessions
+	for _, path := range []string{"/api/account", "/api/settings/onboarding", "/api/roles", "/api/groups", "/api/automations", "/api/skills", "/api/workspaces", "/api/agent/devices", "/api/debug", "/api/settings/features"} {
+		status, body := phoneCall(t, session, "GET", path, "")
+		if status != http.StatusOK || strings.Contains(body, `"good"`) {
+			t.Fatalf("%s answered %d %s", path, status, body)
+		}
+	}
+	// 建角色的请求到得了角色自己的校验（这里缺运行时绑定，被它退回），而不是被手机白名单挡住。
+	if status, body := phoneCall(t, session, "POST", "/api/roles", `{"name":"写手","job":"负责写稿","enabled":true,"avatar":{"glyph":"写","color":"c2"}}`); status == http.StatusForbidden || !strings.Contains(body, "运行时") {
+		t.Fatalf("create a role from the phone: %d %s", status, body)
+	}
+}
+
+// Milo Cloud 配了独立中转服务时，电脑改连那里，配对二维码里的中转地址也指向它；手机网页链接不再给出。
+func TestMobileAccessConnectsToAdvertisedRelay(t *testing.T) {
+	relay := newFakeMobileCloud(t)
+	main := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/mobile/relay" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"url":"`+relay.server.URL+`/"}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(main.Close)
+	s := newMobileService(t, main.URL, "good")
+	view, err := s.mobileAccess().enable(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostID := <-relay.hostID
+	if view.Status != mobileStatusOnline || view.URL != "" {
+		t.Fatalf("view: %+v", view)
+	}
+	if got, want := s.mobileDirect().relayURL(), "ws"+strings.TrimPrefix(relay.server.URL, "http")+"/api/mobile/link/"+hostID; got != want {
+		t.Fatalf("relay url %q, want %q", got, want)
 	}
 }

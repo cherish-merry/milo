@@ -407,6 +407,101 @@ func (s *Session) Do(ctx context.Context, method, path string, header http.Heade
 	case head := <-stream.head:
 		return &Response{Status: head.Status, Header: head.Header, Body: &responseBody{inbox: stream.body, abort: abort}}, nil
 	case <-stream.body.closed:
+		// 回答很短时「头到了」和「结束了」会同时就绪：头总是先处理的，先看一眼，别把一个完整的回答当成断线。
+		select {
+		case head := <-stream.head:
+			return &Response{Status: head.Status, Header: head.Header, Body: &responseBody{inbox: stream.body, abort: abort}}, nil
+		default:
+		}
+		abort()
+		return nil, ErrClosed
+	case <-ctx.Done():
+		abort()
+		return nil, ctx.Err()
+	case <-s.wire.done:
+		abort()
+		return nil, ErrClosed
+	}
+}
+
+// Stream 是和电脑之间的一条双向流：Milo Cloud 边往里写（手机发来的内容）边从里读（电脑的回答），互不等待。
+// 手机 App 经 Milo Cloud 中转的加密通道走这种流，Milo Cloud 只搬运字节。
+type Stream struct {
+	Status int
+	Header http.Header
+
+	wire    *wire
+	id      uint32
+	body    *inbox
+	abort   func()
+	endOnce sync.Once
+}
+
+func (st *Stream) Read(p []byte) (int, error) { return st.body.Read(p) }
+
+func (st *Stream) Write(p []byte) (int, error) {
+	written := 0
+	for len(p) > 0 {
+		n := min(len(p), dataChunk)
+		if err := st.wire.write(frameData, st.id, p[:n]); err != nil {
+			return written, err
+		}
+		written += n
+		p = p[n:]
+	}
+	return written, nil
+}
+
+// CloseWrite 表示这一方向发完了；电脑那边读到结尾。
+func (st *Stream) CloseWrite() {
+	st.endOnce.Do(func() { _ = st.wire.write(frameEnd, st.id, nil) })
+}
+
+// Close 放弃这条流，电脑上对应的处理随即停下。
+func (st *Stream) Close() error {
+	st.abort()
+	return nil
+}
+
+// Open 向电脑打开一条双向流，等到电脑回了状态码就返回。
+func (s *Session) Open(ctx context.Context, path string, header http.Header) (*Stream, error) {
+	select {
+	case <-s.wire.done:
+		return nil, ErrClosed
+	default:
+	}
+	stream := &cloudStream{head: make(chan responseHead, 1), body: newInbox()}
+	s.mu.Lock()
+	if len(s.streams) >= maxStreams {
+		s.mu.Unlock()
+		return nil, ErrBusy
+	}
+	s.next++
+	if s.next == 0 {
+		s.next = 1
+	}
+	id := s.next
+	s.streams[id] = stream
+	s.mu.Unlock()
+	abort := func() {
+		if s.drop(id) != nil {
+			_ = s.wire.write(frameReset, id, nil)
+		}
+		stream.body.finish(ErrClosed)
+	}
+	if err := s.wire.writeJSON(frameRequest, id, requestHead{Method: http.MethodPost, Path: path, Header: header, Body: true}); err != nil {
+		abort()
+		return nil, ErrClosed
+	}
+	select {
+	case head := <-stream.head:
+		return &Stream{Status: head.Status, Header: head.Header, wire: s.wire, id: id, body: stream.body, abort: abort}, nil
+	case <-stream.body.closed:
+		select {
+		case head := <-stream.head:
+			return &Stream{Status: head.Status, Header: head.Header, wire: s.wire, id: id, body: stream.body, abort: abort}, nil
+		default:
+		}
 		abort()
 		return nil, ErrClosed
 	case <-ctx.Done():

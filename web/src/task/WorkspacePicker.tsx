@@ -12,6 +12,19 @@ export function useWorkspaceDraft() {
     try { const value = JSON.parse(localStorage.getItem(draftKey) || 'null'); return value && typeof value.id === 'string' && typeof value.name === 'string' ? value : undefined } catch { return undefined }
   })
   function choose(value?: TaskWorkspaceDirectory) { setWorkspace(value); try { if (value) localStorage.setItem(draftKey, JSON.stringify(value)); else localStorage.removeItem(draftKey) } catch { /* 无法持久化时仍保留本轮选择。 */ } }
+  // 记住的目录可能已经不在这台电脑的列表里（被移除了，或者手机换连了另一台电脑）：同一路径还在就换成现在的那一条，
+  // 否则回到默认，免得发消息时才报「工作空间不存在」。问不到列表时保持原样。
+  useEffect(() => {
+    const saved = workspace
+    if (!saved || saved.managed) return
+    let current = true
+    void workspaceRequest<{ workspaces: TaskWorkspaceDirectory[] }>(saved.device ? `?device=${encodeURIComponent(saved.device)}` : '').then(result => {
+      if (!current || result.workspaces.some(item => item.id === saved.id)) return
+      choose(result.workspaces.find(item => item.path === saved.path && (item.device || '') === (saved.device || '')))
+    }).catch(() => { /* 保持原样 */ })
+    return () => { current = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   return { workspace, choose }
 }
 const workspaceRequest = <T,>(path = '', body?: unknown) => request<T>(`/api/workspaces${path}`, body === undefined ? {} : { method: 'POST', headers: { 'X-Milo-Workspace': '1' }, body: JSON.stringify(body) })

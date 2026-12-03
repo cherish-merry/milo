@@ -194,7 +194,12 @@ func (s *Service) getTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t = interruptedTaskProjection(t, active)
 	w.Header().Set("ETag", task.TaskDocumentRevision(t.Document))
-	writeJSON(w, 200, map[string]any{"task": s.projectDelegations(task.TaskProjection(t)), "active": active, "queued": s.queuedMessages(t.ID), "questions": s.questionList(t.ID), "inbox": s.inbox(t), "topics": s.topics(t), "events_from": skip, "events_total": total, "plan_revision": revision})
+	projected := s.projectDelegations(task.TaskProjection(t))
+	from := skip
+	if skip == 0 && trustedMobileRequest(r) {
+		projected.Events, from = mobileTail(projected.Events)
+	}
+	writeJSON(w, 200, map[string]any{"task": projected, "active": active, "queued": s.queuedMessages(t.ID), "questions": s.questionList(t.ID), "inbox": s.inbox(t), "topics": s.topics(t), "events_from": from, "events_total": total, "plan_revision": revision})
 }
 func (s *Service) saveTaskDocument(w http.ResponseWriter, r *http.Request) {
 	t, err := s.Store.LoadTask(r.PathValue("id"))

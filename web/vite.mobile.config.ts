@@ -9,8 +9,9 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     base: '/m/',
-    // 手机浏览器按 iOS 15 的 Safari 兜底，和客户端一致。
-    build: { target: 'safari15', cssTarget: 'safari15', outDir: 'dist-mobile', emptyOutDir: true, rollupOptions: { input: 'mobile.html' } },
+    // 手机浏览器按 iOS 15 的 Safari 兜底，和客户端一致；样式另外照顾旧的安卓内核（Chrome 80 起），
+    // 否则打包会把它们还需要的带前缀写法（如 -webkit-background-clip）删掉，渐变文字变成一块色块。
+    build: { target: 'safari15', cssTarget: ['safari15', 'chrome80'], outDir: 'dist-mobile', emptyOutDir: true, rollupOptions: { input: 'mobile.html' } },
     cacheDir: 'node_modules/.vite-mobile',
     server: { host: '127.0.0.1', port: 1430, strictPort: true, proxy, open: false },
     preview: { host: '127.0.0.1', proxy },
