@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,10 @@ func TestMessageRefs(t *testing.T) {
 	base := t.TempDir()
 	home := filepath.Join(base, "home")
 	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		// Windows 的用户目录读 USERPROFILE，不认 HOME。
+		t.Setenv("USERPROFILE", home)
+	}
 	skillDir := filepath.Join(home, ".agents", "skills", "weekly-report")
 	if err := os.MkdirAll(skillDir, 0700); err != nil {
 		t.Fatal(err)
