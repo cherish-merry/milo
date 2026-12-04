@@ -154,9 +154,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: mobile/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            mobile/package-lock.json
       - name: Install dependencies
-        run: npm --prefix mobile ci
+        run: |
+          npm --prefix web ci
+          npm --prefix mobile ci
+      - name: Build the phone page into the app
+        run: npm --prefix web run build:app
       - name: Generate Android project
         run: cd mobile && npx expo prebuild --platform android --no-install
       - name: Build release apk
