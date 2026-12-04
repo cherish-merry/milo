@@ -138,9 +138,43 @@ jobs:
           path: |
             build/update/*
 
+  android:
+    name: Android (apk)
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      MILO_RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install dependencies
+        run: npm --prefix mobile ci
+      - name: Generate Android project
+        run: cd mobile && npx expo prebuild --platform android --no-install
+      - name: Build release apk
+        run: npm --prefix mobile run apk
+      - name: Name the apk
+        run: |
+          mkdir -p build
+          cp mobile/android/app/build/outputs/apk/release/*.apk "build/Milo-${{ needs.prepare.outputs.version }}-android.apk"
+          ls -la build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          if-no-files-found: error
+          path: build/Milo-*.apk
+
   publish:
     name: Publish release
-    needs: [prepare, macos, windows]
+    needs: [prepare, macos, windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -155,7 +189,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          find dist -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.tar.gz' -o -name '*.json' \) -exec cp {} out/ \;
+          find dist -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.tar.gz' -o -name '*.json' -o -name '*.apk' \) -exec cp {} out/ \;
           # 缺任何平台、版本号不一致或签名为空都会失败，Release 不会公开
           # latest.json 里每个下载地址指向的文件也要在这次上传里
           node scripts/release/merge-latest.mjs out --expect darwin-aarch64,darwin-x86_64,windows-x86_64 --require-files
@@ -177,7 +211,7 @@ jobs:
           # 公开后从公网核对客户端会读的地址
           sleep 5
           base="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
-          for f in latest.json darwin-aarch64.json darwin-x86_64.json windows-x86_64.json; do
+          for f in latest.json darwin-aarch64.json darwin-x86_64.json windows-x86_64.json "Milo-$VERSION-android.apk"; do
             code="$(curl -sL -o /dev/null -w '%{http_code}' "$base/$f")"
             echo "$f -> $code"
             [[ "$code" == 200 ]] || { echo "::error::$f 从公网下载失败（$code）"; exit 1; }
