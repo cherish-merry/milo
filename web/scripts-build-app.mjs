@@ -10,7 +10,7 @@ html = html.replace(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"[^>]*>/g, (_, 
 html = html.replace(/<link[^>]+rel="modulepreload"[^>]*>\s*/g, '')
 let scripts = 0
 html = html.replace(/<script[^>]+src="([^"]+)"[^>]*><\/script>/g, (_, url) => { scripts++; return `<script type="module">${fs.readFileSync(local(url), 'utf8').replace(/<\/script/g, '<\\/script')}</script>` })
-if (scripts !== 1 || /(?:src|href)="\/m\//.test(html)) throw new Error('unexpected build output: the app page must be a single self-contained file')
+if (scripts !== 1 || /\bimport\s*(?:\(\s*)?["'`]\.\.?\//.test(html) || /from\s*["']\.\.?\//.test(html) || /(?:src|href)="\/m\//.test(html)) throw new Error('unexpected build output: the app page must be a single self-contained file')
 fs.mkdirSync(path.dirname(out), { recursive: true })
 fs.writeFileSync(out, html)
 console.log(`app.html ${(html.length / 1024).toFixed(0)} KB`)

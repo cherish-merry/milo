@@ -52,9 +52,8 @@ for (const width of [1440, 390]) test(`群聊里直接回答群主 @你 的提�
   await expect(ask.getByRole('radio', { name: /其他/ })).toHaveCount(0)
   await expect(ask.getByRole('textbox')).toHaveCount(0)
 
-  // 答过的记录：旧格式也拆成两行。
+  // 答过的记录：旧格式也拆成两行；最近两条直接露在卡片下，不用点开。
   const records = page.locator('.team-reply.is-you .team-reply-text')
-  await page.locator('[data-topic="logs"] .team-thread-open').click()
   await expect(records.first()).toHaveText('问题：现有目录没有游戏圈服务端日志，你手头有只读日志查询链接吗？\n你的回答：已跳过')
   await expect(records.nth(1)).toHaveText('问题：日志查多长时间？\n你的回答：最近 1 小时')
 

@@ -262,10 +262,49 @@ func (s *Service) createGroup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, map[string]any{"group": g})
 }
 
+// groupFolders 把工作空间 id 换成目录记录：已在群里的照旧，新的从工作空间列表里查；去掉重复的路径。
+func (s *Service) groupFolders(ids []string, current []task.TaskWorkspace) ([]task.TaskWorkspace, error) {
+	if len(ids) > team.MaxFolders {
+		return nil, fmt.Errorf("一个群最多添加 %d 个目录", team.MaxFolders)
+	}
+	known := map[string]task.TaskWorkspace{}
+	for _, folder := range current {
+		known[folder.ID] = folder
+	}
+	seen := map[string]bool{}
+	list := make([]task.TaskWorkspace, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		folder, ok := known[id]
+		if !ok {
+			found, err := s.Store.ResolveTaskWorkspace(id)
+			if err != nil {
+				return nil, err
+			}
+			if found == nil || found.Managed {
+				return nil, errors.New("目录不存在或已移除，请重新选择")
+			}
+			folder = *found
+		}
+		key := folder.Device + "\x00" + folder.Path
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		list = append(list, folder)
+	}
+	return list, nil
+}
+
 func (s *Service) updateGroup(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name    *string   `json:"name,omitempty"`
 		Members *[]string `json:"members,omitempty"`
+		// Folders 是群里添加的目录（工作空间列表里的 id）：整份替换，顺序即显示顺序。
+		Folders *[]string `json:"folders,omitempty"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, 400, err)
@@ -281,6 +320,15 @@ func (s *Service) updateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Members != nil {
 		g.Members = *input.Members
+	}
+	if input.Folders != nil {
+		if !workspaceAllowed(w, r) {
+			return
+		}
+		if g.Folders, err = s.groupFolders(*input.Folders, g.Folders); err != nil {
+			writeError(w, 400, err)
+			return
+		}
 	}
 	if err = s.team().NormalizeGroup(g); err != nil {
 		writeError(w, 400, err)
@@ -415,6 +463,19 @@ func (s *Service) memberDirectory(g *team.Group, withID bool) string {
 	return strings.Join(lines, "\n")
 }
 
+// groupFolderNote 告诉 Agent 群里另外添加了哪些目录：可以直接读写，路径写完整的。没有就不写。
+func (s *Service) groupFolderNote(t *task.Task) string {
+	folders := s.Store.GroupFolderList(t)
+	if len(folders) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(folders))
+	for _, folder := range folders {
+		lines = append(lines, "- "+folder.Name+"：`"+folder.Path+"`")
+	}
+	return "\n\n用户在群里添加了这些目录，可以直接读写（写完整路径）：\n" + strings.Join(lines, "\n")
+}
+
 // teamBlock 是 task.TaskRuntime.TeamBlock：群聊的群主、群下任务的群主、成员子任务各一段说明。
 func (s *Service) teamBlock(t *task.Task, taskDir string) (string, string, string, bool) {
 	prompts := s.runtimePrompts()
@@ -441,6 +502,7 @@ func (s *Service) teamBlock(t *task.Task, taskDir string) (string, string, strin
 		// 交付目录给的是完整路径，免得按 ~/.milo 去拼（实机 deepseek 拼错后撞沙盒要授权）。
 		workspace := "（你自己的 task.json 在 `" + taskDir + "` 下；`~/.milo/tasks/` 里其他文件是 Milo 自己的记录，不要读写）"
 		text := prompt.Text(prompts, "member_rules", "group", groupName, "role", roleName, "job", job, "parent", parentName, "node", nodeName, "deliverables", deliverables, "workspace", workspace)
+		text += s.groupFolderNote(t)
 		return "team", shortHash(text), text, true
 	}
 	if t.GroupID == "" {
@@ -453,9 +515,11 @@ func (s *Service) teamBlock(t *task.Task, taskDir string) (string, string, strin
 	if t.ChatOnly() {
 		// 群聊里开任务时可以直接把项派给成员，所以目录带上派活要写的标识。
 		text := prompt.Text(prompts, "group_chat_rules", "group", g.Name, "members", s.memberDirectory(g, true), "task_dir", taskDir, "where", deliverableNote(t))
+		text += s.groupFolderNote(t)
 		return "team", shortHash(text), text, true
 	}
 	text := prompt.Text(prompts, "group_task_rules", "group", g.Name, "members", s.memberDirectory(g, true), "max", fmt.Sprint(maxChildren), "deliverables", s.taskDeliverables(t), "where", deliverableNote(t))
+	text += s.groupFolderNote(t)
 	return "team", shortHash(text), text, true
 }
 

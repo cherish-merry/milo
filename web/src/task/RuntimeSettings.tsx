@@ -81,7 +81,7 @@ export function RuntimeSettings({ controller, onboarding, close, zh, focus }: { 
     </aside>
     <main className="runtime-settings" aria-labelledby="runtime-settings-title">
       <div className="settings-content">
-        <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '订阅与用量' : 'Subscription and usage') : (zh ? '通用' : 'General')}</h1>{section === 'general' && <p>{zh ? '个性化你的 Milo 工作区。' : 'Personalize your Milo workspace.'}</p>}{section === 'usage' && <p>{zh ? '你的 Milo Cloud 订阅和用量。' : 'Your usage of Milo Cloud.'}</p>}</header>
+        <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '订阅与用量' : 'Subscription and usage') : (zh ? '通用' : 'General')}</h1></header>
         {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/>{onboarding && <RuntimeOverviewSettings zh={zh} ob={onboarding}/>}<BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><MobileAccessSettings zh={zh} openBilling={() => setSection('usage')}/><DataDirSettings zh={zh}/><AppUpdateSettings zh={zh}/></>}
       </div>
     </main>{confirmation}
@@ -91,7 +91,7 @@ export function RuntimeSettings({ controller, onboarding, close, zh, focus }: { 
 function AppearanceSettings({ zh }: { zh: boolean }) {
   const theme = useTheme()
   const options: { id: ThemeMode; label: string }[] = [{ id: 'system', label: zh ? '跟随系统' : 'System' }, { id: 'light', label: zh ? '浅色' : 'Light' }, { id: 'dark', label: zh ? '深色' : 'Dark' }]
-  return <section><h2>{zh ? '外观' : 'Appearance'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '主题' : 'Theme'}</strong><p>{zh ? '浅色、深色，或跟随系统外观自动切换' : 'Light, dark, or follow the system appearance'}</p></div><div className="theme-switch" role="radiogroup" aria-label={zh ? '主题' : 'Theme'}>{options.map(option => <button key={option.id} type="button" role="radio" aria-checked={theme.mode === option.id} onClick={() => theme.setMode(option.id)}>{option.label}</button>)}</div></div></div></section>
+  return <section><h2>{zh ? '外观' : 'Appearance'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '主题' : 'Theme'}</strong></div><div className="theme-switch" role="radiogroup" aria-label={zh ? '主题' : 'Theme'}>{options.map(option => <button key={option.id} type="button" role="radio" aria-checked={theme.mode === option.id} onClick={() => theme.setMode(option.id)}>{option.label}</button>)}</div></div></div></section>
 }
 
 // 用 Google 或微信登录了 Milo Cloud 时显示账号；退出登录就是断开推理服务，本机功能照常可用。
@@ -116,7 +116,7 @@ function InferenceSettings({ zh, runtimes }: { zh: boolean; runtimes: RuntimeCon
     : service.error ? service.error
     : service.configured ? [zh ? '已连接' : 'Connected', service.account, zh ? `${service.models.length} 个模型` : `${service.models.length} models`].filter(Boolean).join(' · ')
     : (zh ? '未连接' : 'Not connected')
-  return <section><h2>{'Milo Cloud'}</h2><p>{zh ? 'Milo Cloud 是 Milo 官方的云端服务，订阅后不用在本机装运行时，直接在模型里选择 Milo Cloud 的模型开始对话，按订阅使用、不按 token 计费。Agent 在云端服务器上运行，读写文件和执行命令仍在这台电脑上。不订阅也能使用本机功能。' : 'Milo Cloud is Milo’s own cloud service. With a subscription you can pick its models directly without installing a local runtime, billed by subscription rather than per token. The agent runs on its servers; reading files and running commands stay on this computer. Local features work without it.'}</p><div className="settings-card"><div className="settings-row"><div><strong>Milo Cloud</strong><p role={service.error ? 'alert' : undefined}>{status}</p></div><div className="settings-discovery-heading"><button type="button" onClick={() => setEditing(true)}>{service.configured ? (zh ? '修改' : 'Edit') : (zh ? '连接' : 'Connect')}</button></div></div></div>
+  return <section><h2>{'Milo Cloud'}</h2><div className="settings-card"><div className="settings-row"><div><strong>Milo Cloud</strong><p role={service.error ? 'alert' : undefined}>{status}</p></div><div className="settings-discovery-heading"><button type="button" onClick={() => setEditing(true)}>{service.configured ? (zh ? '修改' : 'Edit') : (zh ? '连接' : 'Connect')}</button></div></div></div>
     {editing && <InferenceServiceDialog zh={zh} close={() => setEditing(false)} saved={result => { setEditing(false); service.refresh(); if (result.default_model && preferServiceModel(result.default_model)) runtimes.choose(serviceRuntime) }} />}</section>
 }
 

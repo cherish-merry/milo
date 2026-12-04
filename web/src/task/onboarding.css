@@ -5,9 +5,8 @@
 .welcome-stage{display:flex;flex-direction:column;align-items:center;width:100%;min-height:0;max-height:100%;margin:auto;overflow-y:auto;overscroll-behavior:contain}
 .welcome-stage>.welcome{margin:0}
 .welcome-stage.has-card{padding:24px 24px 184px}
-.welcome-stage.has-guide{padding:0 24px 24px}
 /* 有卡片时欢迎语贴近卡片；tasks.css 里 .task-chat .welcome 的内边距更晚、更具体，这里再提一级 */
-.chat.task-chat .welcome-stage.has-card>.welcome,.chat.task-chat .welcome-stage.has-guide>.welcome{padding:24px 24px 28px}
+.chat.task-chat .welcome-stage.has-card>.welcome{padding:24px 24px 28px}
 
 .onboarding-card{width:min(720px,100%);border:1px solid var(--milo-line);border-radius:var(--milo-r-lg);background:var(--milo-raised);box-shadow:var(--milo-shadow-raised);text-align:left;animation:onboarding-rise var(--milo-motion-base) var(--milo-ease-out) both}
 .onboarding-head{display:flex;align-items:flex-start;gap:var(--milo-space-4);padding:var(--milo-space-5) var(--milo-space-6) var(--milo-space-4)}
@@ -78,13 +77,6 @@
 .onboarding-btn:disabled{opacity:.5;cursor:default}
 
 /* 新任务页的引导：三个示例 + 一行功能提示，没有就绪卡时常驻在欢迎语下面 */
-.welcome-guide{display:flex;flex-direction:column;align-items:stretch;width:min(720px,100%)}
-.welcome-samples-title{margin:var(--milo-space-2) 0 0;font-size:var(--milo-fs-xs);color:var(--milo-ink-400);text-align:left}
-.welcome-samples{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--milo-space-3);margin-top:var(--milo-space-4)}
-.welcome-sample{display:block;padding:var(--milo-space-3) var(--milo-space-4);border:1px solid var(--milo-line);border-radius:var(--milo-r-md);background:var(--milo-raised);box-shadow:var(--milo-shadow-raised);font:inherit;font-size:var(--milo-fs-sm);line-height:1.5;color:var(--milo-ink-700);text-align:left;cursor:pointer;transition:box-shadow var(--milo-motion-fast) ease-out,transform var(--milo-motion-fast) ease-out;animation:onboarding-rise var(--milo-motion-base) var(--milo-ease-out) both}
-.welcome-sample:hover{box-shadow:var(--milo-shadow-hover);transform:translateY(-1px)}
-.welcome-sample b{display:block;margin-bottom:2px;font-weight:600;color:var(--milo-ink-900)}
-.welcome-hints{margin:var(--milo-space-5) 0 0;font-size:var(--milo-fs-xs);line-height:1.6;color:var(--milo-ink-400);text-align:center}
 
 /* 之后某次启动：运行时失效，只在输入框上方出一条 */
 .onboarding-notice{display:flex;flex-wrap:wrap;align-items:center;gap:var(--milo-space-3);margin:0 0 var(--milo-space-2);padding:var(--milo-space-2) var(--milo-space-3) var(--milo-space-2) var(--milo-space-4);border-radius:var(--milo-r-md);background:var(--milo-warning-soft);font-size:var(--milo-fs-sm);line-height:1.5;color:var(--milo-ink-800)}
@@ -108,8 +100,8 @@
 @keyframes onboarding-slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
 @keyframes onboarding-turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){
-  .onboarding-card,.onboarding-row,.onboarding-panel,.welcome-sample,.onboarding-dot.is-live::after,.onboarding-progress i,.onboarding-spin{animation:none}
-  .welcome-sample,.onboarding-btn{transition:none}
+  .onboarding-card,.onboarding-row,.onboarding-panel,.onboarding-dot.is-live::after,.onboarding-progress i,.onboarding-spin{animation:none}
+  .onboarding-btn{transition:none}
   .onboarding-progress i{width:100%}
 }
 @media(max-width:600px){
@@ -117,9 +109,7 @@
   .onboarding-row{grid-template-columns:28px minmax(0,1fr);padding:var(--milo-space-3) var(--milo-space-4)}
   .onboarding-row-act{grid-column:2;justify-content:flex-start}
   .onboarding-panel{grid-column:1/-1}
-  .welcome-samples{grid-template-columns:1fr}
   .welcome-stage.has-card{padding:16px 16px 200px}
-  .welcome-stage.has-guide{padding:0 16px 16px}
 }
 /* 运行时行用官方标志：底座自带底色，外层不再铺灰底 */
 .onboarding-row-icon.is-brand{background:none}

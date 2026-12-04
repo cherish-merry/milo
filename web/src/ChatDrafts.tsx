@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import type { ChatImage } from './model'
 import type { DraftFile } from './ChatAttachments'
-export type ChatDraft = { text: string; images: ChatImage[]; files: DraftFile[] }
+export type ChatDraft = { text: string; images: ChatImage[]; files: DraftFile[]; refs?: import('./ChatComposer').ComposerRef[] }
 const blank: ChatDraft = { text: '', images: [], files: [] }
 class DraftStore {
   drafts = new Map<string, ChatDraft>()

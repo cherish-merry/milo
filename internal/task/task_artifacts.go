@@ -27,6 +27,8 @@ type TaskArtifact struct {
 	Size       int       `json:"size"`
 	EvidenceID string    `json:"evidence_id"`
 	CreatedAt  time.Time `json:"created_at"`
+	// Round 是归档这一版时任务的轮次（Task.Rounds）：界面按轮分开展示各轮交付的版本。
+	Round int `json:"round,omitempty"`
 	// 捕获的字节：旧记录内嵌在任务记录里（captured_content）；新记录存在 artifacts/<sha256>，Stored 为真（见 task_artifact_store.go）。
 	// 它们不包含在 API 投影或提示词中，也绝不从工作区重新读取。
 	Content []byte `json:"captured_content,omitempty"`

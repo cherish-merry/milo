@@ -1,7 +1,9 @@
 Milo
 Copyright 2026 The Milo Authors
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+This product is licensed under the Milo License (see LICENSE): the Apache
+License, Version 2.0 with the additional conditions in Part I of that file.
+This NOTICE file must be retained in redistributions.
 
 ---
 
@@ -11,3 +13,15 @@ This product includes code adapted from Paseo, licensed under the
 Apache License, Version 2.0:
 
   - web/src/task/textReveal.ts (incremental reveal of streamed text)
+
+This product includes code adapted from Orca (https://github.com/stablyai/orca),
+Copyright (c) 2026 Lovecast Inc., licensed under the MIT License
+(full text in web/src/task/preview/ORCA-LICENSE.txt). These files keep
+the MIT License:
+
+  - web/src/task/preview/pan-zoom-view.ts (pan and zoom geometry)
+  - web/src/task/preview/zoom.ts (wheel and pinch zoom)
+  - web/src/task/preview/csv.ts (CSV parsing and delimiter detection)
+  - web/src/task/preview/PdfView.tsx (pdf.js viewer session)
+  - web/src/task/preview/MarkdownView.tsx (Markdown sanitize schema and
+    Mermaid security settings)

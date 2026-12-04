@@ -48,7 +48,7 @@ function UpdateSection({ zh }: { zh: boolean }) {
     : info.available ? (zh ? `有新版本 ${info.version}` : `Version ${info.version} is available`)
     : (zh ? '已是最新版本' : 'You are up to date')
   return <section><h2>{zh ? '版本更新' : 'Updates'}</h2><div className="settings-card"><div className="settings-row">
-    <div><strong>Milo{info?.current ? ` ${info.current}` : ''}</strong><p role={error ? 'alert' : undefined} title={error && detail ? detail : undefined}>{status || current}</p>{info?.available && info.notes && state !== 'installing' && <p>{info.notes}</p>}</div>
+    <div><strong>Milo{info?.current ? ` ${info.current}` : ''}</strong><p role={error ? 'alert' : undefined} title={error && detail ? detail : undefined}>{status || current}</p></div>
     <div className="settings-discovery-heading">
       {info?.available
         ? <button type="button" disabled={state !== 'idle'} onClick={() => void install()}>{zh ? '更新并重启' : 'Update and restart'}</button>

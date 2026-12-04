@@ -31,27 +31,7 @@
 .task-app .task-sidebar header b::before { content: none; }
 .task-app .task-sidebar header b { gap: 10px; }
 
-/* ---------- 侧栏：Milo Cloud 卡片 ---------- */
-.sidebar-cloud {
-  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
-  width: 100%; min-height: 52px; padding: var(--milo-space-3); border: 0; border-radius: var(--milo-r-md);
-  background: var(--milo-raised); color: var(--milo-text); text-align: left; font: inherit;
-  box-shadow: var(--milo-e1), var(--milo-highlight);
-  transition: box-shadow var(--milo-motion-fast) var(--milo-ease-out), translate var(--milo-motion-fast) var(--milo-ease-out);
-}
-.sidebar-cloud:hover { box-shadow: var(--milo-e3), var(--milo-highlight); translate: 0 -1px; }
-.sidebar-cloud:active { translate: 0 0; transition-duration: var(--milo-motion-instant); }
-.sidebar-cloud:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
-.sidebar-cloud-text { display: grid; min-width: 0; line-height: 1.3; }
-.sidebar-cloud-text b { font-size: var(--milo-fs-sm); font-weight: 600; color: var(--milo-text-strong); }
-.sidebar-cloud-text small { font-size: var(--milo-fs-xs); color: var(--milo-text-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sidebar-cloud > svg { color: var(--milo-text-4); }
-.sidebar-cloud-action { height: 24px; padding: 0 var(--milo-space-2); border-radius: var(--milo-r-pill); background: var(--milo-accent-soft); color: var(--milo-accent-text); font-size: var(--milo-fs-xs); font-weight: 600; line-height: 24px; }
 .task-app .task-sidebar-footer { border-top: 0; padding-top: var(--milo-space-2); }
-
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-cloud, .sidebar-cloud:hover { transition: none; translate: none; }
-}
 
 /* ---------- 模型菜单：官方运行时图标 + 本机 / 云端分组 ---------- */
 .task-app .model-catalog { border-radius: var(--milo-r-lg); box-shadow: var(--milo-e4); border-color: transparent; }
@@ -69,7 +49,7 @@
 .task-app .send-button:not(:disabled):not(.is-steer) { background-image: var(--milo-brand-grad); box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), 0 2px 6px -1px var(--milo-accent-glow); }
 .task-app .send-button:not(:disabled):not(.is-steer):hover { filter: brightness(1.06); }
 
-/* ---------- 首页（新任务）：标志光晕 → 标题 → 输入框 → 可用运行时 → 示例卡，整体居中 ---------- */
+/* ---------- 首页（新任务）：品牌视觉（运行时环绕标志）→ 问候 → 标题 → 短标语 → 输入框，整体居中 ---------- */
 .task-app .chat.task-chat.is-home { position: relative; justify-content: center; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; isolation: isolate; }
 /* 顶部一团品牌色光晕 + 淡点阵，替代大片空白 */
 .task-app .chat.task-chat.is-home::before { content: ''; position: absolute; z-index: -1; left: 50%; top: -280px; width: min(900px, 100%); height: 560px; translate: -50% 0; background: radial-gradient(closest-side, rgb(110 99 255 / .13), transparent 72%); pointer-events: none; }
@@ -79,44 +59,48 @@
 .task-app .chat.task-chat.is-home .welcome { order: 1; flex: none; align-self: center; width: min(760px, 100%); max-width: none; margin: 0 auto; padding: var(--milo-space-6) var(--milo-space-6) var(--milo-space-8); text-align: center; }
 .task-app .chat.task-chat .welcome::before { content: none; }
 .task-app .chat.task-chat.is-home .composer-wrap { order: 2; flex: none; width: min(760px, 100%); margin: 0 auto; padding: 0 var(--milo-space-5); background: transparent; }
-.task-app .chat.task-chat.is-home :is(.onboarding-card, .welcome-guide) { order: 3; flex: none; margin: var(--milo-space-6) auto 0; width: min(720px, calc(100% - var(--milo-space-10))); }
-.task-app .chat.task-chat.is-home .welcome-guide { padding-bottom: var(--milo-space-8); }
+.task-app .chat.task-chat.is-home .onboarding-card { order: 3; flex: none; margin: var(--milo-space-6) auto 0; width: min(720px, calc(100% - var(--milo-space-10))); }
 .welcome-mark { position: relative; width: 56px; height: 56px; margin: 0 auto var(--milo-space-5); animation: milo-rise-in var(--milo-motion-enter) var(--milo-ease-out) both; }
 .welcome-mark::after { content: ''; position: absolute; z-index: -1; inset: -12px; border-radius: 24px; background: var(--milo-brand-grad); filter: blur(20px); opacity: .35; }
 .welcome-mark .milo-mark { border-radius: 16px; }
-.welcome-hello { display: block; margin-bottom: var(--milo-space-2); font-size: var(--milo-fs-sm); font-weight: 550; color: var(--milo-text-3); animation: milo-rise-in var(--milo-motion-enter) var(--milo-ease-out) 30ms both; }
-.task-app .chat.task-chat.is-home .welcome h1 { font-size: 36px; line-height: 1.15; font-weight: 700; letter-spacing: -.025em; margin: 0; }
-.task-app .chat.task-chat.is-home .welcome p { margin: var(--milo-space-3) 0 0; font-size: var(--milo-fs-lg); }
-
-.welcome-runtimes { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--milo-space-2) var(--milo-space-4); margin: 0 0 var(--milo-space-8); font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
-.welcome-runtimes > span { display: inline-flex; align-items: center; gap: 6px; }
-.welcome-runtimes .runtime-icon { border-radius: 5px; }
-.welcome-runtimes .runtime-icon > svg { width: 12px; height: 12px; }
-.welcome-runtimes .milo-mark { border-radius: 5px; }
-.task-app .welcome-samples-title { margin: 0; font-weight: 600; color: var(--milo-text-4); letter-spacing: .02em; }
-.task-app .welcome-samples { margin-top: var(--milo-space-3); }
-.task-app .welcome-sample { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: var(--milo-space-4); border: 0; border-radius: var(--milo-r-lg); background: var(--milo-raised); box-shadow: var(--milo-e1), var(--milo-highlight); color: var(--milo-text-3); font-size: var(--milo-fs-sm); line-height: 1.55; text-align: left; transition: box-shadow var(--milo-motion-fast) var(--milo-ease-out), translate var(--milo-motion-fast) var(--milo-ease-out); }
-.task-app .welcome-sample:hover { box-shadow: var(--milo-e3), var(--milo-highlight); transform: none; translate: 0 -2px; }
-.task-app .welcome-sample:active { translate: 0 0; transition-duration: var(--milo-motion-instant); }
-.task-app .welcome-sample b { margin: var(--milo-space-3) 0 var(--milo-space-1); font-size: var(--milo-fs-md); color: var(--milo-text-strong); }
-.welcome-sample-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; font-style: normal; }
-.welcome-sample-icon.is-0 { background: var(--milo-accent-soft); color: var(--milo-accent-text); }
-.welcome-sample-icon.is-1 { background: rgb(14 165 233 / .12); color: #0369a1; }
-.welcome-sample-icon.is-2 { background: rgb(234 88 12 / .1); color: #c2410c; }
-:root[data-theme=dark] .welcome-sample-icon.is-1 { color: #7dd3fc; }
-:root[data-theme=dark] .welcome-sample-icon.is-2 { color: #fdba74; }
-.task-app .chat.task-chat.is-home .welcome-hints { color: var(--milo-text-4); }
+.welcome-hello { display: inline-flex; align-items: center; gap: var(--milo-space-2); height: 28px; margin-bottom: var(--milo-space-4); padding: 0 var(--milo-space-3); border-radius: var(--milo-r-pill); background: var(--milo-accent-soft); box-shadow: inset 0 0 0 1px var(--milo-accent-softer); font-size: var(--milo-fs-sm); font-weight: 550; color: var(--milo-accent-text); animation: milo-rise-in var(--milo-motion-enter) var(--milo-ease-out) 80ms both; }
+.welcome-hello::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--milo-accent-500); box-shadow: 0 0 0 3px var(--milo-accent-soft); animation: milo-breathe 2.4s ease-in-out infinite; }
+.task-app .chat.task-chat.is-home .welcome h1 { font-size: 40px; line-height: 1.15; font-weight: 700; letter-spacing: -.025em; margin: 0; animation: milo-rise-in var(--milo-motion-slow) var(--milo-ease-out) 140ms both; }
+.task-app .chat.task-chat.is-home .welcome p { margin: var(--milo-space-3) 0 0; font-size: var(--milo-fs-lg); text-wrap: balance; animation: milo-rise-in var(--milo-motion-slow) var(--milo-ease-out) 200ms both; }
+/* ---------- 首页品牌视觉：一点底光 → 两圈轨道 → 环绕的运行时 → 标志。画在 240 的画布上，矮窗口整体缩小（--s） ---------- */
+.welcome-orbit { --s: 1; position: relative; flex: none; width: calc(240px * var(--s)); height: calc(240px * var(--s)); margin: 0 auto var(--milo-space-5); }
+.welcome-orbit-stage { position: absolute; top: 50%; left: 50%; width: 240px; height: 240px; margin: -120px 0 0 -120px; transform: scale(var(--s)); }
+.welcome-orbit-stage > * { position: absolute; }
+.welcome-orbit-glow { inset: 48px; border-radius: 50%; background: radial-gradient(closest-side, var(--milo-accent-glow), transparent); filter: blur(12px); }
+.welcome-orbit-ring { border-radius: 50%; }
+.welcome-orbit-ring.is-outer { inset: 16px; border: 1px dashed var(--milo-accent-line); opacity: .6; }
+.welcome-orbit-ring.is-inner { inset: 64px; border: 1px solid var(--milo-line); }
+/* 轨道转、图标反着转回来，所以图标始终是正的 */
+.welcome-orbit-track { inset: 0; animation: welcome-orbit-spin 90s linear infinite; }
+.welcome-orbit-item { position: absolute; top: 50%; left: 50%; width: 0; height: 0; transform: rotate(var(--angle)) translateX(104px) rotate(calc(-1 * var(--angle))); animation: milo-fade-in var(--milo-motion-slow) ease-out both; animation-delay: calc(var(--i) * 60ms + 120ms); }
+.welcome-orbit-chip { position: absolute; top: -20px; left: -20px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--milo-r-md); background: var(--milo-raised); box-shadow: var(--milo-e2), var(--milo-highlight); animation: welcome-orbit-spin 90s linear infinite reverse; }
+.welcome-orbit-chip :is(.runtime-icon, .milo-mark) { box-shadow: none; }
+.welcome-orbit-chip .runtime-icon { border-radius: var(--milo-r-sm); }
+.welcome-orbit-core { top: 50%; left: 50%; display: grid; place-items: center; width: 88px; height: 88px; margin: -44px 0 0 -44px; border-radius: var(--milo-r-2xl); background: var(--milo-raised); box-shadow: var(--milo-e3), var(--milo-highlight); animation: welcome-orbit-pop var(--milo-motion-slow) var(--milo-ease-out) both; }
+.welcome-orbit-core .milo-mark { border-radius: var(--milo-r-lg); }
+@keyframes welcome-orbit-spin { to { transform: rotate(360deg); } }
+@keyframes welcome-orbit-pop { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: scale(1); } }
 
 @media (max-width: 800px) {
   .task-app .chat.task-chat.is-home { justify-content: flex-start; }
-  .task-app .chat.task-chat.is-home .welcome h1 { font-size: var(--milo-fs-3xl); }
+  .task-app .chat.task-chat.is-home .welcome h1 { font-size: 32px; }
 }
 @media (max-height: 760px) {
   .task-app .chat.task-chat.is-home { justify-content: flex-start; }
+  .welcome-orbit { --s: .8; }
+  .task-app .chat.task-chat.is-home .welcome h1 { font-size: 36px; }
+}
+@media (max-height: 620px) {
+  .welcome-orbit { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .welcome-mark, .welcome-hello { animation: none; }
-  .task-app .welcome-sample, .task-app .welcome-sample:hover { transition: none; translate: none; }
+  .welcome-mark, .welcome-hello, .welcome-hello::before, .task-app .chat.task-chat.is-home .welcome :is(h1, p) { animation: none; }
+  .welcome-orbit-stage * { animation: none; }
 }
 
 /* ---------- 插件 → 技能 ---------- */

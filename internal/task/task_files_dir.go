@@ -90,7 +90,63 @@ func (f *Store) TaskFileRoots(t *Task) []string {
 			}
 		}
 	}
-	return roots
+	return append(roots, f.groupFolderPaths(t)...)
+}
+
+// ensureDeliverables 在这一轮开始前建好交付目录（自己的，成员子任务再加群主的）：
+// Agent 不用再自己新建，越界的建目录命令也就不会去问用户（用户 12-04：群聊一直要授权）。
+func (f *Store) ensureDeliverables(t *Task) {
+	targets := []*Task{t}
+	if t.Parent != nil && t.Parent.TaskID != "" {
+		if parent, err := f.LoadTask(t.Parent.TaskID); err == nil && parent.Device() == t.Device() {
+			targets = append(targets, parent)
+		}
+	}
+	ex, err := f.ExecutorFor(t)
+	if err != nil {
+		return
+	}
+	ctx, cancel := workspaceContext()
+	defer cancel()
+	for _, item := range targets {
+		if dir, err := f.TaskFilesDir(item); err == nil {
+			_ = ex.MkdirAll(ctx, clientpath.Join(dir, "deliverables"), 0o700)
+		}
+	}
+}
+
+// TaskGroupID 是任务所属的群：群聊和群下任务记在 GroupID，成员子任务记在 Parent。
+func TaskGroupID(t *Task) string {
+	if t.GroupID != "" {
+		return t.GroupID
+	}
+	if t.Parent != nil {
+		return t.Parent.GroupID
+	}
+	return ""
+}
+
+// GroupFolderList 是任务所在群里添加的、和任务在同一台设备上的目录。
+func (f *Store) GroupFolderList(t *Task) []TaskWorkspace {
+	id := TaskGroupID(t)
+	if id == "" || f.GroupFolders == nil {
+		return nil
+	}
+	var list []TaskWorkspace
+	for _, folder := range f.GroupFolders(id) {
+		if folder.Device == t.Device() && folder.Path != "" {
+			list = append(list, folder)
+		}
+	}
+	return list
+}
+
+func (f *Store) groupFolderPaths(t *Task) []string {
+	var paths []string
+	for _, folder := range f.GroupFolderList(t) {
+		paths = append(paths, folder.Path)
+	}
+	return paths
 }
 
 // fileLocation 把产出、版本或预览的路径拆成 ReadConfined 用的根目录和相对路径：

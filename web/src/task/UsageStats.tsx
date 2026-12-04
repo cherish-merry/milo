@@ -45,7 +45,7 @@ export function UsageSettings({ zh, connect }: { zh: boolean; connect: () => voi
     </div>
     {state.error && !loading ? <div className="usage-error" role="alert"><CircleAlert size={16} aria-hidden="true"/><span>{state.error}</span><button type="button" onClick={() => setRevision(n => n + 1)}><RefreshCw size={14} aria-hidden="true"/>{zh ? '重试' : 'Retry'}</button></div>
       : !view ? <div className="usage-loading"><LoaderCircle size={16} className="usage-spin" aria-hidden="true"/>{zh ? '正在读取用量…' : 'Loading usage…'}</div>
-      : !view.configured || !report ? <div className="usage-empty"><strong>{zh ? '还没有连接 Milo Cloud' : 'Not connected to Milo Cloud'}</strong><p>{zh ? '这里显示你的 Milo Cloud 订阅和用量。连接并订阅后，用 Milo Cloud 的模型对话就会计入用量（不按 token 计费）。' : 'This page shows your Milo Cloud subscription and usage. Once connected and subscribed, conversations with its models are counted here (no per-token charges).'}</p><button type="button" onClick={connect}>{zh ? '去连接' : 'Connect'}</button></div>
+      : !view.configured || !report ? <div className="usage-empty"><strong>{zh ? '还没有连接 Milo Cloud' : 'Not connected to Milo Cloud'}</strong><p>{zh ? '连接并订阅后，这里显示你的订阅和用量。' : 'Connect and subscribe to see your subscription and usage here.'}</p><button type="button" onClick={connect}>{zh ? '去连接' : 'Connect'}</button></div>
       : <><BillingPanel zh={zh}/><UsageBody zh={zh} report={report}/></>}
   </div>
 }

@@ -79,6 +79,13 @@
 /* 首页的输入框在中间，面板向下展开时矮一点 */
 .task-app .chat.task-chat.is-home .composer-wrap .model-menu.model-panel { max-height: none; }
 .task-app .chat.task-chat.is-home .composer-wrap .model-panel-body { height:min(400px, 38vh);height:min(400px, 38dvh); }
+.task-app .chat.task-chat.is-home .composer-wrap .model-panel[data-flip=up] .model-permission-menu { top: auto; bottom: calc(100% + var(--milo-space-2)); }
+/* 面板对齐输入框、不比它宽：按整条工具条定位，不再从模型按钮往左伸出输入框（窄窗口里会伸进左栏） */
+.task-app .chat.task-chat.is-home .composer-wrap .composer-toolbar { position: relative; }
+.task-app .chat.task-chat.is-home .composer-wrap .composer-toolbar .model-picker { position: static; }
+.task-app .chat.task-chat.is-home .composer-wrap .composer-toolbar :is(.model-menu.model-panel, .model-menu.model-panel.has-effort) { left: auto; right: 0; width: min(760px, 100%); max-width: none; }
+/* 窗口矮时面板高度由 useMenuFit 限制在纸面内，中间一段跟着收 */
+.task-app .chat.task-chat.is-home .composer-wrap .model-panel-body { flex: 0 1 auto; min-height: 0; }
 .task-app .chat.task-chat.is-home .composer-wrap .model-permission-menu { bottom: auto; top: calc(100% + var(--milo-space-2)); }
 
 @media (max-width: 600px) {

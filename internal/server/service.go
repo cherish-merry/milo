@@ -134,6 +134,12 @@ func NewWithAgent(dataDir, projectRoot string, agent runner.Agent) *Service {
 	service.features = newFeatureStore(dataDir)
 	service.onboarding = newOnboardingStore(dataDir)
 	service.Store.Outcomes = func() bool { return service.features.Get().Outcomes }
+	service.Store.GroupFolders = func(groupID string) []task.TaskWorkspace {
+		if g, err := service.team().LoadGroup(groupID); err == nil {
+			return g.Folders
+		}
+		return nil
+	}
 	service.permissions.changed = service.publishPermissions
 	service.feishu = &feishuConnector{}
 	service.bridge = toolbridge.New()
@@ -178,6 +184,7 @@ func (s *Service) Handler() http.Handler {
 	s.registerAuthRoutes(mux)
 	s.registerModelSettings(mux)
 	s.registerInference(mux)
+	s.registerRateLimits(mux)
 	s.registerAccount(mux)
 	s.registerConnectors(mux)
 	s.registerRemote(mux)

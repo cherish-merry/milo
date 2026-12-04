@@ -3,6 +3,7 @@ import { ChevronDown, LockKeyhole, Plus, Search, X } from 'lucide-react'
 import { FolderIcon as Folder } from '../ui/MiloIcons'
 import { request } from '../api'
 import { pathExample } from '../platform'
+import { useMenuFit } from './useMenuFit'
 import './workspace-picker.css'
 // device 为空表示目录在运行 Milo 的电脑上；managed 是 Milo 为任务在设备上新建的目录。
 export type TaskWorkspaceDirectory = { id: string; name: string; path: string; updated_at: string; device?: string; managed?: boolean }
@@ -28,7 +29,8 @@ export function useWorkspaceDraft() {
   return { workspace, choose }
 }
 const workspaceRequest = <T,>(path = '', body?: unknown) => request<T>(`/api/workspaces${path}`, body === undefined ? {} : { method: 'POST', headers: { 'X-Milo-Workspace': '1' }, body: JSON.stringify(body) })
-export function WorkspacePicker({ value, choose, locked, disabled, zh, device = '' }: { value?: TaskWorkspaceDirectory; choose: (value?: TaskWorkspaceDirectory) => void; locked: boolean; disabled: boolean; zh: boolean; device?: string }) {
+// label：按钮上固定显示的字（比如群里的「添加目录」），选完不显示所选目录。
+export function WorkspacePicker({ value, choose, locked, disabled, zh, device = '', label }: { value?: TaskWorkspaceDirectory; choose: (value?: TaskWorkspaceDirectory) => void; locked: boolean; disabled: boolean; zh: boolean; device?: string; label?: string }) {
   const [open, setOpen] = useState(false), [query, setQuery] = useState(''), [items, setItems] = useState<TaskWorkspaceDirectory[]>([])
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [native, setNative] = useState(false)
   const [mode, setMode] = useState<'list' | 'create' | 'path'>('list'), [name, setName] = useState(''), [path, setPath] = useState('')
@@ -57,15 +59,17 @@ export function WorkspacePicker({ value, choose, locked, disabled, zh, device = 
     try { const item = await workspaceRequest<TaskWorkspaceDirectory | { cancelled: boolean }>('/pick', { device }); if ('id' in item) select(item) }
     catch (e) { setError((e as Error).message); setMode('path') } finally { setBusy(false) }
   }
-  const title = value?.name || (locked ? (zh ? '默认工作空间' : 'Default workspace') : (zh ? '选择工作空间' : 'Choose workspace'))
+  const title = label || value?.name || (locked ? (zh ? '默认工作空间' : 'Default workspace') : (zh ? '选择工作空间' : 'Choose workspace'))
   // 目录可能在另一台设备上：按钮和说明都写明是哪台机器，免得把设备路径当成本机路径。
   const openFolder = device ? (zh ? `在 ${device} 上选择文件夹` : `Choose a folder on ${device}`) : (zh ? '打开本地文件夹' : 'Open local folder')
   const createNote = device ? (zh ? `在 ${device} 的 Milo 目录下创建独立文件夹。` : `Creates a separate folder under Milo’s directory on ${device}.`) : (zh ? '在 Milo 数据目录下创建独立文件夹。' : 'Creates a separate folder under Milo’s data directory.')
   const pathNote = device ? (zh ? `请输入设备 ${device} 上已有目录的绝对路径；不会上传文件。` : `Enter an existing absolute directory path on ${device}. No files are uploaded.`) : (zh ? '浏览器不能读取本地绝对路径。请输入运行 Milo 的电脑上已有目录的绝对路径；不会上传文件，也不会使用浏览器文件夹名称冒充路径。' : 'Browsers cannot read absolute local paths. Enter an existing absolute directory path on the computer running Milo. No files are uploaded.')
   const pathLabel = device ? (zh ? `${device} 上的绝对目录路径` : `Absolute directory path on ${device}`) : (zh ? '服务端绝对目录路径' : 'Absolute server directory path')
+  const popover = useRef<HTMLDivElement>(null)
+  useMenuFit(popover, open)
   return <div className="workspace-picker" ref={root} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close() } }}>
     <button ref={trigger} type="button" className="workspace-trigger" disabled={disabled && !locked} aria-expanded={open} aria-haspopup="dialog" title={value?.path || title} onClick={() => { setMode('list'); setQuery(''); setOpen(!open) }}><Folder size={16} /><span>{title}</span>{locked ? <LockKeyhole size={12} /> : <ChevronDown size={14} />}</button>
-    {open && <div className="workspace-popover" role="dialog" aria-label={zh ? '工作空间' : 'Workspace'}>
+    {open && <div ref={popover} className="workspace-popover" role="dialog" aria-label={zh ? '工作空间' : 'Workspace'}>
       <button type="button" className="workspace-close" aria-label={zh ? '关闭工作空间选择' : 'Close workspace picker'} onClick={close}><X size={16} /></button>
       {locked ? <div className="workspace-fixed"><strong>{title}</strong><p>{value?.path || (zh ? '沿用本任务原有独立执行目录。' : 'Uses this task’s original execution directory.')}</p><small>{zh ? '工作空间在任务创建后固定。要切换目录，请新建任务；当前草稿不会丢失。' : 'Workspace is fixed when a task is created. Start a new task to change directories; your draft is preserved.'}</small></div> : <>
         {mode === 'list' ? <>

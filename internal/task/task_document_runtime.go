@@ -317,6 +317,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	}()
 	// 提问记成执行步骤：等待回答时进行中，回答后完成（见 runner.ObserveQuestions）。
 	questionHandler, observe := runner.ObserveQuestions(rt.QuestionHandler, observer.observe, runner.ResolveLocale(rt.Locale) != "en")
+	rt.Store.ensureDeliverables(t)
 	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, TaskDirs: rt.Store.TaskFileRoots(t), PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observe, PermissionHandler: rt.PermissionHandler, QuestionHandler: questionHandler, Progress: rt.Store.taskProgressHandler(t), MiloTools: memoryTools, Tools: proxied, Inbox: turnInbox})
 	endDelivery()
 	close(done)

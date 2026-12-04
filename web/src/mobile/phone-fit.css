@@ -1,0 +1,113 @@
+/* 手机适配：电脑端那套界面在手机外框（.m-frame）里的调整。只在手机 App 和手机网页里生效，电脑端不受影响。
+   取值沿用 styles/theme.css 的设计变量；触控目标不小于 40px（图标按钮用透明的点击扩展区，不改变排版）。 */
+
+/* ---------- 整体：主区域贴满屏幕，不留侧栏收起后的左边灰条 ---------- */
+.m-frame .task-app .task-main,
+.m-frame .task-app.task-sidebar-closed .task-main { margin: 0; border-radius: 0; box-shadow: none; }
+
+/* ---------- 页头：标题不被挤掉；页头里的说明小字收起 ---------- */
+.m-frame .task-header { height: auto; min-height: 56px; padding: var(--milo-space-2) var(--milo-space-3); gap: var(--milo-space-2); flex-wrap: wrap; row-gap: var(--milo-space-2); }
+.m-frame .task-header > div:has(+ .progress-graph) { flex: 1 1 0; min-width: 0; }
+.m-frame .task-header .team-header-title > p { display: none; }
+.m-frame .task-header > .team-button { min-height: 40px; }
+
+/* 任务页的进度条单独占第二行、铺满宽度：任务名留在第一行完整显示，状态标题也能读全。 */
+.m-frame .task-header > .progress-graph { order: 10; flex: 1 0 100%; width: 100%; max-width: 100%; min-width: 0; margin: 0; }
+.m-frame .task-header > .task-header-spacer { display: none; }
+.m-frame .progress-graph-head { min-width: 0; min-height: 40px; padding: 0 var(--milo-space-2) 0 var(--milo-space-3); }
+.m-frame .progress-graph-title { flex: 1 1 auto; min-width: 0; max-width: none; }
+.m-frame .progress-graph-right { flex: none; margin-left: auto; }
+/* 进度和结果浮层：跟着进度条铺满宽度，不再从中间向两边撑出屏幕。 */
+.m-frame .progress-graph-body { left: 0; right: 0; transform: none; width: auto; }
+.m-frame .progress-graph-body > *,
+.m-frame .progress-graph-body .is-rounds { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+.m-frame .progress-graph-card { max-height: min(420px, calc(100vh - 220px)); }
+
+/* ---------- 触控目标：小图标按钮加透明点击扩展区（视觉大小不变） ---------- */
+/* 只给原本没定位的按钮加 relative；任务行的「…」和工作空间的关闭键本来就是绝对定位，不能改。 */
+.m-frame :is(.sidebar-iconbtn, .task-folder-action, .progress-graph-switch button, .progress-graph-results, .sidebar-fold, .team-swatch) { position: relative; }
+.m-frame :is(.sidebar-iconbtn, .task-folder-action, .recent-trigger, .team-swatch)::after,
+.m-frame :is(.team-switch, .progress-graph-results, .sidebar-fold, .workspace-close)::after { content: ""; position: absolute; inset: -8px; }
+.m-frame .team-swatch::after { inset: -6px; }
+.m-frame .progress-graph-switch button::after { content: ""; position: absolute; inset: -8px -4px; }
+
+/* ---------- 底部弹出：模型面板、工作空间选择 ---------- */
+@keyframes m-sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.m-frame .model-menu.model-panel,
+.m-frame .task-app .chat.task-chat.is-home .composer-wrap .model-menu.model-panel,
+.m-frame .workspace-popover {
+  position: fixed !important; top: auto !important; right: 0 !important; bottom: 0 !important; left: 0 !important; z-index: 90;
+  width: auto !important; max-width: none !important; max-height: 85vh; margin: 0 !important; transform: none !important;
+  border-radius: var(--milo-r-lg) var(--milo-r-lg) 0 0; padding-bottom: env(safe-area-inset-bottom);
+  animation: m-sheet-in 380ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* 模型面板：左边运行时，右边模型列表占满剩下的高度；思考强度放到下面一整行。 */
+.m-frame .model-panel .model-panel-body,
+.m-frame .model-panel.has-effort .model-panel-body,
+.m-frame .task-app .chat.task-chat.is-home .composer-wrap .model-panel-body { grid-template-columns: 56px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: min(520px, 62vh); }
+.m-frame .model-panel .model-effort { grid-column: 1 / -1; }
+.m-frame .model-panel .model-catalog-list { flex: 1 1 auto; }
+.m-frame .model-panel :is(.model-rail-button, .model-catalog-list button) { min-height: 44px; }
+.m-frame .workspace-popover { max-height: 75vh; overflow-y: auto; padding: var(--milo-space-4) var(--milo-space-4) calc(var(--milo-space-4) + env(safe-area-inset-bottom)) !important; }
+.m-frame .workspace-popover .workspace-recents button { min-height: 52px; }
+
+/* ---------- 首页：环绕标志缩小，输入框不被推到屏幕下半截 ---------- */
+.m-frame .welcome-orbit { --s: .62; margin-bottom: var(--milo-space-3); }
+
+/* ---------- 角色编辑：一列排下来，不再左右两栏被裁掉 ---------- */
+.m-frame .team-page { box-sizing: border-box; width: 100%; max-width: 100%; padding: var(--milo-space-4) var(--milo-space-3); }
+.m-frame .team-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--milo-space-4); margin: 0; }
+.m-frame .team-editor-main, .m-frame .team-preview { min-width: 0; width: 100%; margin: 0; box-sizing: border-box; }
+.m-frame .team-editor-hero { flex-direction: column; align-items: stretch; gap: var(--milo-space-4); width: 100%; box-sizing: border-box; }
+.m-frame .team-editor-face { grid-template-columns: auto 1fr; justify-items: start; align-items: center; column-gap: var(--milo-space-4); }
+.m-frame .team-editor-face .team-swatches { grid-column: 1 / -1; }
+.m-frame .team-editor-state { flex-direction: row; display: flex; align-items: center; justify-content: space-between; padding-top: 0; }
+.m-frame .team-card { width: 100%; box-sizing: border-box; margin-left: 0; margin-right: 0; }
+.m-frame .team-binding-row { grid-template-columns: minmax(0, 1fr); gap: var(--milo-space-2); }
+.m-frame .team-binding-row > .team-segmented { width: 100%; }
+.m-frame .team-binding h2 { display: block; }
+.m-frame .team-binding h2 small { display: block; margin: var(--milo-space-1) 0 0; }
+
+/* ---------- 其他小处 ---------- */
+.m-frame .automation-time { min-width: 0; width: 100%; }
+/* 技能页的同步提示：文字和按钮上下排，不挤成一条细长竖栏。 */
+.m-frame .skill-strip-action { white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .m-frame .model-menu.model-panel, .m-frame .workspace-popover { animation: none; }
+}
+
+/* ---------- 挂在页面最外层的弹窗（不在 .m-frame 里）：这个文件只在手机入口加载，可以直接写 ---------- */
+/* 结果预览：铺满整屏，内容区多留空间。 */
+
+/* 输入框字号不小于 16px：iOS 点到小字号输入框时会把整页放大，而且不会自己缩回去。 */
+.m-frame :is(input, textarea, select) { font-size: max(16px, 1em); }
+.m-frame { -webkit-tap-highlight-color: transparent; }
+
+/* 首页：欢迎语在上面空间里居中，输入框落在屏幕底部（拇指够得着），和对话页的位置一致。 */
+.m-frame .task-app .chat.task-chat.is-home { flex-direction: column; justify-content: flex-start; }
+/* 欢迎区按整屏高度（键盘没弹出时，--ph-full-h 由 PhoneWorkspace 记下）摆在上半部分，键盘起落时不跟着页面高度重新居中、不跳。 */
+.m-frame .task-app .chat.task-chat.is-home .welcome { position: absolute; left: 0; right: 0; top: calc(var(--ph-full-h, 800px) * 0.5 - 360px); margin: 0 !important; }
+.m-frame .task-app .chat.task-chat.is-home { position: relative; }
+.m-frame .task-app .chat.task-chat.is-home .composer-wrap { margin-top: auto !important; margin-bottom: 0 !important; padding-bottom: var(--milo-space-2); position: relative; z-index: 2; }
+/* 矮屏时原来会把环绕标志藏掉（键盘一弹就藏、一收又出来，一跳一跳的）：手机上固定显示。 */
+.m-frame .task-app .chat.task-chat.is-home .welcome-orbit { display: block; --s: .62; }
+
+/* 背景光晕跟着欢迎语居中（原来固定在顶部）。 */
+.m-frame .task-app .chat.task-chat.is-home::before { top: calc(var(--ph-full-h, 800px) * 0.5 - 600px); }
+/* 手机上的模型面板不要搜索框：一打开就弹键盘，面板被挤得只剩输入框。 */
+.m-frame .model-panel .model-catalog-search { display: none; }
+/* 键盘弹起时输入框会盖到欢迎语上：输入框这一块带底色，上沿渐隐，盖住的字不透出来。 */
+.m-frame .task-app .chat.task-chat.is-home .composer-wrap { background: var(--milo-page); }
+.m-frame .task-app .chat.task-chat.is-home .composer-wrap::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: var(--milo-space-8); background: linear-gradient(transparent, var(--milo-page)); pointer-events: none; }
+
+/* 长文字自动换行：长链接、长路径、没有空格的英文、行内代码和代码块都在屏幕宽度内折行，对话区不能左右滑。 */
+.m-frame .message-list { overflow-x: hidden; }
+.m-frame .message-list :is(p, li, a, span, strong, em, td, th, h1, h2, h3, h4, blockquote, div) { overflow-wrap: anywhere; word-break: break-word; }
+.m-frame .message-list code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.m-frame .message-list pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
+.m-frame .message-list pre code { white-space: inherit; }
+.m-frame .message-list :is(img, video, svg) { max-width: 100%; height: auto; }
+/* 表格太宽时在表格自己里面左右滑，不带着整页滑。 */
+.m-frame .message-list table { display: block; max-width: 100%; overflow-x: auto; }
+.m-frame .composer textarea { overflow-x: hidden; overflow-wrap: anywhere; word-break: break-word; }

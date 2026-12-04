@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Monitor, QrCode, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronRight, LoaderCircle, Monitor, QrCode, RotateCw, Trash2, WifiOff } from 'lucide-react'
 import { configureApi } from '../api'
 import { useI18n } from '../i18n'
 import { HostLink, LinkError, parseOffer, type SavedHost } from './link/link'
@@ -54,12 +54,15 @@ export function PairedApp() {
     })
   }, [zh])
   const host = hosts.find(item => item.key === current)
+  // 这次打开后连上过没有：没连上过就显示连接页（不先摆出一个空的工作台，看着像白屏）；连上过再断开，留着已经看到的内容，顶上提示在重连。
+  const [everOnline, setEverOnline] = useState(false), [attempt, setAttempt] = useState(0)
 
   const update = useCallback((next: SavedHost[]) => { setHosts(next); saveHosts(next) }, [])
 
   // 选中一台电脑后保持连接：断了就重连（直连和中转每次都重新选），凭据失效则停下等用户重新配对。
   useEffect(() => {
     // 回到电脑列表时留着刚才的原因（比如「这台电脑不再认这部手机」）。
+    setEverOnline(false)
     if (!host) { setState(old => ({ phase: 'idle', message: old.message })); return }
     let alive = true, timer: ReturnType<typeof setTimeout> | undefined
     async function connect(first: boolean) {
@@ -77,7 +80,7 @@ export function PairedApp() {
           if (error.code === 'unauthorized') { setState({ phase: 'idle', message: reason(error, zh) }); setCurrent(''); return }
           setState({ phase: 'retrying' }); timer = setTimeout(() => void connect(false), 1000)
         }
-        setState({ phase: 'online', via: opened.via })
+        setState({ phase: 'online', via: opened.via }); setEverOnline(true)
       } catch (error) {
         if (!alive) return
         if (error instanceof LinkError && error.code === 'unauthorized') { setState({ phase: 'idle', message: reason(error, zh) }); setCurrent(''); return }
@@ -88,7 +91,7 @@ export function PairedApp() {
     const wake = () => { if (document.visibilityState === 'visible' && !link.current) { clearTimeout(timer); void connect(false) } }
     document.addEventListener('visibilitychange', wake)
     return () => { alive = false; clearTimeout(timer); document.removeEventListener('visibilitychange', wake); link.current?.close(); link.current = undefined }
-  }, [host?.key, host?.token, zh])
+  }, [host?.key, host?.token, zh, attempt])
 
   const pair = useCallback(async (text: string) => {
     const offer = parseOffer(text)
@@ -129,11 +132,22 @@ export function PairedApp() {
   }, [pair])
 
   if (host && state.phase !== 'idle') {
-    const banner = state.phase === 'online'
-      ? <p className={`m-link is-${state.via}`} role="status">{state.via === 'direct' ? (zh ? '已直连 · 端到端加密' : 'Direct · end-to-end encrypted') : (zh ? '经 Milo Cloud 中转 · 端到端加密' : 'Via Milo Cloud · end-to-end encrypted')}</p>
-      : <p className="m-link is-retrying" role="status">{state.message || (state.phase === 'connecting' ? (zh ? '正在连接电脑…' : 'Connecting…') : (zh ? '连接断了，正在重连…' : 'Disconnected, reconnecting…'))}</p>
-    return <HostScreen key={host.key} name={host.name} zh={zh} locale={locale} many leave={() => setCurrent('')} banner={banner}
-      configure={() => configureApi('', {}, { fetch: (path, init) => ready().then(current => current.fetch(path, init)) })} />
+    // 连接正常时不显示任何状态条；只在断开重连时提示一行。
+    if (state.phase === 'online' || everOnline) {
+      const banner = state.phase === 'online' ? null : <p className="m-link is-retrying" role="status">{zh ? '连接断了，正在重连…' : 'Disconnected, reconnecting…'}</p>
+      return <HostScreen key={host.key} name={host.name} zh={zh} locale={locale} many leave={() => setCurrent('')} banner={banner}
+        configure={() => configureApi('', {}, { fetch: (path, init) => ready().then(current => current.fetch(path, init)) })} />
+    }
+    const failed = state.phase === 'retrying'
+    return <Shell wide>
+      <section className="m-connect" aria-live="polite">
+        <span className={`m-connect-icon${failed ? ' is-failed' : ''}`} aria-hidden="true">{failed ? <WifiOff size={28} /> : <LoaderCircle size={28} className="spin" />}</span>
+        <h1>{failed ? (zh ? `连不上「${host.name}」` : `Can't reach “${host.name}”`) : (zh ? `正在连接「${host.name}」…` : `Connecting to “${host.name}”…`)}</h1>
+        {failed && <p className="m-note">{state.message || reason(undefined, zh)}{zh ? ' 会自动重试。' : ' Retrying automatically.'}</p>}
+      </section>
+      {failed && <button type="button" className="m-button" onClick={() => setAttempt(value => value + 1)}><RotateCw size={18} aria-hidden="true" />{zh ? '立即重试' : 'Retry now'}</button>}
+      <button type="button" className="m-button is-quiet" onClick={() => setCurrent('')}><ArrowLeft size={18} aria-hidden="true" />{zh ? '返回电脑列表' : 'Back to computers'}</button>
+    </Shell>
   }
 
   const scan = () => window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'scan' }))

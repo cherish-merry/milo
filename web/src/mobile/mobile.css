@@ -102,3 +102,12 @@ button.m-icon:active { background: var(--milo-fill); }
 .m-frame .m-link { flex: none; }
 /* 全局有一条 main{height:100vh;height:100dvh}（电脑上外框就是整屏）；这里外框少了状态条那一截，主区域跟着外框走。 */
 .m-frame main.task-main { height: auto; min-height: 0; }
+
+/* App 模式：还没连上电脑时的连接页（正在连接 / 连不上），代替空白的工作台。 */
+.m-connect { display: flex; flex-direction: column; align-items: center; gap: var(--milo-space-3); padding: var(--milo-space-8) 0 var(--milo-space-4); text-align: center; }
+.m-connect h1 { font-size: 20px; }
+.m-connect-icon { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: var(--milo-r-lg); background: var(--milo-accent-soft); color: var(--milo-accent-text); }
+.m-connect-icon.is-failed { background: var(--milo-warning-soft); color: var(--milo-warning); }
+.m-connect-icon .spin { animation: m-spin 800ms linear infinite; }
+@keyframes m-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .m-connect-icon .spin { animation: none; } }

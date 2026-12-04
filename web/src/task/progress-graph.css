@@ -86,18 +86,23 @@
 .progress-graph-body > div.is-results .task-output { padding: 8px 10px; border-radius: var(--milo-r-sm); }
 .progress-graph-body > div.is-results .task-output:hover { background: var(--milo-fill-hover); }
 .progress-graph-body > div.is-results .task-expected-deliverables { display: none; }
+/* 某一轮没有结果：一行灰字，和结果列表同样的留白。 */
+.progress-graph-empty { margin: 0; padding: 12px 10px; text-align: center; font-size: var(--milo-fs-sm); line-height: 1.6; color: var(--milo-text-3); }
 .progress-graph .pnode.is-clickable { cursor: pointer; }
 
-/* 聊了好几轮的任务：每轮一张图，从旧到新上下排开，在浮层里滚动翻看；打开时停在最下面的当前这一轮。 */
-.progress-graph-body > div.is-rounds { padding-top: 4px; }
-.progress-graph-rounds { max-height: min(320px, calc(100vh - 160px)); margin: 0 -16px; padding: 0 16px; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y proximity; }
-.progress-graph-rounds:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: -2px; border-radius: var(--milo-r-sm); }
-.progress-graph-round { padding: 4px 0 8px; scroll-snap-align: end; }
-.progress-graph-round + .progress-graph-round { border-top: 1px solid var(--milo-line); }
-.progress-graph-round h4 { display: flex; align-items: baseline; gap: 8px; margin: 4px 0; font-size: var(--milo-fs-xs); font-weight: 600; color: var(--milo-text-3); }
-.progress-graph-round h4 span { min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.progress-graph-round h4 i { flex: none; margin-left: auto; font-style: normal; font-weight: 400; color: var(--milo-text-4); }
-.progress-graph-round.is-current h4 { color: var(--milo-text-2); }
-@media (prefers-reduced-motion: reduce) { .progress-graph, .progress-graph-body, .progress-graph .halo, .progress-graph-dot { animation: none; transition: none; } }
+/* 聊了好几轮的任务：岛上结果右边的上下按钮切换轮次，岛和浮层都换成那一轮的；每张卡片按自己的图定大小（不再按最大那张撑开，否则一张很高的图会把别的卡片撑成一大块空白）；
+   一张图项很多、特别高时，限高并在卡片里滚动，浮层不会盖满整个页面。 */
+.progress-graph-switch { display: inline-flex; align-items: center; gap: 0; margin-right: -4px; }
+.progress-graph-switch button { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--milo-r-sm); background: none; color: var(--milo-text-2); cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out; }
+.progress-graph-switch button:hover:not(:disabled) { background: var(--milo-fill-hover); color: var(--milo-text-strong); }
+.progress-graph-switch button:active:not(:disabled) { background: var(--milo-ink-100); }
+.progress-graph-switch button:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 1px; }
+.progress-graph-switch button:disabled { opacity: 0.32; cursor: default; }
+.progress-graph-switch-count { min-width: 28px; text-align: center; font-size: 11px; color: var(--milo-text-3); font-variant-numeric: tabular-nums; }
+.progress-graph-results.is-empty { background: var(--milo-ink-50); color: var(--milo-text-3); }
+.progress-graph-results.is-empty:hover, .progress-graph-results.is-empty.is-done:hover, .progress-graph-results.is-empty[aria-expanded=true], .progress-graph-results.is-empty.is-done[aria-expanded=true] { background: var(--milo-ink-100); color: var(--milo-text-2); }
+.progress-graph-card { max-height: min(480px, calc(100vh - 180px)); overflow-y: auto; overscroll-behavior: contain; animation: progress-graph-card-in 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes progress-graph-card-in { from { opacity: 0; transform: translateX(calc(var(--dir, 1) * 12px)); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .progress-graph-switch button, .progress-graph-card, .progress-graph, .progress-graph-body, .progress-graph .halo, .progress-graph-dot { animation: none; transition: none; } }
 /* 窄屏：标题太长时自己省略，不能把右边的「结果」挤出屏幕。 */
-@media (max-width: 800px) { .progress-graph { min-width: 0; max-width: 60%; margin: 0 8px; } .progress-graph-meta, .progress-graph-right > span { display: none; } .progress-graph-head { min-width: 0; } .progress-graph-title { flex: 0 1 auto; min-width: 0; } .progress-graph-right { flex: none; } }
+@media (max-width: 800px) { .progress-graph { min-width: 0; max-width: 60%; margin: 0 8px; } .progress-graph-meta, .progress-graph-right > span:not(.progress-graph-switch) { display: none; } .progress-graph-head { min-width: 0; } .progress-graph-title { flex: 0 1 auto; min-width: 0; } .progress-graph-right { flex: none; } }

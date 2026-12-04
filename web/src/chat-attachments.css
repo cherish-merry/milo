@@ -84,3 +84,14 @@
   .attachment-card, .composer-drop-hint { animation: none; }
   .attachment-card, .attachment-action, .composer-attach, .attachment-progress > span { transition: none; }
 }
+
+/* 用 / 引用的技能和目录：输入框和消息里同一种芯片 */
+.composer-refs-chips { display: flex; flex-wrap: wrap; gap: var(--milo-space-2); }
+.message-refs { display: flex; flex-wrap: wrap; white-space: normal; gap: var(--milo-space-1); margin-top: var(--milo-space-2); }
+.message-ref { display: inline-flex; align-items: center; gap: var(--milo-space-1); max-width: 100%; min-height: 28px; padding: var(--milo-space-1) var(--milo-space-2); border-radius: 8px; background: var(--milo-accent-soft); color: var(--milo-accent); font-size: 12px; font-weight: 500; line-height: 1.4; }
+.message-ref > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+.message-ref svg { flex: none; }
+.message-ref button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: -4px -4px -4px 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; transition: background-color 150ms ease-out; }
+.message-ref button:hover { background: var(--milo-accent-soft); }
+.message-ref button:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .message-ref button { transition: none; } }

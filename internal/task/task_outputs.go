@@ -42,6 +42,7 @@ type TaskOutputVersion struct {
 	Size       int64     `json:"size"`
 	CreatedAt  time.Time `json:"created_at"`
 	Linked     bool      `json:"linked,omitempty"`
+	Round      int       `json:"round,omitempty"`
 }
 
 const (
@@ -226,7 +227,7 @@ func (f *Store) publishTaskOutputs(t *Task, workspace string) bool {
 			issues[output.ID] = outputVersionLimitIssue
 			continue
 		}
-		artifact := TaskArtifact{ID: storage.NewUUID(), OutputID: output.ID, Name: clientpath.Base(path), SHA256: hash, Size: int(file.Size), EvidenceID: "publish:" + output.ID + ":" + hash, CreatedAt: f.Now().UTC()}
+		artifact := TaskArtifact{ID: storage.NewUUID(), OutputID: output.ID, Name: clientpath.Base(path), SHA256: hash, Size: int(file.Size), EvidenceID: "publish:" + output.ID + ":" + hash, CreatedAt: f.Now().UTC(), Round: max(1, t.Rounds)}
 		if file.Size <= taskArtifactLimit && storedArtifactBytes(t)+int(file.Size) <= maxTaskStoredBytes {
 			content, err := ex.ReadConfined(ctx, executor.ConfinedRead{Base: base, Name: name, Limit: file.Size + 1})
 			if err != nil {
@@ -303,7 +304,7 @@ func projectTaskOutputs(t *Task) []TaskOutput {
 			output.Status, output.Reason = "invalid", "产出 ID 重复"
 		case output.Type == OutputFile:
 			for _, version := range t.outputVersions(output.ID) {
-				output.Versions = append(output.Versions, TaskOutputVersion{ArtifactID: version.ID, Size: int64(version.Size), CreatedAt: version.CreatedAt, Linked: version.Linked})
+				output.Versions = append(output.Versions, TaskOutputVersion{ArtifactID: version.ID, Size: int64(version.Size), CreatedAt: version.CreatedAt, Linked: version.Linked, Round: version.Round})
 			}
 			if len(output.Versions) > 0 {
 				latest := output.Versions[len(output.Versions)-1]

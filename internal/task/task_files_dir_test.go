@@ -146,3 +146,21 @@ func TestLegacyTaskFilesStayInProject(t *testing.T) {
 		t.Fatalf("task_dir = %s", got)
 	}
 }
+
+// 每轮开始前交付目录已经建好（自己的和群主的），成员不用再跑建目录命令去问用户（用户 12-04）。
+func TestEnsureDeliverables(t *testing.T) {
+	store := NewStore(t.TempDir())
+	parent, _ := newProjectTask(t, store)
+	child, _ := newProjectTask(t, store)
+	child.Parent = &TaskParent{TaskID: parent.ID}
+	store.ensureDeliverables(child)
+	for _, item := range []*Task{child, parent} {
+		dir, err := store.TaskFilesDir(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Stat(filepath.Join(dir, "deliverables")); err != nil || !info.IsDir() {
+			t.Fatalf("deliverables for %s not created: %v", item.ID, err)
+		}
+	}
+}

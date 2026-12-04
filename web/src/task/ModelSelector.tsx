@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Pencil, Plus, RefreshCw, Search, Settings2 } from 'lucide-react'
 import { MiloMark, RuntimeIcon } from '../ui/BrandIcons'
+import { QuotaDetail, QuotaMeter, RailQuota } from './RuntimeQuota'
+import { refreshRateLimits } from './rateLimits'
 import { request } from '../api'
 import { isWindows } from '../platform'
 import { ModelSettingsDialog, type ModelConfig, type ModelSettingsIntent, type Runtime } from './ModelSettings'
@@ -10,6 +12,7 @@ import { runtimeReason, type RuntimeController, type RuntimeInfo } from './Runti
 import { MODEL_MENU_EVENT, openRuntimeSettings, runtimeReady, runtimeStatusShort } from './runtimeStatus'
 import { effortLabel } from './effort'
 import { permissionOptions, supportsFullAccess, type TaskPermissionMode } from './PermissionModePicker'
+import { useMenuFit } from './useMenuFit'
 import './model-catalog.css'
 import './model-panel.css'
 
@@ -205,7 +208,7 @@ type Motion = 'none' | 'forward' | 'back' | 'fade'
 
 // 两级选择：第一级列可用的运行时，第二级列这个运行时的模型；打开时直接停在当前运行时的模型列表。搜索跨所有可用的运行时。
 // 不可用的运行时不在菜单里出现，底部「管理运行时」带去设置处理。primary 是任务输入框上的那一个：失效提示条的「换一个」打开它。
-export function ModelSelector({ zh, runtimes, models, value, choose, effort, permission, task = false, active = false, disabled, discovery = temporaryScope, primary = false }: { zh: boolean; runtimes: RuntimeController; models: ModelController; value: ModelChoice; choose: (choice: ModelChoice) => void; effort?: { value: string; choose: (effort: string) => void }; permission?: { value: TaskPermissionMode; choose: (value: TaskPermissionMode) => void; locked?: boolean }; task?: boolean; active?: boolean; disabled: boolean; discovery?: DiscoveryScope; primary?: boolean }) {
+export function ModelSelector({ zh, runtimes, models, value, choose, effort, permission, task = false, active = false, disabled, discovery = temporaryScope, primary = false, quota = false }: { quota?: boolean; zh: boolean; runtimes: RuntimeController; models: ModelController; value: ModelChoice; choose: (choice: ModelChoice) => void; effort?: { value: string; choose: (effort: string) => void }; permission?: { value: TaskPermissionMode; choose: (value: TaskPermissionMode) => void; locked?: boolean }; task?: boolean; active?: boolean; disabled: boolean; discovery?: DiscoveryScope; primary?: boolean }) {
   const [open, setOpen] = useState(false), [editing, setEditing] = useState(''), [intent, setIntent] = useState<ModelSettingsIntent>('edit'), [connectionId, setConnectionId] = useState<string>()
   const [query, setQuery] = useState(''), [view, setView] = useState(''), [motion, setMotion] = useState<Motion>('none'), [height, setHeight] = useState<number>()
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), level = useRef<HTMLDivElement>(null), focusRows = useRef(false), keyboard = useRef(false), base = useId()
@@ -225,6 +228,8 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
   useEffect(() => { if (!open) return; function outside(event: PointerEvent) { if (!root.current?.contains(event.target as Node)) setOpen(false) }; document.addEventListener('pointerdown', outside); return () => document.removeEventListener('pointerdown', outside) }, [open])
   useEffect(() => { if (disabled) { setOpen(false); setEditing('') } }, [disabled])
   // 打开时直接进入当前运行时的模型列表：大多数时候只是换模型，一步完成。当前运行时不可用时停在第一级，只列能换过去的。
+  const menu = useRef<HTMLDivElement>(null)
+  useMenuFit(menu, open && !disabled)
   function toggle() { if (!open) { setQuery(''); setMotion('none'); setView(usingService && serviceShown ? serviceRuntime : availableLocal.some(info => info.id === value.runtime) ? value.runtime : availableLocal[0]?.id || (serviceShown ? serviceRuntime : '')); focusRows.current = false } setOpen(!open) }
   // 失效提示条的「换一个」：打开输入框上的这个菜单。
   const openFromNotice = useRef(() => {})
@@ -343,8 +348,8 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
 
   // 左边一列运行时：本机的用官方标志，Milo Cloud 用 Milo 标志放在最下面；点一下中间换成它的模型。
   const rail = <nav className="model-rail" aria-label={zh ? '运行时' : 'Runtimes'}>
-    {availableLocal.map(info => { const name = info.name || fallbackName(info.id); return <button key={info.id} type="button" className="model-rail-button" data-nav="" data-runtime="" aria-pressed={!searching && view === info.id} aria-label={zh ? `${name}（本机）` : `${name} on this computer`} title={name} data-current={!usingService && value.runtime === info.id || undefined} onClick={() => { setQuery(''); go(info.id) }}><RuntimeIcon runtime={info.id} size={32} /></button> })}
-    {serviceShown && <>{availableLocal.length > 0 && <hr />}<button type="button" className="model-rail-button" data-nav="" data-runtime="" aria-pressed={!searching && view === serviceRuntime} aria-label={serviceTitle} title={`${serviceTitle} · ${serviceDetail}`} data-current={usingService || undefined} onClick={() => { setQuery(''); go(serviceRuntime) }}><MiloMark size={32} /></button></>}
+    {availableLocal.map(info => { const name = info.name || fallbackName(info.id); return <button key={info.id} type="button" className="model-rail-button" data-nav="" data-runtime="" aria-pressed={!searching && view === info.id} aria-label={zh ? `${name}（本机）` : `${name} on this computer`} title={name} data-current={!usingService && value.runtime === info.id || undefined} onClick={() => { setQuery(''); go(info.id) }}><RuntimeIcon runtime={info.id} size={32} />{quota && <RailQuota runtime={info.id} model={value.runtime === info.id ? value.model : ''} />}</button> })}
+    {serviceShown && <>{availableLocal.length > 0 && <hr />}<button type="button" className="model-rail-button" data-nav="" data-runtime="" aria-pressed={!searching && view === serviceRuntime} aria-label={serviceTitle} title={`${serviceTitle} · ${serviceDetail}`} data-current={usingService || undefined} onClick={() => { setQuery(''); go(serviceRuntime) }}><MiloMark size={32} />{quota && <RailQuota runtime={serviceRuntime} model={usingService ? value.model : ''} />}</button></>}
   </nav>
 
   // 右边一列思考强度：跟着当前选中的模型走，只列它支持的档位；「默认」沿用 CLI 自己的设置。
@@ -361,14 +366,14 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
   const permissionChoice = permission ? permissionOptions(zh).find(option => option.value === permission.value) : undefined
   const PermissionIcon = permissionChoice?.icon
 
-  return <><div className={`model-picker model-selector${effort || permission ? ' is-combined' : ''}`} ref={root} title={task ? hint : undefined} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); trigger.current?.focus() } }}>
+  return <>{quota && <QuotaMeter runtime={usingService ? serviceRuntime : value.runtime} model={value.model} zh={zh} open={() => { if (!open && !disabled) toggle() }} />}<div className={`model-picker model-selector${effort || permission ? ' is-combined' : ''}`} ref={root} title={task ? hint : undefined} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOpen(false); trigger.current?.focus() } }}>
     <button ref={trigger} type="button" className={`model-trigger${runtimeWarning ? ' is-runtime-warning' : ''}`} disabled={disabled} aria-expanded={open} aria-label={warning ? (zh ? `选择模型（当前模型不可用：${warning}）` : `Choose model (current model unavailable: ${warning})`) : (zh ? '选择模型' : 'Choose model')} title={runtimeWarning || warning || [runtimeLabel, label, effortName, permissionChoice?.title].filter(Boolean).join(' · ')} onClick={toggle}>
       {runtimeWarning ? <><AlertTriangle className="model-trigger-warning" size={14} aria-hidden="true" /><span>{runtimeWarning}</span></>
         : <>{usingService ? <MiloMark size={18} /> : <RuntimeIcon runtime={value.runtime} size={18} />}{warning && <AlertTriangle className="model-trigger-warning" size={14} aria-hidden="true" />}<span>{label}</span>{!usingService && <small className="model-trigger-runtime is-visually-hidden">{runtimeLabel}</small>}{effortName && <small className="model-trigger-effort">{effortName}</small>}</>}
       {PermissionIcon && <PermissionIcon className={`model-trigger-permission${permissionChoice?.warning ? ' is-warning' : ''}`} size={14} aria-hidden="true" />}
       <ChevronDown size={14} aria-hidden="true" />
     </button>
-    {open && !disabled && <div className={`model-menu model-catalog model-panel${effortColumn ? ' has-effort' : ''}`} aria-label={zh ? '模型' : 'Models'} onKeyDown={event => { keyboard.current = true; navigate(event) }} onPointerDown={() => { keyboard.current = false }}>
+    {open && !disabled && <div ref={menu} className={`model-menu model-catalog model-panel${effortColumn ? ' has-effort' : ''}`} aria-label={zh ? '模型' : 'Models'} onKeyDown={event => { keyboard.current = true; navigate(event) }} onPointerDown={() => { keyboard.current = false }}>
       <div className="model-panel-body">
         {rail}
         <div className="model-panel-main">
@@ -379,6 +384,8 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
         </div>
         {effortColumn}
       </div>
+      {/* 额度单独一行横跨整个面板，不占模型列表的高度。 */}
+      {quota && !searching && view && <QuotaDetail runtime={view} model={(view === serviceRuntime ? usingService : !usingService && value.runtime === view) ? value.model : ''} zh={zh} setupKey={view === 'deepseek' ? () => { setOpen(false); setEditing('deepseek'); setIntent('add'); setConnectionId(undefined) } : undefined} />}
       {/* 安装、登录、连接 Milo Cloud、重新检测都在设置里；这里只留一个入口，不在对话里铺开不可用的运行时。 */}
       <footer className="model-catalog-footer"><button type="button" onClick={manage}><Settings2 size={16} aria-hidden="true" />{zh ? '管理运行时' : 'Manage runtimes'}</button>
         {permission && <PermissionMenu zh={zh} value={permission.value} choose={permission.choose} locked={!!permission.locked} disabled={disabled} fullAccess={supportsFullAccess(usingService ? serviceRuntime : value.runtime)} />}
@@ -386,7 +393,7 @@ export function ModelSelector({ zh, runtimes, models, value, choose, effort, per
     </div>}
     {editing && <ModelSettingsDialog config={models.configs.find(config => config.runtime === editing) || emptyConfig(editing)} intent={intent} connectionId={connectionId} zh={zh} close={() => setEditing('')} saved={(next, chosen) => {
       // 连接设置是全局的：新任务保存后直接选上新增或修改的那条连接的模型；已有任务里只更新设置，不替任务换模型（在菜单里选了才换）。
-      models.save(next); if (chosen && !task) choose({ runtime: editing, model: chosen }); setEditing('')
+      models.save(next); if (editing === 'deepseek') void refreshRateLimits(true); if (chosen && !task) choose({ runtime: editing, model: chosen }); setEditing('')
     }} />}
   </div>
   </>

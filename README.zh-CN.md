@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/cherish-merry/milo/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/cherish-merry/milo?style=flat-square&color=5b4ff0" /></a>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-5b4ff0?style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License: Milo License" src="https://img.shields.io/badge/license-Milo%20License-5b4ff0?style=flat-square" /></a>
   <img alt="支持 macOS 和 Windows" src="https://img.shields.io/badge/macOS%20%7C%20Windows-5b4ff0?style=flat-square" />
 </p>
 
@@ -160,4 +160,4 @@ Agent 以启动 Milo 的用户身份运行，工作目录**不是**沙箱。本�
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)，第三方声明见 [NOTICE](NOTICE)。
+[Milo License](LICENSE)：在 Apache License 2.0 的基础上加了几条附加条款。个人和公司内部可以自由使用、修改、自己部署；把 Milo 作为在线服务提供给别人、或嵌进对外销售的产品，需要先取得商业授权；基于 Milo 界面代码做的界面要保留 Milo 的名称和标志。商业授权请联系 miloservice@zohomail.cn。v0.2.1 及更早的版本仍按 Apache License 2.0。第三方声明见 [NOTICE](NOTICE)。

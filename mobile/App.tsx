@@ -30,6 +30,7 @@ function Shell() {
   const insets = useSafeAreaInsets()
   const [keyboard, setKeyboard] = useState(0)
   useEffect(() => {
+    // 键盘开始动的那一刻就让出位置；输入框跟着键盘滑动的动画在界面里做（web/src/mobile/PhoneWorkspace.tsx 的 useKeyboardFollow）。
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => setKeyboard(event.endCoordinates.height))
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboard(0))
     return () => { show.remove(); hide.remove() }
@@ -108,11 +109,15 @@ function Shell() {
   }
 
   const device = JSON.stringify({ device: Device.deviceName || Device.modelName || 'Phone', platform: Platform.OS })
-  return <View style={[styles.root, { paddingTop: insets.top, paddingBottom: keyboard ? keyboard + insets.bottom : insets.bottom }]}>
+  // 键盘高度在 iOS 上已经含底部手势条那一截，安卓上不含。iOS 的网页视图还会自己把页面往上推一截来露出输入框，
+  // 和外壳让出的位置叠在一起就成了输入框悬在半空、和键盘之间一大块空白：下面关掉它自己的滚动和内容偏移。
+  const bottom = keyboard ? (Platform.OS === 'ios' ? keyboard : keyboard + insets.bottom) : insets.bottom
+  return <View style={[styles.root, { paddingTop: insets.top, paddingBottom: bottom }]}>
     <StatusBar style="auto" />
     {page && <Web ref={web} style={styles.web} source={{ uri: page }} originWhitelist={['*']}
       allowFileAccess allowFileAccessFromFileURLs allowUniversalAccessFromFileURLs domStorageEnabled javaScriptEnabled mixedContentMode="always"
       setSupportMultipleWindows={false} overScrollMode="never" bounces={false} textZoom={100}
+      scrollEnabled={Platform.OS !== 'ios'} automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never" hideKeyboardAccessoryView
       injectedJavaScriptBeforeContentLoaded={`window.MILO_APP=${device};true;`}
       onLoadEnd={() => setTimeout(() => {
         ready.current = true

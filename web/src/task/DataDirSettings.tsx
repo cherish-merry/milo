@@ -72,7 +72,7 @@ export function DataDirSettings({ zh }: { zh: boolean }) {
   const spinner = <LoaderCircle size={16} className="spin" aria-hidden="true"/>
   return <section className="task-data-settings" aria-labelledby="task-data-title">
     <h2 id="task-data-title">{zh ? '数据目录' : 'Data directory'}</h2>
-    <p>{zh ? '任务、上传的文件、自动化、工作空间分组，以及模型、连接器、Prompt 和日志都存在这里。换目录后重新打开 Milo 生效，原来的数据不会移动。' : 'Tasks, uploaded files, automations, workspace groups, models, connectors, prompts and logs all live here. A new directory takes effect after you reopen Milo; existing data is not moved.'}</p>
+    <p>{zh ? '换目录后重新打开 Milo 生效，原来的数据不会移动。' : 'A new directory takes effect after you reopen Milo; existing data is not moved.'}</p>
     <div className="settings-card task-data-card">
       <div className="task-data-main">
         <span className="task-data-icon" aria-hidden="true"><FolderOpen size={20}/></span>

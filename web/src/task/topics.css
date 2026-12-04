@@ -41,14 +41,61 @@
 .team-reply-att .task-expected-deliverables { display: none; }
 .team-thread-none { margin: 0; font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
 
-/* 卡下那一行：谁参与了、N 条回复（点开）、最新多久前；展开后才是 收起 · 回复话题。 */
-.team-thread-foot { display: flex; align-items: center; gap: var(--milo-space-2); font-size: var(--milo-fs-xs); color: var(--milo-text-4); }
-.team-thread .team-stack .team-avatar { width: 18px; height: 18px; font-size: 9px; }
-.team-thread-open { padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
-.team-thread-open { font-size: var(--milo-fs-xs); font-weight: 500; color: var(--milo-accent-text, var(--milo-accent)); }
-.team-thread-open:hover { text-decoration: underline; text-underline-offset: 2px; }
-.team-thread-open svg { vertical-align: -2px; margin-left: 2px; }
-.team-thread-open + .team-thread-open::before { content: "·"; margin-right: var(--milo-space-2); color: var(--milo-text-4); }
+/* 话题里的小输入框：卡片下和侧方卡片各一个。 */
+.team-reply-box { display: grid; gap: var(--milo-space-1); min-width: 0; }
+.team-reply-box-field { display: flex; align-items: center; gap: var(--milo-space-2); min-height: 36px; padding: 0 var(--milo-space-1) 0 var(--milo-space-3); border: 1px solid var(--milo-line-strong); border-radius: var(--milo-r-sm); background: var(--milo-raised); transition: border-color 150ms ease-out, box-shadow 150ms ease-out; }
+.team-reply-box-field:hover { border-color: var(--milo-line-focus); }
+.team-reply-box-field:focus-within { border-color: var(--milo-accent); box-shadow: 0 0 0 3px var(--milo-accent-soft); }
+.team-reply-box-field.has-error { border-color: var(--milo-danger-line); }
+.team-reply-box input { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--milo-text); font: inherit; font-size: var(--milo-fs-sm); }
+.team-reply-box input::placeholder { color: var(--milo-text-3); }
+.team-reply-box button { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--milo-r-xs); background: var(--milo-accent); color: var(--milo-on-accent); cursor: pointer; transition: background-color 150ms ease-out, transform 80ms ease-out; }
+.team-reply-box button:hover:not(:disabled) { background: var(--milo-accent-hover); }
+.team-reply-box button:active:not(:disabled) { background: var(--milo-accent-press); transform: scale(.96); }
+.team-reply-box button:disabled { background: var(--milo-fill-strong); color: var(--milo-text-3); cursor: default; }
+.team-reply-box button[aria-busy=true] { background: var(--milo-accent); color: var(--milo-on-accent); }
+.team-reply-box button:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.team-reply-box-spin { width: 12px; height: 12px; border: 2px solid rgb(255 255 255 / .4); border-top-color: #fff; border-radius: 50%; animation: team-reply-spin 800ms linear infinite; }
+@keyframes team-reply-spin { to { transform: rotate(360deg); } }
+.team-reply-box .composer-tab-error { display: flex; align-items: center; gap: var(--milo-space-1); margin: 0; }
+.team-thread > .team-reply-box { margin-top: var(--milo-space-1); }
+
+/* 任务卡是话题的根：整张卡可点，点了在右侧滑出完整对话；正在看的那张高亮。 */
+.team-topic .team-task-card.is-selected { border-color: var(--milo-accent); box-shadow: 0 0 0 3px var(--milo-accent-soft); }
+.team-topic.is-open .team-thread { border-left-color: var(--milo-accent-line); }
+
+/* 侧方卡片：一个话题的完整对话。宽屏时群聊让出右边一栏，不被盖住；窄屏盖在群聊上。 */
+.chat.task-chat.has-side { position: relative; padding-right: 364px; }
+.team-side { position: absolute; top: var(--milo-space-3); right: var(--milo-space-3); bottom: var(--milo-space-3); z-index: 7; display: flex; flex-direction: column; width: 340px; min-height: 0; overflow: hidden; border: 1px solid var(--milo-line-strong); border-radius: var(--milo-r-lg); background: var(--milo-page); box-shadow: var(--milo-shadow-hover); outline: 0; animation: team-side-in 380ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes team-side-in { from { opacity: 0; transform: translateX(16px); } }
+.team-side:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.team-side-head { display: flex; align-items: center; gap: var(--milo-space-2); flex: none; min-height: 52px; padding: var(--milo-space-2) var(--milo-space-2) var(--milo-space-2) var(--milo-space-4); border-bottom: 1px solid var(--milo-line); background: var(--milo-raised); }
+.team-side-head > div { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.team-side-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--milo-fs-md); font-weight: 600; line-height: 1.2; color: var(--milo-text-strong); }
+.team-side-head small { font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.team-side-close { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--milo-r-sm); background: transparent; color: var(--milo-text-3); cursor: pointer; transition: background-color 150ms ease-out; }
+.team-side-close:hover { background: var(--milo-fill); color: var(--milo-text); }
+.team-side-close:active { background: var(--milo-fill-strong); }
+.team-side-close:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: -2px; }
+.team-side-body { display: grid; align-content: start; gap: var(--milo-space-3); flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--milo-space-4); }
+.team-side > .team-reply-box { flex: none; padding: var(--milo-space-3); border-top: 1px solid var(--milo-line); background: var(--milo-raised); }
+.chat.task-chat.has-side .team-jump { right: 396px; }
+@media (max-width: 1100px) {
+  .chat.task-chat.has-side { padding-right: 0; }
+  .team-side { width: min(340px, calc(100% - var(--milo-space-6))); box-shadow: var(--milo-shadow-overlay, var(--milo-shadow-hover)); }
+  .chat.task-chat.has-side .team-jump { right: 32px; }
+}
+@media (max-width: 800px) {
+  .team-side { top: var(--milo-space-2); right: var(--milo-space-2); bottom: var(--milo-space-2); left: var(--milo-space-2); width: auto; }
+  .team-side-close { width: 44px; height: 44px; }
+  .team-reply-box-field { min-height: 44px; }
+  .team-reply-box button { width: 36px; height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-side { animation: none; }
+  .team-reply-box-field, .team-reply-box button, .team-side-close { transition: none; }
+  .team-reply-box-spin { animation-duration: 1600ms; }
+}
 
 /* 右下角 @你 跳转：清单从旧到新，点一条滚到那个话题。 */
 .team-jump { position: absolute; right: 32px; bottom: 112px; z-index: 6; }

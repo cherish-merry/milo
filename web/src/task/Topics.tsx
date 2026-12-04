@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react'
+import { ArrowUp, ChevronRight, ChevronUp, CircleAlert, X } from 'lucide-react'
 // ChevronUp 给右下角的 @你 跳转用；话题展开后没有“收起”脚注。
 import type { InboxItem, ListTask, TaskArtifact, TaskEvent, TaskOutput, TopicMessage } from './model'
 import type { Role } from './team'
@@ -14,9 +14,9 @@ import { answerRecordText } from '../answerPresentation'
 import './topics.css'
 
 // 群聊是话题流：一个任务一个话题，群主开任务那条消息是根、任务卡挂在根下。
-// 点卡片展开的是话题本身——这个任务里的聊天记录，按时间排：群主说的（开工、做好了、答你的话）、你说的、成员问你和答你的、
-// 群主对成员说的。结果是群主“做好了”那条消息的附件。清单各项、交付明细、工具步骤、成员接了 / 做完了都不进话题，去任务页看。
-// 收起时只有卡片和一行“N 条消息”，@你 没答的一直露着；“回复话题”把下面的输入框切成回复这个话题。
+// 话题是这个任务里的聊天记录，按时间排：群主说的（开工、做好了、答你的话）、你说的、成员问你和答你的。
+// 结果是群主“做好了”那条消息的附件。清单各项、交付明细、工具步骤、成员接了 / 做完了都不进话题，去任务页看。
+// 卡片下直接露出最近两条和 @你 没答的，带一个小输入框就地接着聊；点卡片在右侧滑出完整对话。
 
 // ---- 收件箱：等你做的事，答案和决定直接发给那个任务，不经群主 ----
 
@@ -156,12 +156,6 @@ export function pendingText(reply: TopicReply, zh: boolean) {
   }
 }
 
-function Faces({ replies }: { replies: TopicReply[] }) {
-  const seen = new Map<string, Who>()
-  for (const reply of replies) if (!seen.has(reply.who.name)) seen.set(reply.who.name, reply.who)
-  return <span className="team-stack is-xs" aria-hidden="true">{[...seen.values()].slice(0, 4).map(who => <RoleAvatar key={who.name} glyph={who.glyph} color={who.color} image={who.image} owner={who.owner} size="xs" />)}</span>
-}
-
 // 长消息折三行，点“展开全文”再看；超不超过三行由浏览器量（内容高度 > 可见高度）。
 export function MessageText({ text, zh, you }: { text: string; zh: boolean; you?: boolean }) {
   const [open, setOpen] = useState(false), [long, setLong] = useState(false)
@@ -223,32 +217,61 @@ function ReplyRow({ reply, zh, inbox, replyInTopic, openTask, full, expand, rela
   </div>
 }
 
-// 群聊里的话题：任务卡是根。收起时只有卡片（@你 没答的那几条仍露在卡下；有过消息才有一行“N 条消息 ˅ · 最新”）；
-// 点卡片或那一行在对话里原地展开全部消息，脚注“收起 ˄ · 回复话题”。没人说过话的话题展开只有“还没有消息”。
-// “回复话题”把下面的输入框切成回复这个话题，话送进那个任务的群主，@ 成员就送给成员；对方的回答回到这里。过程细节点“打开任务 ›”。
-export function TopicThread({ topic, ctx, inbox, card, expanded, toggle, reply, openTask, busy, relay }: { topic: Topic; ctx: TopicContext; inbox: InboxController; card: ReactNode; expanded: boolean; toggle: () => void; reply: () => void; openTask?: (id: string) => void; busy?: ReactNode; relay?: RelayAnswer }) {
+// 话题里的小输入框：卡片下和侧方卡片各一个，发出去的话都进这个话题（和下面大输入框回复话题走同一条路）。
+export function TopicReplyBox({ topic, zh, relay, placeholder }: { topic: Topic; zh: boolean; relay: RelayAnswer; placeholder: string }) {
+  const [text, setText] = useState(''), [sending, setSending] = useState(false), [error, setError] = useState('')
+  async function submit() {
+    const value = text.trim()
+    if (!value || sending) return
+    setSending(true); setError('')
+    try { await relay(topic.id, value); setText('') }
+    catch (e) { setError((e as Error).message) } finally { setSending(false) }
+  }
+  return <form className="team-reply-box" onSubmit={event => { event.preventDefault(); void submit() }}>
+    <div className={`team-reply-box-field${error ? ' has-error' : ''}`}>
+      <input type="text" value={text} onChange={event => setText(event.target.value)} placeholder={placeholder} aria-label={zh ? `接着聊「${topic.title}」` : `Reply in “${topic.title}”`} aria-invalid={error ? true : undefined} enterKeyHint="send" />
+      <button type="submit" disabled={!text.trim() || sending} aria-busy={sending || undefined} aria-label={zh ? '发送' : 'Send'}>{sending ? <i className="team-reply-box-spin" aria-hidden="true" /> : <ArrowUp size={14} aria-hidden="true" />}</button>
+    </div>
+    {error && <p className="composer-tab-error" role="alert"><CircleAlert size={13} aria-hidden="true" />{error}</p>}
+  </form>
+}
+
+// 群聊里的话题：任务卡是根。卡下直接露出最近两条对话和 @你 没答的那几条，再跟一个小输入框，就地接着聊；
+// 点卡片在右侧滑出这个话题的完整对话（TopicSide），只有“打开任务 ›”才进任务页（用户 12-03：少用按钮，点卡片开侧方卡片）。
+export function TopicThread({ topic, ctx, inbox, card, open, toggle, reply, openTask, busy, relay }: { topic: Topic; ctx: TopicContext; inbox: InboxController; card: ReactNode; open: boolean; toggle: () => void; reply: () => void; openTask?: (id: string) => void; busy?: ReactNode; relay?: RelayAnswer }) {
   const zh = ctx.zh
   // 等你的那几条是此刻还开着的事，排在已记录的消息后面。
-  const all = [...topic.replies, ...topic.pending]
-  const latest = all.at(-1)
-  const shown = expanded ? all : topic.pending
-  const count = topic.replies.length
-  // 展开后没有脚注：点卡片就收起，输入框已经指向这个话题（用户 11-20 夜：“收起与回复话题不需要”）。
-  const foot = !expanded && count > 0
-  return <section className={`team-topic${expanded ? ' is-open' : ''}`} data-topic={topic.id} aria-label={zh ? `话题「${topic.title}」` : `Topic “${topic.title}”`}>
+  const shown = [...topic.replies.slice(-2), ...topic.pending]
+  return <section className={`team-topic${open ? ' is-open' : ''}`} data-topic={topic.id} aria-label={zh ? `话题「${topic.title}」` : `Topic “${topic.title}”`}>
     {card}
-    {(shown.length > 0 || foot || expanded || busy) && <div className="team-thread">
-      {expanded && !all.length && !busy && <p className="team-thread-none">{zh ? '还没有消息，直接在下面说' : 'No messages yet; say something below'}</p>}
-      {shown.map(row => <ReplyRow key={row.key} reply={row} zh={zh} inbox={inbox} replyInTopic={reply} openTask={openTask} full={expanded} expand={!expanded ? toggle : undefined} relay={relay} />)}
+    {(shown.length > 0 || busy || relay) && <div className="team-thread">
+      {shown.map(row => <ReplyRow key={row.key} reply={row} zh={zh} inbox={inbox} replyInTopic={reply} openTask={openTask} expand={!open ? toggle : undefined} relay={relay} />)}
       {/* 你在这个话题里说了话、群主正在答：在这里显示它在干什么、多久了，不让人以为没人理。 */}
       {busy && <div className="thinking team-thread-busy" role="status"><span>{busy}</span><i /><i /><i /></div>}
-      {foot && <div className="team-thread-foot">
-        <Faces replies={all} />
-        <button type="button" className="team-thread-open" aria-expanded={false} onClick={toggle}>{zh ? `${count} 条消息` : `${count} messages`}<ChevronDown size={13} aria-hidden="true" /></button>
-        {latest && <small>{zh ? `最新 ${ageText(latest.since, zh)}` : `latest ${ageText(latest.since, zh)}`}</small>}
-      </div>}
+      {relay && <TopicReplyBox topic={topic} zh={zh} relay={relay} placeholder={zh ? '接着聊这件事…' : 'Keep talking about this…'} />}
     </div>}
   </section>
+}
+
+// 侧方卡片：一个话题的完整对话，按时间排，底下一个输入框。等你答的那几条留在群聊里卡片下面，不在这里重复。
+export function TopicSide({ topic, ctx, inbox, close, openTask, busy, relay }: { topic: Topic; ctx: TopicContext; inbox: InboxController; close: () => void; openTask?: (id: string) => void; busy?: ReactNode; relay?: RelayAnswer }) {
+  const zh = ctx.zh
+  const root = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null)
+  const count = topic.replies.length
+  useEffect(() => { root.current?.focus({ preventScroll: true }) }, [topic.id])
+  useEffect(() => { const node = body.current; if (node) node.scrollTop = node.scrollHeight }, [topic.id, count, !!busy])
+  return <aside ref={root} className="team-side" tabIndex={-1} aria-label={zh ? `「${topic.title}」的对话` : `Conversation in “${topic.title}”`}>
+    <header className="team-side-head">
+      <div><b>{topic.title}</b><small>{count ? (zh ? `${count} 条对话` : `${count} messages`) : (zh ? '还没有对话' : 'No messages yet')}</small></div>
+      <button type="button" className="team-side-close" aria-label={zh ? '关闭' : 'Close'} onClick={close}><X size={16} aria-hidden="true" /></button>
+    </header>
+    <div className="team-side-body" ref={body}>
+      {!count && !busy && <p className="team-thread-none">{zh ? '在下面说第一句' : 'Say the first word below'}</p>}
+      {topic.replies.map(row => <ReplyRow key={row.key} reply={row} zh={zh} inbox={inbox} replyInTopic={() => undefined} openTask={openTask} full relay={relay} />)}
+      {busy && <div className="thinking team-thread-busy" role="status"><span>{busy}</span><i /><i /><i /></div>}
+    </div>
+    {relay && <TopicReplyBox topic={topic} zh={zh} relay={relay} placeholder={zh ? '接着聊…' : 'Keep talking…'} />}
+  </aside>
 }
 
 // 群里的话被转进已有话题：主干里一行入口；结果回到话题后，最新一条转发的那一行直接露出结论，点了跳到话题。

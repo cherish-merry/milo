@@ -583,3 +583,21 @@ button.team-relay-to:hover { opacity: 1; text-decoration: underline; text-underl
 .activity-count.is-repeat { padding: 0 var(--milo-space-1); border-radius: var(--milo-r-xs); background: var(--milo-fill); color: var(--milo-text-3); }
 .team-board-folded .team-board-row.is-idle i { background: var(--milo-text-4); opacity: .5; }
 .team-board-fold.is-unfold { color: var(--milo-accent-text, var(--milo-accent)); }
+
+/* 群里的目录：药丸和成员药丸同一套样子；弹层里每行一个目录（图标 + 名字 + 路径），底部「添加目录」向下展开 */
+.team-folders-pill { padding: 0 var(--milo-space-3); }
+.team-folders-pill > svg:first-child { color: var(--milo-text-3); }
+.team-folders-menu { width: 360px; }
+.team-folders-icon { display: grid; font-style: normal; flex: none; place-items: center; width: 32px; height: 32px; border-radius: var(--milo-r-sm); background: var(--milo-accent-soft); color: var(--milo-accent-text); }
+.team-folders-menu .team-members-item { min-height: 48px; }
+.team-folders-menu .team-members-item.is-member > .team-members-remove { margin-top: 0; }
+.team-folders-empty { padding: var(--milo-space-3); }
+.team-folders-menu .team-members-foot .workspace-picker { max-width: none; }
+.team-folders-menu .team-members-foot .workspace-trigger { color: var(--milo-text-3); }
+.team-folders-menu .workspace-popover { top: calc(100% + var(--milo-space-2)); bottom: auto; left: 0; }
+/* 窄屏：目录药丸不在最右，弹层改为贴着页头右边展开，免得伸出窗口左边 */
+@media (max-width: 600px) {
+  .task-header:has(> .team-folders) { position: relative; }
+  .task-header > .team-folders { position: static; }
+  .team-folders-menu { right: var(--milo-space-2); width: min(360px, calc(100% - var(--milo-space-4))); }
+}

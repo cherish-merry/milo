@@ -25,6 +25,8 @@ type Store struct {
 	Changed func(taskID string)
 	// Outcomes 返回成果模式（Beta）是否开启，新建任务据此决定模式；为空时视为开启，保持嵌入方和测试的原有行为。
 	Outcomes func() bool
+	// GroupFolders 返回群里手动添加的目录；群聊、群下任务和成员子任务把它们当作工作目录之外可读写的目录。为空时没有。
+	GroupFolders func(groupID string) []TaskWorkspace
 }
 
 // OutcomesEnabled 判断新建任务是否使用成果模式。

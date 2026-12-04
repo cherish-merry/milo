@@ -4,7 +4,7 @@ import { configureApi, request } from '../api'
 import { useI18n } from '../i18n'
 import { MiloMark } from '../ui/BrandIcons'
 import { AccountProvider } from '../Account'
-import { TaskWorkspace } from '../task/TaskWorkspace'
+import { PhoneWorkspace } from './PhoneWorkspace'
 import { PairedApp, inApp } from './PairedApp'
 
 // 手机网页：登录 Milo Cloud（和电脑上同一个账号），选一台开着「允许手机访问」的电脑，之后看到的任务、发的消息、
@@ -154,5 +154,5 @@ function SignIn({ zh, methods, error, clearError, done }: { zh: boolean; methods
 export function HostScreen({ name, zh, leave, configure, banner }: { name: string; zh: boolean; locale?: string; leave: () => void; many?: boolean; configure: () => void; banner?: React.ReactNode }) {
   // 在第一次渲染、任何请求发出之前把接口指到这台电脑（网页版是云端的转发前缀，App 是加密通道）。
   useState(() => { configure() })
-  return <div className="m-frame">{banner}<AccountProvider><TaskWorkspace phone={{ name: name || (zh ? '我的电脑' : 'My computer'), leave }} /></AccountProvider></div>
+  return <div className="m-frame">{banner}<AccountProvider><PhoneWorkspace name={name || (zh ? '我的电脑' : 'My computer')} leave={leave} /></AccountProvider></div>
 }

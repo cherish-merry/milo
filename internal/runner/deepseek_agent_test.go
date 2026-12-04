@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -540,5 +541,49 @@ func (s *stoppableACP) RunDuplex(ctx context.Context, name string, args []string
 		return nil, err
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// 成员在任务目录里建交付目录的命令不再问用户（用户 12-04：群聊一直要授权）；删除照旧问。
+func TestDeepSeekTaskDirMkdirIsAllowed(t *testing.T) {
+	t.Setenv(deepSeekAPIKeyEnv, "x")
+	work := filepath.Join(t.TempDir(), "work")
+	command, _ := json.Marshal("mkdir -p " + filepath.Join(work, "deliverables"))
+	fake := &fakeACP{}
+	fake.handle = standardACP(func(f *fakeACP, message acpRPC) []string {
+		return []string{
+			update(`{"sessionUpdate":"tool_call","toolCallId":"call_7","title":"bash","kind":"execute","status":"in_progress","rawInput":{"command":` + string(command) + `}}`),
+			`{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"` + fakeSession + `","toolCall":{"toolCallId":"call_7"},"options":[{"optionId":"allow-once","kind":"allow_once"},{"optionId":"reject-once","kind":"reject_once"}]}}`,
+		}
+	}, func(f *fakeACP, message acpRPC) []string {
+		if string(message.ID) != "0" || message.Method != "" {
+			return nil
+		}
+		var answer struct {
+			Outcome struct{ Outcome, OptionID string } `json:"outcome"`
+		}
+		_ = json.Unmarshal(message.Result, &answer)
+		if answer.Outcome.OptionID != "allow-once" {
+			return []string{`not json`}
+		}
+		return []string{
+			update(`{"sessionUpdate":"tool_call_update","toolCallId":"call_7","status":"completed"}`),
+			update(`{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"done"}}`),
+			`{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}`,
+		}
+	})
+	asked := false
+	response, err := DeepSeekAgent{Runner: fake}.Invoke(context.Background(), AgentRequest{
+		Workspace: t.TempDir(), TaskDirs: []string{work}, Prompt: "save",
+		PermissionHandler: func(context.Context, ProviderPermissionRequest) (PermissionDecision, error) {
+			asked = true
+			return PermissionDeny, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked || response.Result != "done" {
+		t.Fatalf("asked = %v response = %+v", asked, response)
 	}
 }

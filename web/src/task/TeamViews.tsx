@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, ImageUp, ListChecks, MoreHorizontal, Trash2, X } from 'lucide-react'
 import { RuntimeIcon } from '../ui/BrandIcons'
-import { PlusIcon as Plus, Group as GroupIcon } from '../ui/MiloIcons'
+import { PlusIcon as Plus, Group as GroupIcon, FolderIcon as Folder } from '../ui/MiloIcons'
 import type { ListTask, MemberState, Task } from './model'
 import type { MentionItem } from '../ChatComposer'
 import { ageText } from './ComposerTabs'
 import { ModelSelector, fallbackName, type ModelController } from './ModelSelector'
 import type { RuntimeController } from './RuntimeSettings'
 import { openRuntimeSettings } from './runtimeStatus'
-import { WorkspacePicker, type TaskWorkspaceDirectory } from './WorkspacePicker'
+import { WorkspacePicker } from './WorkspacePicker'
 import { effortLabel } from './effort'
 import { insideArtifactPreview, TaskOutputList } from './TaskArtifacts'
 import { roleColors, teamAPI, teamError, type Group, type Role, type RoleBinding, type RoleDraft, type TeamController } from './team'
@@ -214,10 +214,44 @@ export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, cre
 // 群聊和群下任务的页头：群名，第二行工作目录和群主；右侧一颗汇总药丸（点开是任务板），最右成员药丸。
 export function GroupHeader({ group, team, tasks, zh, open, openTopic, chat, fold, unfold }: { group: Group; team: TeamController; tasks: ListTask[]; zh: boolean; open: (id: string) => void; openTopic?: (chatId: string, taskId: string) => void; fold?: (taskId: string) => void; unfold?: (taskId: string) => void; chat: boolean }) {
   return <>
-    {chat && <div className="team-header-title"><h1>{group.name}</h1><p>{[group.workspace?.path ? homePath(group.workspace.path) : (zh ? '默认工作空间' : 'Default workspace'), `${zh ? '群主' : 'Owner'} ${ownerOf(group, team.roles, zh).name} · ${bindingText(ownerOf(group, team.roles, zh).binding, zh, false)}`].join(' · ')}</p></div>}
+    {chat && <div className="team-header-title"><h1>{group.name}</h1><p>{[group.workspace?.path ? homePath(group.workspace.path) : '', `${zh ? '群主' : 'Owner'} ${ownerOf(group, team.roles, zh).name} · ${bindingText(ownerOf(group, team.roles, zh).binding, zh, false)}`].filter(Boolean).join(' · ')}</p></div>}
     {chat && <GroupBoard group={group} team={team} tasks={tasks} zh={zh} open={open} openTopic={openTopic && group.chat_task ? id => openTopic(group.chat_task!, id) : undefined} fold={fold} unfold={unfold} />}
+    {chat && <GroupFolders group={group} team={team} zh={zh} />}
     <GroupMembers group={group} team={team} tasks={tasks} zh={zh} open={open} />
   </>
+}
+
+// 目录药丸：群不绑定工作目录，在这里添加、移除群里要用的目录；群聊、群下任务和成员都能读写这些目录。
+export function GroupFolders({ group, team, zh }: { group: Group; team: TeamController; zh: boolean }) {
+  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const root = useRef<HTMLDivElement>(null)
+  const folders = group.folders || []
+  useEffect(() => {
+    if (!open) { setError(''); return }
+    // 添加目录的弹层也在 root 里：在里面点不算点外面。
+    const onDown = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    window.addEventListener('mousedown', onDown); window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
+  }, [open])
+  async function save(next: string[]) {
+    setBusy(true); setError('')
+    try { await teamAPI.updateGroup(group.id, { folders: next }); await team.refresh() } catch (e) { setError(teamError(e)) } finally { setBusy(false) }
+  }
+  return <div className="team-members team-folders" ref={root}>
+    <button type="button" className="team-members-pill team-folders-pill" aria-expanded={open} aria-haspopup="dialog" aria-label={zh ? `目录 ${folders.length} 个` : `${folders.length} folders`} onClick={() => setOpen(!open)}>
+      <Folder size={16} aria-hidden="true" /><span>{folders.length ? folders.length : (zh ? '目录' : 'Folders')}</span><ChevronDown size={14} aria-hidden="true" />
+    </button>
+    {open && <div className="team-members-menu team-folders-menu" role="dialog" aria-label={zh ? '目录' : 'Folders'}>
+      {group.workspace?.path && <div className="team-members-item"><i className="team-folders-icon" aria-hidden="true"><Folder size={16} /></i><span><b>{group.workspace.name || homePath(group.workspace.path)}<em>{zh ? '建群时选的' : 'Original'}</em></b><small title={group.workspace.path}>{homePath(group.workspace.path)}</small></span></div>}
+      {folders.map(folder => <div key={folder.id} className="team-members-item is-member"><i className="team-folders-icon" aria-hidden="true"><Folder size={16} /></i><span><b>{folder.name}</b><small title={folder.path}>{homePath(folder.path)}</small></span>
+        <button type="button" className="team-icon-button is-small team-members-remove" disabled={busy} aria-label={zh ? `移除目录 ${folder.name}` : `Remove ${folder.name}`} title={zh ? '移除' : 'Remove'} onClick={() => void save(folders.filter(item => item.id !== folder.id).map(item => item.id))}><X size={13} /></button>
+      </div>)}
+      {!folders.length && !group.workspace?.path && <p className="team-muted team-folders-empty">{zh ? '还没有添加目录' : 'No folders yet'}</p>}
+      <div className="team-members-foot"><WorkspacePicker label={zh ? '添加目录' : 'Add folder'} choose={value => { if (value && !folders.some(item => item.id === value.id)) void save([...folders.map(item => item.id), value.id]) }} locked={false} disabled={busy} zh={zh} /></div>
+      {error && <p className="team-error" role="alert">{error}</p>}
+    </div>}
+  </div>
 }
 
 // 汇总药丸和任务板：几个在做、几个等你、几个待验收；点开三段“等你 / 在做 / 做好了”，每行是名字、此刻在做什么或等什么、谁、多久了。
@@ -345,7 +379,7 @@ export function GroupMembers({ group, team, tasks, zh, open: openTask }: { group
 }
 
 // 群聊里群主开任务的卡片，四种状态：在做（成员和进度）、等你（谁、等什么）、做好了（结果数）、停了（原因）。
-// 操作不在卡上。做话题的根（inTopic）时点卡片在对话里展开 / 收起话题（onMain），不放结果弹层，文件在“做好了”那条回复上直接打开；
+// 操作不在卡上。做话题的根（inTopic）时点卡片在右侧滑出 / 收回这个话题的完整对话（onMain），不放结果弹层，文件在“做好了”那条回复上直接打开；
 // 只有旧对话里没有话题的卡才点开任务页、用「结果 N」展开。
 export function GroupTaskCard({ id, title, tasks, team, zh, open, inTopic, onMain, expanded }: { id: string; title: string; tasks: ListTask[]; team: TeamController; zh: boolean; open?: (id: string) => void; inTopic?: boolean; onMain?: () => void; expanded?: boolean }) {
   const task = tasks.find(item => item.id === id)
@@ -364,8 +398,8 @@ export function GroupTaskCard({ id, title, tasks, team, zh, open, inTopic, onMai
     window.addEventListener('mousedown', onDown); window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
   }, [showResults])
-  return <div className={`team-task-card is-${status.tone}${showResults ? ' is-open' : ''}`} ref={root}>
-    <button type="button" className="team-task-card-main" aria-expanded={onMain ? !!expanded : undefined} title={onMain ? (expanded ? (zh ? '收起话题' : 'Collapse topic') : (zh ? '展开话题' : 'Expand topic')) : undefined} onClick={() => onMain ? onMain() : open?.(id)}>
+  return <div className={`team-task-card is-${status.tone}${showResults ? ' is-open' : ''}${onMain && expanded ? ' is-selected' : ''}`} ref={root}>
+    <button type="button" className="team-task-card-main" aria-expanded={onMain ? !!expanded : undefined} title={onMain ? (expanded ? (zh ? '收起对话' : 'Hide conversation') : (zh ? '看全部对话' : 'See the conversation')) : undefined} onClick={() => onMain ? onMain() : open?.(id)}>
       <span className="team-task-card-icon" aria-hidden="true"><ListChecks size={16} /></span>
       <span className="team-task-card-text"><b>{task?.name || title}</b><small>{status.tone === 'idle' && !status.text.includes('/') ? meta : status.text}</small></span>
     </button>
@@ -380,7 +414,7 @@ export function CreateGroupDialog({ team, zh, close, created, openRoles }: { tea
   const enabled = team.roles.filter(role => role.enabled)
   // 群主只默认选能用的角色（用户 11-27：一个运行时都不可用时不该默认选上绑着 Claude Code 的主助手）；都用不了时不选，提示先接运行时。
   const usable = enabled.filter(role => !role.unavailable)
-  const [name, setName] = useState(''), [workspace, setWorkspace] = useState<TaskWorkspaceDirectory>()
+  const [name, setName] = useState('')
   const [owner, setOwner] = useState(() => (usable.find(role => role.name === '主助手') || usable[0])?.id || '')
   const [members, setMembers] = useState<string[]>([]), [picking, setPicking] = useState<'' | 'owner' | 'member'>(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const nameInput = useRef<HTMLInputElement>(null)
@@ -391,7 +425,7 @@ export function CreateGroupDialog({ team, zh, close, created, openRoles }: { tea
     if (!name.trim()) { setError(zh ? '给群起个名字' : 'Name the group'); nameInput.current?.focus(); return }
     if (!owner) { setError(enabled.length && !usable.length ? (zh ? '现在没有能用的运行时，群主干不了活。先接上一个运行时' : 'No runtime works right now, so an owner can’t do anything. Connect a runtime first') : (zh ? '先在「角色」页建一个角色当群主' : 'Create a role on the Roles page to be the owner')); return }
     setBusy(true); setError('')
-    try { const group = await teamAPI.createGroup({ name: name.trim(), workspace_id: workspace?.id, owner_role: owner, members: members.filter(id => id !== owner) }); await team.refresh(); created(group) }
+    try { const group = await teamAPI.createGroup({ name: name.trim(), owner_role: owner, members: members.filter(id => id !== owner) }); await team.refresh(); created(group) }
     catch (e) { setError(teamError(e)) } finally { setBusy(false) }
   }
   const ownerRole = enabled.find(role => role.id === owner)
@@ -401,10 +435,9 @@ export function CreateGroupDialog({ team, zh, close, created, openRoles }: { tea
   const roleRow = (role: Role, pick: () => void, selected = false) => { const blocked = picking === 'owner' && !!role.unavailable; return <button type="button" role={picking === 'owner' ? 'menuitemradio' : 'menuitem'} aria-checked={picking === 'owner' ? selected : undefined} aria-disabled={blocked || undefined} key={role.id} onClick={blocked ? undefined : pick}><RoleAvatar glyph={role.avatar.glyph} color={role.avatar.color} image={role.avatar.image} size="sm" /><span><b>{role.name}</b><small>{[role.job, bindingText(role.binding, zh, false)].filter(Boolean).join(' · ')}</small>{blocked && <small className="team-warn">{role.unavailable}</small>}</span>{selected && <Check size={14} aria-hidden="true" />}</button> }
   return <div className="team-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <form className="team-dialog" role="dialog" aria-modal="true" aria-labelledby="team-dialog-title" onSubmit={event => { event.preventDefault(); void submit() }}>
-      <header><div><h2 id="team-dialog-title">{zh ? '拉一个群' : 'New group'}</h2><p>{zh ? '一个工作目录、一个群主、几个成员。群主接你的话，要拆开做的事开任务、派给成员。' : 'One folder, one owner, a few members. The owner takes your requests and hands work to members.'}</p></div><button type="button" className="team-icon-button" aria-label={zh ? '关闭' : 'Close'} onClick={close}><X size={16} /></button></header>
+      <header><div><h2 id="team-dialog-title">{zh ? '拉一个群' : 'New group'}</h2><p>{zh ? '一个群主、几个成员。群主接你的话，要拆开做的事开任务、派给成员。' : 'One owner, a few members. The owner takes your requests and hands work to members.'}</p></div><button type="button" className="team-icon-button" aria-label={zh ? '关闭' : 'Close'} onClick={close}><X size={16} /></button></header>
       <div className="team-form">
         <label className="team-field"><span>{zh ? '群名' : 'Name'}</span><input className="team-input" ref={nameInput} value={name} maxLength={40} placeholder={zh ? '比如：周会小网页' : 'e.g. Meeting notes site'} aria-invalid={!!error && !name.trim()} onChange={event => setName(event.target.value)} /></label>
-        <div className="team-field"><span>{zh ? '工作目录' : 'Folder'}</span><div className="team-trigger-box"><WorkspacePicker value={workspace} choose={setWorkspace} locked={false} disabled={busy} zh={zh} /></div></div>
         <div className="team-field"><span id="team-owner-label">{zh ? '群主' : 'Owner'}</span>
           <button type="button" className="team-select-trigger" aria-labelledby="team-owner-label" aria-haspopup="menu" aria-expanded={picking === 'owner'} onClick={() => setPicking(picking === 'owner' ? '' : 'owner')}>
             {ownerRole ? <><RoleAvatar glyph={ownerRole.avatar.glyph} color={ownerRole.avatar.color} image={ownerRole.avatar.image} size="xs" /><b>{ownerRole.name}</b><small>{bindingText(ownerRole.binding, zh, false)}</small></> : <small>{enabled.length ? (zh ? '没有能用的角色' : 'No working role') : (zh ? '还没有角色' : 'No roles yet')}</small>}<ChevronDown size={14} aria-hidden="true" />

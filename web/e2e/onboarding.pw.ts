@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-// 首次启动引导：新任务页的就绪卡、安装 / 登录的状态机、就绪即结束并回到带示例的新任务页、之后启动的失效提示。
+// 首次启动引导：新任务页的就绪卡、安装 / 登录的状态机、就绪即结束并回到普通的新任务页、之后启动的失效提示。
 // 后端全部 mock：/api/runtimes 按轮询次数推进安装、登录的状态，和真实后端一样只在动作结束后翻状态。
 
 type Runtime = Record<string, any>
@@ -138,27 +138,23 @@ test('首次启动：本机什么都没有，装好 Claude Code 并登录，就�
   await expect(code).toBeVisible({ timeout: 10_000 })
   await code.fill('abc')
   await panel.getByRole('button', { name: '确定' }).click()
-  // 就绪：引导结束，后端记下用的运行时；卡片消失，回到普通的新任务页（欢迎语加三条示例）；输入框恢复；模型选择器选中这个运行时。
+  // 就绪：引导结束，后端记下用的运行时；卡片消失，回到普通的新任务页（品牌视觉加欢迎语）；输入框恢复；模型选择器选中这个运行时。
   await expect(card(page)).toHaveCount(0, { timeout: 10_000 })
   await expect.poll(() => state.onboarding.runtime).toBe('claude-code')
-  await expect(page.locator('.welcome-sample')).toHaveCount(3)
+  await expect(page.locator('.welcome-orbit')).toBeVisible()
   await expect(textbox).toHaveValue('草稿先放着')
   await expect(textbox).not.toHaveAttribute('placeholder', '接上运行时后就能发消息')
   await expect(page.getByRole('button', { name: '选择模型', exact: true })).not.toContainText('还没有可用的运行时')
   await page.waitForTimeout(600)
   await page.screenshot({ path: info.outputPath('c-ready.png') })
-  // 示例只填入不发送；没选工作目录（默认私有目录）时是不依赖已有文件的那套。
-  await page.locator('.welcome-sample').first().click()
-  await expect(textbox).toHaveValue('把我这周在飞书里的会议、文档和消息整理成一份周报：按项目分组，写清进展、风险和下周计划。')
-  expect(state.created).toHaveLength(0)
-  // 第一条消息照常建任务；重新打开会回到上次的任务，点“新建”还是普通的新任务页：示例常驻，没有卡片和提示。
+  // 第一条消息照常建任务；重新打开会回到上次的任务，点“新建”还是普通的新任务页，没有卡片和提示。
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect.poll(() => state.created.length).toBe(1)
   expect(state.created[0].runtime).toBe('claude-code')
   await page.goto('/')
   await page.getByRole('button', { name: '新建', exact: true }).click()
   await expect(page.locator('.welcome')).toBeVisible()
-  await expect(page.locator('.welcome-sample')).toHaveCount(3)
+  await expect(page.locator('.welcome-orbit')).toBeVisible()
   await expect(card(page)).toHaveCount(0)
   await expect(page.locator('.onboarding-notice')).toHaveCount(0)
   await expect(page.getByRole('textbox')).not.toHaveAttribute('placeholder', '接上运行时后就能发消息')
@@ -184,10 +180,10 @@ test('本机已装 Claude Code 但没登录：装了的排第一，一键登录�
   await expect(rows.nth(0).getByRole('button', { name: '重新打开登录页' })).toBeEnabled({ timeout: 10_000 })
   await page.waitForTimeout(600)
   await page.screenshot({ path: info.outputPath('b-login.png') })
-  // 不用粘贴代码的登录：完成后自动就绪，引导结束，回到带示例的新任务页。
+  // 不用粘贴代码的登录：完成后自动就绪，引导结束，回到普通的新任务页。
   await expect(card(page)).toHaveCount(0, { timeout: 10_000 })
   await expect.poll(() => state.onboarding.runtime).toBe('claude-code')
-  await expect(page.locator('.welcome-sample')).toHaveCount(3)
+  await expect(page.locator('.welcome-orbit')).toBeVisible()
 })
 
 test('没有内置 Milo Cloud、本机也什么都没装：Claude Code 排第一并推荐，不显示 Milo Cloud', async ({ page }) => {

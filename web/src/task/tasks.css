@@ -85,7 +85,7 @@
 
 /* 侧栏只展示执行流程；切换任务时保留草稿及节点展开状态。 */
 @media(max-width:800px){.task-sidebar{background:var(--milo-fill);isolation:isolate}}
-.task-artifact-modal-backdrop{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:24px;background:#17171780}.task-artifact-modal{display:flex;flex-direction:column;width:min(920px,calc(100vw - 32px));height:min(760px,calc(100vh - 32px));height:min(760px,calc(100dvh - 32px));overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--paper);box-shadow:0 24px 80px #0004}.task-artifact-modal>header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 16px;border-bottom:1px solid var(--line)}.task-artifact-modal>header>strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.task-artifact-modal>header>div{display:flex;gap:4px}.task-artifact-modal>header a,.task-artifact-modal>header button{width:36px;height:36px;padding:0;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink);display:grid;place-items:center}.task-artifact-modal-body{flex:1;min-height:0;overflow:auto;padding:24px}.task-artifact-modal-body iframe{display:block;width:100%;height:100%;border:0}.task-artifact-modal-body img{display:block;max-width:100%;max-height:100%;margin:auto}.task-artifact-modal-body .step-summary{font-size:14px;line-height:1.7}.task-artifact-plain{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}@media(max-width:600px){.task-artifact-modal-backdrop{padding:8px}.task-artifact-modal{width:100%;height:calc(100vh - 16px);height:calc(100dvh - 16px)}.task-artifact-modal-body{padding:16px}}
+
 .task-permission-request,.task-auth-card{margin:20px 0;overflow:hidden;border:1px solid var(--milo-line);border-radius:8px;background:var(--paper);box-shadow:0 1px 2px #2524220a}
 .task-permission-request>header,.task-auth-card>header{display:flex;align-items:center;gap:8px;min-height:52px;padding:12px 16px;background:var(--milo-accent-soft);color:var(--milo-accent-text)}.task-permission-request>header strong,.task-auth-card>header strong{font-size:15px}.task-permission-request>header span,.task-auth-card>header span{margin-left:auto;font-size:12px;color:var(--milo-text-2)}
 .task-permission-body,.task-auth-body{padding:20px 20px 16px}.task-permission-summary{margin:0;color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.65;overflow-wrap:anywhere;white-space:pre-wrap}.task-permission-reason{margin:12px 0 0;color:var(--muted);font-size:12px;line-height:1.6}
@@ -143,10 +143,6 @@
 /* 交付物的版本：行内「N 个版本」可点，弹窗里列出每一版，可预览、打开、删除旧版本。 */
 .task-output small .task-output-versions{display:inline-flex;align-items:center;gap:3px;height:auto;min-height:0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;box-shadow:none}
 .task-output small .task-output-versions:hover{color:var(--milo-accent-text);text-decoration:underline}
-.task-artifact-modal-title{display:flex;align-items:center;gap:10px;min-width:0}
-.task-artifact-modal-title>strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.task-artifact-modal-title>small{flex:none;font-size:12px;color:var(--milo-text-3)}
-.task-artifact-modal>header .task-artifact-modal-title>button{flex:none;width:32px;height:32px}
 .task-version-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;max-width:640px;margin-inline:auto}
 .task-version{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--milo-r-sm)}
 .task-version:hover{background:var(--milo-fill-hover)}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -841,6 +842,11 @@ func (t *acpTurn) serverRequest(ctx context.Context, message acpRPC) error {
 	paths = append(paths, rawInputPaths(params.ToolCall.RawInput)...)
 	// 只读写任务文件目录（task.json、交付物）的文件操作和工作目录内一样，不用问用户。
 	inTaskDirs := params.ToolCall.Kind != "execute" && params.ToolCall.Kind != "fetch" && withinDirs(paths, t.request.TaskDirs)
+	// 只在任务文件目录里新建目录、复制、移动的简单命令也不用问（用户 12-04：群聊成员建交付目录一直要授权）。
+	// 请求里不一定带类型和参数：用之前 tool_call 里记下的工具名和参数。
+	if (params.ToolCall.Kind == "execute" || call.title == "Bash") && taskDirFileCommand(call.input, t.request.TaskDirs, t.request.Workspace) {
+		inTaskDirs = true
+	}
 	if allow != "" && (inTaskDirs || isMiloToolName(call.title+" "+params.ToolCall.Title, t.request.Progress != nil, t.request.MiloTools)) && !t.closing {
 		// Milo 自己的工具（进度只改这个任务的清单，记忆只改这个用户自己的记忆），不用问用户。
 		cancel()
@@ -906,6 +912,67 @@ func rawInputPaths(raw json.RawMessage) []string {
 		}
 	}
 	return paths
+}
+
+// taskDirFileCommands 是只动文件、不删除的命令和它们允许带的选项；别的命令照旧问用户。
+var taskDirFileCommands = map[string]map[string]bool{
+	"mkdir": {"-p": true, "-v": true},
+	"cp":    {"-r": true, "-R": true, "-p": true, "-v": true, "-n": true, "-a": true},
+	"mv":    {"-v": true, "-n": true},
+}
+
+// taskDirFileCommand 报告一条命令是不是只在任务文件目录里新建目录、复制或移动：一条命令、没有管道、重定向、
+// 变量、通配和串联，选项在白名单里，路径都是绝对路径（~/ 按本机家目录展开）：新建的目录和复制、移动的目标在任务文件目录里，
+// 复制、移动的来源在任务文件目录或工作目录里（成员常在工作目录写好再放进交付目录，工作目录本来就可写）。
+func taskDirFileCommand(raw json.RawMessage, dirs []string, workspace string) bool {
+	var fields map[string]any
+	if len(dirs) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	command, _ := fields["command"].(string)
+	command = strings.TrimSpace(command)
+	if command == "" || strings.ContainsAny(command, ";&|<>$`()*?[]{}!\n\r\\") {
+		return false
+	}
+	home, _ := os.UserHomeDir()
+	var args []string
+	for _, field := range strings.Fields(command) {
+		if len(field) >= 2 && (field[0] == '"' || field[0] == '\'') && field[len(field)-1] == field[0] {
+			field = field[1 : len(field)-1]
+		}
+		if strings.ContainsAny(field, `"'`) {
+			return false
+		}
+		if strings.HasPrefix(field, "~/") {
+			if home == "" {
+				return false
+			}
+			field = filepath.Join(home, field[2:])
+		}
+		args = append(args, field)
+	}
+	options, ok := taskDirFileCommands[args[0]]
+	if !ok {
+		return false
+	}
+	var paths []string
+	for _, arg := range args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			if !options[arg] {
+				return false
+			}
+			continue
+		}
+		paths = append(paths, filepath.Clean(arg))
+	}
+	if args[0] == "mkdir" || len(paths) < 2 {
+		return withinDirs(paths, dirs)
+	}
+	sources := dirs
+	if filepath.IsAbs(workspace) {
+		sources = append(append([]string{}, dirs...), workspace)
+	}
+	return withinDirs(paths[len(paths)-1:], dirs) && withinDirs(paths[:len(paths)-1], sources)
 }
 
 // withinDirs 报告 paths 非空且每个都是 dirs 之一里的绝对路径。

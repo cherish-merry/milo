@@ -52,10 +52,13 @@ type Role struct {
 
 // Group 是持久的协作单位；ChatTask 是群主的对话模式任务，群聊就在那里。
 type Group struct {
-	ID        string              `json:"id"`
-	Name      string              `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Workspace 是旧版拉群时绑定的工作目录；新建的群不再绑定，群聊和群下任务用 Milo 管理的默认目录。
 	Workspace *task.TaskWorkspace `json:"workspace,omitempty"`
-	Owner     Binding             `json:"owner"`
+	// Folders 是在群里手动添加的目录：群聊、群下任务和成员子任务都能读写（见 task.Store.GroupFolders）。
+	Folders []task.TaskWorkspace `json:"folders,omitempty"`
+	Owner   Binding              `json:"owner"`
 	// OwnerRole 是当群主的那个角色；群主的绑定在拉群时从它复制过来。旧群没有这个字段。
 	OwnerRole string    `json:"owner_role,omitempty"`
 	Members   []string  `json:"members"`
@@ -70,6 +73,7 @@ const (
 	MaxRoles     = 64
 	MaxGroups    = 64
 	MaxMembers   = 12
+	MaxFolders   = 12
 )
 
 var (

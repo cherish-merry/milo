@@ -255,6 +255,7 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 		Goal   string             `json:"goal"`
 		Images []runner.ChatImage `json:"images,omitempty"`
 		Files  []task.ChatFile    `json:"files,omitempty"`
+		Refs   messageRefs        `json:"refs,omitempty"`
 	}
 	if err := decodeChatJSON(r, &input); err != nil {
 		writeError(w, 400, err)
@@ -338,6 +339,11 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 		// 在设备上执行又没选目录：在设备上为任务新建独立目录。
 		workspace = &task.TaskWorkspace{Device: input.Device, Managed: true}
 	}
+	refSkills, err := resolveMessageRefs(input.Refs)
+	if err != nil {
+		writeError(w, 400, err)
+		return
+	}
 	t, err := s.Store.CreateTaskInWorkspace(input.Goal, runtimeID, workspace)
 	if err != nil {
 		writeError(w, 500, err)
@@ -354,7 +360,7 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err)
 		return
 	}
-	if err = s.startTaskWithEvent(r, t.ID, input.Goal, input.Images, input.Files, "user", nil); err != nil {
+	if err = s.startTaskWithEvent(r, t.ID, input.Goal+refsNote(refSkills), input.Images, input.Files, "user", nil); err != nil {
 		// 首轮没能启动就撤销刚建的任务，避免用户重试时留下一串重复的空任务。
 		if unlock, lockErr := storage.LockRecord(s.Store.Root, "tasks", t.ID, true); lockErr == nil {
 			_ = storage.RemoveOwnedRecord(s.Store.Root, "tasks", t.ID)
@@ -383,6 +389,7 @@ func (s *Service) taskMessage(w http.ResponseWriter, r *http.Request) {
 		Files       []task.ChatFile    `json:"files,omitempty"`
 		// Origin 标记 Milo 代用户发出的续跑指令（例如授权完成后继续），界面显示成系统提示而不是用户消息。
 		Origin *task.EventOrigin `json:"origin,omitempty"`
+		Refs   messageRefs       `json:"refs,omitempty"`
 	}
 	if err := decodeChatJSON(r, &input); err != nil {
 		writeError(w, 400, err)
@@ -422,6 +429,14 @@ func (s *Service) taskMessage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 409, errors.New("消息里的运行时和任务当前的运行时不一致，请刷新后重试；切换运行时请在模型菜单里选择"))
 			return
 		}
+	}
+	if len(input.Refs.Skills) > 0 {
+		skills, err := resolveMessageRefs(input.Refs)
+		if err != nil {
+			writeError(w, 400, err)
+			return
+		}
+		input.Message += refsNote(skills)
 	}
 	// 执行中插话直接送进正在进行的这一轮；送不进去（运行器不支持、这一轮刚好结束）就排队到这一轮结束。
 	// 附件在送出前就移入任务目录；任务恰好结束时沿用已移入的附件开新一轮。

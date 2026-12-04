@@ -96,7 +96,7 @@ test('交付物版本列表：预览旧版、删除旧版，最新版不能删',
   await expect(page.getByRole('dialog', { name: '预览 · 三个月工作自评.md' }).getByText('这是v1的正文。')).toBeVisible()
   await expect(page.getByText('第 1 版 · 旧版本')).toBeVisible()
   await page.screenshot({ path: info.outputPath('version-preview.png') })
-  await page.getByRole('button', { name: '全部版本' }).click()
+  await page.getByRole('button', { name: '历史版本' }).click()
   // 删除第 1 版：先确认
   await rows.last().getByRole('button', { name: '删除 · 第 1 版' }).click()
   await page.screenshot({ path: info.outputPath('version-confirm.png') })

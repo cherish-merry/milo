@@ -33,4 +33,21 @@ define(Array.prototype, 'findLast', function (this: unknown[], predicate: (value
   return index < 0 ? undefined : this[index]
 })
 
+// Promise.withResolvers（Chrome 119、Safari 17.4）：PDF 预览用的 pdf.js 直接调用它；手机 App 的旧内核（Chromium 113）和 macOS 12 都没有。
+define(Promise, 'withResolvers', function <T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void, reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+})
+
+// AbortSignal.any（Chrome 116、Safari 17.4）：pdf.js 的查看器用它合并取消信号。
+if (typeof AbortSignal !== 'undefined') define(AbortSignal, 'any', (signals: AbortSignal[]) => {
+  const controller = new AbortController()
+  for (const signal of signals) {
+    if (signal.aborted) { controller.abort(signal.reason); break }
+    signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true, signal: controller.signal })
+  }
+  return controller.signal
+})
+
 export {}

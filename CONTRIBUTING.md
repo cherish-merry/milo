@@ -85,7 +85,7 @@ Common types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, 
 
 ## License of contributions
 
-By submitting a contribution, you agree that it is licensed under the [Apache License 2.0](LICENSE), the same license as the project, as described in section 5 of the license.
+By submitting a contribution, you agree that it is submitted under the [Milo License](LICENSE) as a whole (Part I and Part II together), the same license as the project, and that the project owner may use it commercially, as described in condition 2 of Part I.
 
 ## Code of Conduct
 

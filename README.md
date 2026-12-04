@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/cherish-merry/milo/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cherish-merry/milo?style=flat-square&color=5b4ff0" /></a>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-5b4ff0?style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License: Milo License" src="https://img.shields.io/badge/license-Milo%20License-5b4ff0?style=flat-square" /></a>
   <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/macOS%20%7C%20Windows-5b4ff0?style=flat-square" />
 </p>
 
@@ -160,4 +160,4 @@ If Milo is useful to you, a star helps others find it.
 
 ## License
 
-[Apache License 2.0](LICENSE). Third-party attributions are in [NOTICE](NOTICE).
+[Milo License](LICENSE): Apache License 2.0 with additional conditions. You can use, modify and self-host Milo freely, including inside your own company. Offering Milo as a hosted service to others or embedding it in a product you sell needs a commercial license, and interfaces built from Milo's UI code must keep the Milo name and logo. Contact miloservice@zohomail.cn for a commercial license. Versions up to v0.2.1 remain under Apache License 2.0. Third-party attributions are in [NOTICE](NOTICE).

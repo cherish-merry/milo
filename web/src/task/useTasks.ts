@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { MessageRefs } from '../ChatComposer'
 import type { ChatFile, ChatImage } from '../model'
 import { ApiError, onPhone } from '../api'
 import { taskAPI } from './api'
@@ -24,10 +25,10 @@ function timed(parent: AbortSignal) {
 }
 // mergeSnapshot 把增量结果接到已有记录后面。本地乐观插入的消息可能超出服务端口径，
 // 先按服务端条数截断再拼接；本地记录不足以衔接时丢弃增量，等下一轮整份拉取。
+// 手机第一次打开任务时只拿到最近的一段记录（不从第 1 条开始），所以按记录序号对齐：已有记录的第一条序号决定偏移。
 export function mergeSnapshot(old: TaskSnapshot | undefined, next: TaskSnapshot): TaskSnapshot {
   const from = next.events_from || 0
   if (!from || !old || old.task.id !== next.task.id) return next
-  // 手机第一次打开任务时只拿到最近的一段记录（不从第 1 条开始），按记录序号对齐。
   const offset = Math.max((old.task.events[0]?.seq || 1) - 1, 0), count = from - offset
   if (count < 0) return next
   const kept = old.task.events.slice(0, count)
@@ -130,7 +131,7 @@ export function useTasks(locale: string) {
     })
     void poll(); return () => { abort.abort(); clearTimeout(timer); clearTimeout(listTimer); unsubscribe() }
   }, [id, locale])
-  async function send(message: string, images: ChatImage[] = [], runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string) {
+  async function send(message: string, images: ChatImage[] = [], runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string, refs?: MessageRefs) {
     if (!id && !message.trim() && images.length && !files.length) { setError(locale === 'zh-CN' ? '新任务需要先写一句目标描述，图片可以一起发送。' : 'Describe the goal in a sentence to start a new task; images can be sent with it.'); return { ok: false, restoreDraft: true } }
     // 执行中也可以发：服务端把消息送进正在执行的这一轮，送不进去时排队到这一轮结束。
     if (operation.current || (!id && !message.trim() && !files.length)) return { ok: false, restoreDraft: true }
@@ -138,7 +139,7 @@ export function useTasks(locale: string) {
     let accepted = false
     try {
       if (target) {
-        const result = await (snapshot?.task.workspace ? taskAPI.message(target, message, images, locale, true, undefined, files) : taskAPI.message(target, message, images, locale, false, undefined, files)); accepted = true
+        const result = await (snapshot?.task.workspace ? taskAPI.message(target, message, images, locale, true, undefined, files, refs) : taskAPI.message(target, message, images, locale, false, undefined, files, refs)); accepted = true
         // 送进这一轮的插话直接出现在对话里；排队的显示在末尾，这一轮结束后转达。
         if (mounted.current && revision === generation.current) setSnapshot(old => old && (result.queued
           ? { ...old, queued: [...(old.queued || []), { text: message, images, files, time: new Date().toISOString() }] }
@@ -149,8 +150,8 @@ export function useTasks(locale: string) {
         let effort: string | undefined
         if (runtime) { try { effort = localStorage.getItem(`milo.task.draft.effort.${runtime}`) || undefined } catch { /* Storage may be unavailable. */ } }
         const value = model === undefined
-          ? await taskAPI.create(message, images, locale, runtime, workspaceId, permissionMode, undefined, files, device, effort)
-          : await taskAPI.create(message, images, locale, runtime, workspaceId, permissionMode, model, files, device, effort)
+          ? await taskAPI.create(message, images, locale, runtime, workspaceId, permissionMode, undefined, files, device, effort, refs)
+          : await taskAPI.create(message, images, locale, runtime, workspaceId, permissionMode, model, files, device, effort, refs)
         accepted = true
         if (mounted.current && revision === generation.current) { select(value.task.id); accept(value) }
       }

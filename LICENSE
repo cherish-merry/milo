@@ -1,3 +1,122 @@
+# Milo License
+
+Milo is provided under the terms of the Apache License, Version 2.0 — the
+complete, unmodified text of which is reproduced in Part II of this file —
+subject to the additional conditions in Part I.
+
+Part I and Part II together constitute the "Milo License". Neither part
+grants any rights on its own. Condition 3 states how the two parts fit
+together and what must be delivered when you redistribute.
+
+Versions of Milo published before this license took effect (up to and
+including v0.2.1) remain available under the Apache License, Version 2.0
+alone. Files that carry their own third-party license, as listed in the
+NOTICE file, remain under that license.
+
+------------------------------------------------------------------------
+
+                       Part I — Additional Conditions
+
+In this Milo License, "the producer" means the owner of the Milo project,
+reachable at miloservice@zohomail.cn. Commercial licenses and branding
+waivers may be requested at that address.
+
+1. Milo may be used commercially, including inside a company as an agent
+   workbench for its own staff, subject to the following conditions:
+
+   a. Hosted or embedded service: Unless you have obtained a commercial
+      license from the producer, you may not use the Milo source code to
+      provide a hosted service to third parties, or embed Milo as a
+      component of a product or service that is sold, licensed, or
+      otherwise commercially distributed to third parties.
+
+      - This restriction applies to offering Milo (in whole or in
+        substantial part) as a SaaS platform, a managed service, a hosted
+        inference or relay service, or as an integrated component within
+        another commercial offering.
+      - Providing a hosted service to third parties is restricted whether
+        or not you charge for it. A publicly accessible instance operated
+        for users outside your own organization requires a commercial
+        license even when it is free of charge.
+      - Running Milo on your own devices, and internal use within a
+        single organization, do not require a commercial license.
+      - Making the source code available, including publishing the source
+        code of a fork in a public repository, is not itself a hosted
+        service and does not require a commercial license. Such
+        distribution remains subject to all terms of this Milo License,
+        including conditions (b) and (c) below and condition 3.
+
+   b. Branding and copyright information: Unless the producer has granted
+      you a written branding waiver, you may not remove or modify the Milo
+      logo, the Milo product name, or the copyright and attribution
+      information displayed by a Milo user interface.
+
+      - A "Milo user interface" means any user interface derived, in whole
+        or in substantial part, from the user interface code in this
+        repository, including the `web/`, `desktop/` and `mobile/`
+        directories and any desktop or mobile application built from that
+        code. User interface code remains covered when it is modified,
+        moved, renamed, or extracted into another package or repository.
+      - This restriction does not apply to uses of Milo that involve no
+        Milo user interface, such as running only the `cmd/` and
+        `internal/` backend. Such uses remain subject to condition (c).
+
+   c. Attribution for non-interface use: If you redistribute or operate a
+      product or service built on Milo's backend without a Milo user
+      interface, you must retain all copyright, patent, trademark, and
+      attribution notices present in the source code and in the NOTICE
+      file, and state in your user-facing documentation that the product
+      is built on Milo, including a link to
+      https://github.com/cherish-merry/milo.
+
+   d. Relationship between grants: A branding waiver is not a commercial
+      license and does not permit any use restricted by condition (a). A
+      commercial license does not by itself waive condition (b) or
+      condition (c). Each grant must be obtained from the producer
+      expressly and separately, in writing.
+
+2. Contributions: By submitting a contribution to Milo, you agree that:
+
+   a. The producer may change this Milo License to be more strict or more
+      permissive as it considers necessary.
+
+   b. Your contributed code may be used for commercial purposes,
+      including the producer's hosted services such as Milo Cloud.
+
+   c. Your contribution is submitted under this Milo License as a whole,
+      as described in condition 3, and not under Part II alone.
+
+3. Composition, precedence, and redistribution:
+
+   a. This entire file is the Milo License. Part I and Part II together
+      form a single set of terms. Apart from the conditions stated in
+      Part I, all other rights and restrictions follow Part II.
+
+   b. Wherever Part II refers to "this License", that reference means the
+      Milo License as a whole — Part I and Part II together — and not
+      Part II in isolation. This includes the copy of the License that
+      section 4(a) of Part II requires you to give to recipients, and the
+      terms under which section 5 of Part II treats a contribution as
+      submitted.
+
+   c. If Part I and Part II conflict, Part I controls.
+
+   d. If you redistribute Milo or a derivative work of it, you must
+      deliver this complete file. Delivering Part II alone does not
+      satisfy the Milo License or section 4(a) of Part II.
+
+© 2026 The Milo project owner
+
+------------------------------------------------------------------------
+
+               Part II — Incorporated Apache License 2.0 Text
+
+The text below is reproduced verbatim and unmodified from
+https://www.apache.org/licenses/LICENSE-2.0.txt. It is incorporated into
+the Milo License as described in condition 3 above.
+
+------------------------------------------------------------------------
+
 
                                  Apache License
                            Version 2.0, January 2004

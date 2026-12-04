@@ -2,6 +2,7 @@ import { ApiError, request as apiRequest } from '../api'
 import type { ChatFile, ChatImage } from '../model'
 import type { EventOrigin, Task, TaskQuestion, TaskSnapshot } from './model'
 import type { TaskPermissionMode } from './PermissionModePicker'
+import type { MessageRefs } from '../ChatComposer'
 async function request<T>(path: string, locale: string, body?: unknown, signal?: AbortSignal, workspace = false): Promise<T> {
   return apiRequest<T>(`/api/tasks${path}`, { signal, method: body === undefined ? 'GET' : 'POST', headers: { 'Accept-Language': locale, ...(body && typeof body === 'object' && 'workspace_id' in body || workspace ? { 'X-Milo-Workspace': '1' } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
 }
@@ -55,9 +56,9 @@ export const taskAPI = {
     const query = sinceSeq > 0 && planRevision ? `?since_seq=${sinceSeq}&plan_revision=${encodeURIComponent(planRevision)}` : ''
     return request<TaskSnapshot>(`/${encodeURIComponent(id)}${query}`, locale, undefined, signal)
   },
-  create: (goal: string, images: ChatImage[], locale: string, runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string, effort?: string) => request<TaskSnapshot>('', locale, { goal, images, ...(files.length ? { files } : {}), permission_mode: permissionMode, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(device ? { device } : {}), ...(runtime ? { runtime } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) }),
+  create: (goal: string, images: ChatImage[], locale: string, runtime?: string, workspaceId?: string, permissionMode: TaskPermissionMode = 'auto', model?: string, files: ChatFile[] = [], device?: string, effort?: string, refs?: MessageRefs) => request<TaskSnapshot>('', locale, { goal, images, ...(files.length ? { files } : {}), ...(refs ? { refs } : {}), permission_mode: permissionMode, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(device ? { device } : {}), ...(runtime ? { runtime } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) }),
   // origin 标记 Milo 代用户发出的续跑指令，界面显示成系统提示。
-  message: (id: string, message: string, images: ChatImage[], locale: string, workspace = false, origin?: EventOrigin, files: ChatFile[] = []) => request<{ started: boolean; queued?: boolean; steered?: boolean }>(`/${encodeURIComponent(id)}/messages`, locale, { message, images, ...(files.length ? { files } : {}), ...(origin ? { origin } : {}) }, undefined, workspace),
+  message: (id: string, message: string, images: ChatImage[], locale: string, workspace = false, origin?: EventOrigin, files: ChatFile[] = [], refs?: MessageRefs) => request<{ started: boolean; queued?: boolean; steered?: boolean }>(`/${encodeURIComponent(id)}/messages`, locale, { message, images, ...(files.length ? { files } : {}), ...(origin ? { origin } : {}), ...(refs ? { refs } : {}) }, undefined, workspace),
   // 在本机用默认应用打开产出文件，reveal 时显示所在文件夹；可执行类型只在访达/资源管理器里选中。
   openArtifact: (id: string, artifactID: string, locale: string, reveal = false) => request<{ path: string; revealed: boolean }>(`/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(artifactID)}/open`, locale, { reveal }, undefined, true),
   // 某段已记录改动里一个文件的逐行对比。

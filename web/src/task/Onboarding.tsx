@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Bug, Check, Compass, FileText, LoaderCircle, ScanSearch, Sparkles, Table2 } from 'lucide-react'
+import { Check, LoaderCircle } from 'lucide-react'
 import { MiloMark, RuntimeIcon } from '../ui/BrandIcons'
 import { request } from '../api'
 import { openInBrowser } from '../externalLink'
@@ -325,35 +325,29 @@ function InferencePanel({ zh, ob }: { zh: boolean; ob: OnboardingController }) {
   </div>
 }
 
-// 新任务页的引导（没有就绪卡时常驻）：三条示例加一行现有功能的提示。示例点了只填进输入框，不发送；
-// 工作目录为空（默认私有目录）时换成不依赖已有文件的三条。
-export function WelcomeSamples({ zh, fill, workspaceEmpty, runtimes = [] }: { zh: boolean; fill: (text: string) => void; workspaceEmpty: boolean; runtimes?: RuntimeInfo[] }) {
-  // 输入框下面一行：现在能用哪些运行时（就绪的本机运行时 + 已连接的 Milo Cloud），用官方图标。
+// 现在能用的运行时：就绪的本机运行时 + 已连接的 Milo Cloud。首页的环绕图标和状态一行都从这里取。
+function useReadyRuntimes(runtimes: RuntimeInfo[]) {
   const service = useServiceModels()
-  const ready = runtimes.filter(info => info.id !== serviceRuntime && runtimeReady(info))
-  // 示例从用户最常交给 Milo 的事出发：没选工作空间时是日常办公，选了代码目录时是开发里的常见活。点一下填进输入框，用户改完再发。
-  const samples: { title: string; text: string; icon: typeof FileText }[] = workspaceEmpty ? (zh ? [
-    { title: '写本周周报', text: '把我这周在飞书里的会议、文档和消息整理成一份周报：按项目分组，写清进展、风险和下周计划。', icon: FileText },
-    { title: '整理一份表格', text: '把这份 Excel 按月汇总成对比表，算出环比，把异常的数字标出来并说明可能的原因。', icon: Table2 },
-    { title: '调研并做对比', text: '对比三款主流的团队协作工具：价格、核心功能、适合多大的团队，给我一张对比表和推荐。', icon: Compass },
-  ] : [
-    { title: 'Write my weekly report', text: 'Turn this week’s meetings, docs and messages into a weekly report grouped by project: progress, risks and next week’s plan.', icon: FileText },
-    { title: 'Tidy up a spreadsheet', text: 'Summarize this Excel file by month into a comparison table, compute month-over-month change, and flag the odd numbers with likely reasons.', icon: Table2 },
-    { title: 'Research and compare', text: 'Compare three popular team collaboration tools on price, core features and team size fit; give me a table and a recommendation.', icon: Compass },
-  ]) : (zh ? [
-    { title: '修一个 bug', text: '页面上点「保存」没反应，帮我找到原因并修好，补一条能复现它的测试，告诉我怎么验证。', icon: Bug },
-    { title: '加一个小功能', text: '给列表页加上按名称搜索和按时间排序，改完跑一遍测试，截图给我看效果。', icon: Sparkles },
-    { title: '审一遍改动', text: '看看我还没提交的改动，指出可能的 bug、遗漏的边界情况和可以简化的地方，按严重程度排好。', icon: ScanSearch },
-  ] : [
-    { title: 'Fix a bug', text: 'Clicking “Save” on the page does nothing. Find the cause, fix it, add a test that reproduces it, and tell me how to verify.', icon: Bug },
-    { title: 'Add a small feature', text: 'Add search by name and sort by date to the list page, run the tests, and show me a screenshot of the result.', icon: Sparkles },
-    { title: 'Review my changes', text: 'Go through my uncommitted changes and point out likely bugs, missed edge cases and things to simplify, ordered by severity.', icon: ScanSearch },
-  ])
-  return <div className="welcome-guide">
-    {(ready.length > 0 || service.configured) && <p className="welcome-runtimes"><span>{zh ? '可用' : 'Ready'}</span>{ready.map(info => <span key={info.id}><RuntimeIcon runtime={info.id} size={18} />{info.name}</span>)}{service.configured && <span><MiloMark size={18} />Milo Cloud</span>}</p>}
-    <p className="welcome-samples-title">{zh ? '大家常让 Milo 做的事' : 'What people often ask Milo for'}</p>
-    <div className="welcome-samples">{samples.map((sample, index) => { const Glyph = sample.icon; return <button type="button" className="welcome-sample" key={sample.title} style={{ animationDelay: `${index * 60}ms` }} onClick={() => fill(sample.text)}><i className={`welcome-sample-icon is-${index % 3}`} aria-hidden="true"><Glyph size={16} /></i><b>{sample.title}</b>{sample.text}</button> })}</div>
-    <p className="welcome-hints">{zh ? '每周都要做的事放进自动化；需要几个人分工的，在左栏拉一个群。' : 'Put recurring work in Automations; for work that needs several people, start a group in the sidebar.'}</p>
+  const ids = [...runtimes.filter(info => info.id !== serviceRuntime && runtimeReady(info)).map(info => info.id), ...(service.configured ? [serviceRuntime] : [])]
+  return { ids, names: ids.map(id => id === serviceRuntime ? 'Milo Cloud' : runtimeName(runtimes.find(info => info.id === id)!)) }
+}
+
+// 新任务页的品牌视觉：中间是 Milo 标志，外面一圈缓慢环绕现在能用的运行时（就绪的本机运行时 + 已连接的 Milo Cloud）。
+// 纯装饰，读屏只读一句「已接入：…」。刻意保持克制：一圈虚线轨道、一圈实线、一点底光，没有别的特效。
+export function WelcomeOrbit({ zh, runtimes = [] }: { zh: boolean; runtimes?: RuntimeInfo[] }) {
+  const ready = useReadyRuntimes(runtimes), ids = ready.ids.slice(0, 6), names = ready.names.slice(0, 6)
+  return <div className="welcome-orbit" role="img" aria-label={names.length ? (zh ? `已接入：${names.join('、')}` : `Connected: ${names.join(', ')}`) : 'Milo'}>
+    <div className="welcome-orbit-stage" aria-hidden="true">
+      <span className="welcome-orbit-glow" />
+      <span className="welcome-orbit-ring is-outer" />
+      <span className="welcome-orbit-ring is-inner" />
+      <span className="welcome-orbit-track">
+        {ids.map((id, index) => <span key={id} className="welcome-orbit-item" style={{ ['--angle' as string]: `${(360 / ids.length) * index - 90}deg`, ['--i' as string]: index }}>
+          <span className="welcome-orbit-chip">{id === serviceRuntime ? <MiloMark size={28} cloud /> : <RuntimeIcon runtime={id} size={32} />}</span>
+        </span>)}
+      </span>
+      <span className="welcome-orbit-core"><MiloMark size={64} /></span>
+    </div>
   </div>
 }
 
@@ -394,7 +388,7 @@ export function RuntimeOverviewSettings({ zh, ob }: { zh: boolean; ob: Onboardin
     setBusy(true); setError('')
     try { await ob.reset() } catch (e) { setError((e as Error).message || (zh ? '没能重置，请重试。' : 'Could not reset. Retry.')) } finally { setBusy(false) }
   }
-  return <section id="settings-runtimes"><h2>{zh ? '运行时' : 'Runtimes'}</h2><p>{zh ? 'Milo 自己不带模型，靠本机的 CLI 或订阅 Milo 官方的 Milo Cloud 跑 Agent。这里和首次启动的引导看到的是同一份检测结果。' : 'Milo ships without a model; agents run on a local CLI or a Milo Cloud subscription. This is the same detection the first-run guide shows.'}</p>
+  return <section id="settings-runtimes"><h2>{zh ? '运行时' : 'Runtimes'}</h2>
     <div className="settings-card onboarding-settings">
       <OnboardingRows ob={ob} zh={zh} rows={rows} recommended="" compact />
       <div className="onboarding-settings-foot"><span>{ob.completed ? (zh ? `首次引导${date ? ` · ${date}` : ''} 已完成` : `First-run guide${date ? ` · ${date}` : ''} completed`) : (zh ? '首次引导 · 还没完成' : 'First-run guide · not finished')}{error && <b role="alert"> · {error}</b>}</span><span className="onboarding-notice-actions"><button type="button" className="onboarding-btn is-ghost is-sm" disabled={ob.runtimes.loading} onClick={ob.runtimes.refresh}>{zh ? '重新检测' : 'Detect again'}</button><button type="button" className="onboarding-btn is-ghost is-sm" disabled={busy || !ob.completed} onClick={() => void reset()}>{zh ? '重新显示引导' : 'Show the guide again'}</button></span></div>

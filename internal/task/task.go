@@ -38,12 +38,16 @@ type Task struct {
 	Mode string `json:"mode,omitempty"`
 	// Rounds 是用户（或定时任务）到现在一共发了几条消息；清单项第一次出现时记下当时的值（MilestoneUpdate.Round），
 	// 进度图据此只画最近一轮，以前各轮收起。
-	Rounds     int                 `json:"rounds,omitempty"`
-	Schedules  []TaskSchedule      `json:"schedules,omitempty"`
-	Automation *TaskAutomationLink `json:"automation,omitempty"`
-	Outputs    []TaskOutput        `json:"outputs,omitempty"`
-	Checks     []TaskCheck         `json:"checks,omitempty"`
-	NewTask    *TaskSuggestion     `json:"new_task,omitempty"`
+	Rounds int `json:"rounds,omitempty"`
+	// RoundStarts 是每一轮开始的时间，ItemRounds 是每个清单项在第几轮开始做的（从 1 数）：都是载入时从事件日志算出来给界面用的，
+	// 轮次计数开始之前的老记录也有（见 task_rounds.go）。
+	RoundStarts []time.Time         `json:"round_starts,omitempty"`
+	ItemRounds  map[string]int      `json:"item_rounds,omitempty"`
+	Schedules   []TaskSchedule      `json:"schedules,omitempty"`
+	Automation  *TaskAutomationLink `json:"automation,omitempty"`
+	Outputs     []TaskOutput        `json:"outputs,omitempty"`
+	Checks      []TaskCheck         `json:"checks,omitempty"`
+	NewTask     *TaskSuggestion     `json:"new_task,omitempty"`
 	// Watch 来自任务文档：Agent 请求 Milo 定时检查并在有结果时唤醒它汇报，这一轮结束时由 Milo 创建成自动化。
 	Watch *TaskWatchRequest `json:"watch,omitempty"`
 	// GroupID 是任务所属的群（见 internal/team）：群聊任务和挂在群下的任务都带它。
@@ -250,6 +254,9 @@ func (f *Store) createTask(goal, runtime string, workspace *TaskWorkspace, fresh
 type taskRecord struct {
 	*Task
 	Events []AutonomousEvent `json:"events,omitempty"`
+	// 轮次时间线每次载入时从事件日志算，不存进元数据。
+	RoundStarts []time.Time    `json:"round_starts,omitempty"`
+	ItemRounds  map[string]int `json:"item_rounds,omitempty"`
 }
 
 func marshalTaskMetadata(t *Task) ([]byte, error) {
@@ -388,6 +395,7 @@ func (f *Store) LoadTaskFrom(id string, skip int) (*Task, int, error) {
 		return nil, 0, err
 	}
 	f.refreshTaskDocument(t)
+	f.applyRoundTimeline(t)
 	return t, total, nil
 }
 

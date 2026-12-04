@@ -33,5 +33,5 @@ export function BetaSettings({ zh }: { zh: boolean }) {
     catch (e) { setError((e as Error).message || (zh ? '保存失败，请重试。' : 'Could not save. Retry.')) }
     finally { setSaving(false) }
   }
-  return <section><h2>{zh ? 'Beta 功能' : 'Beta features'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '成果模式' : 'Outcome mode'}</strong><p>{zh ? '默认打开。新建任务时由 Agent 拆解成果计划、确认后逐项交付，并展示成果和交付检查。关闭后只有基础对话。只影响之后新建的任务。' : 'On by default. New tasks get an outcome plan to confirm, step-by-step delivery, results and delivery checks. Off means plain chat. Applies to tasks created afterwards.'}</p>{error && <p role="alert">{error}</p>}</div><button type="button" role="switch" className="skill-sync-switch" aria-checked={features.outcomes} aria-label={zh ? '成果模式' : 'Outcome mode'} disabled={saving} onClick={() => void toggle()} /></div></div></section>
+  return <section><h2>{zh ? '任务' : 'Tasks'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '成果模式' : 'Outcome mode'}</strong><p>{zh ? '关闭后，新建的任务只有基础对话。' : 'When off, new tasks are plain chat.'}</p>{error && <p role="alert">{error}</p>}</div><button type="button" role="switch" className="skill-sync-switch" aria-checked={features.outcomes} aria-label={zh ? '成果模式' : 'Outcome mode'} disabled={saving} onClick={() => void toggle()} /></div></div></section>
 }

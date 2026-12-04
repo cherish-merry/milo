@@ -1,0 +1,91 @@
+/* 订阅额度条（方案三）。平时灰色，90% 起橙色、用完红色，同时配文字说明，不只靠颜色。 */
+.rq-bar { position: relative; display: block; flex: none; width: 48px; height: 6px; border-radius: var(--milo-r-pill); background: var(--milo-fill-strong); overflow: hidden; }
+.rq-bar i { position: absolute; inset: 0; border-radius: inherit; background: var(--milo-text-3); transform-origin: left center; transition: transform var(--milo-motion-base) var(--milo-ease-move); }
+.rq-bar.is-urgent i { background: var(--milo-warning); }
+.rq-bar.is-full i { background: var(--milo-danger); }
+
+/* ---------- 输入框旁的额度条 ---------- */
+.quota-meter {
+  position: relative; display: inline-flex; align-items: center; gap: var(--milo-space-2); flex: none;
+  min-height: 32px; padding: 0 var(--milo-space-2); border: 0; border-radius: var(--milo-r-sm);
+  background: transparent; color: var(--milo-text-2); font: inherit; font-size: var(--milo-fs-sm); font-variant-numeric: tabular-nums;
+  cursor: pointer; transition: background-color var(--milo-motion-fast) var(--milo-ease-out);
+}
+.quota-meter:hover { background: var(--milo-fill-hover); }
+.quota-meter:active { background: var(--milo-fill); }
+.quota-meter:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.quota-meter-value { font-weight: 500; color: var(--milo-text); }
+.quota-meter-tail { color: var(--milo-text-3); }
+.quota-meter-alert { padding: 0 var(--milo-space-2); border-radius: var(--milo-r-pill); font-size: var(--milo-fs-xs); line-height: 20px; color: var(--milo-warning); background: var(--milo-warning-soft); }
+.quota-meter.is-full .quota-meter-alert { color: var(--milo-danger); background: var(--milo-danger-soft); }
+.quota-meter.is-urgent .quota-meter-value { color: var(--milo-warning); }
+.quota-meter.is-full .quota-meter-value { color: var(--milo-danger); }
+
+.quota-popover {
+  position: absolute; z-index: 36; bottom: calc(100% + var(--milo-space-2)); right: 0;
+  display: grid; gap: var(--milo-space-3); width: 260px; padding: var(--milo-space-3) var(--milo-space-4);
+  border: 1px solid var(--milo-line); border-radius: var(--milo-r-md); background: var(--milo-overlay); box-shadow: var(--milo-e3);
+  text-align: left; white-space: normal; cursor: default; pointer-events: none;
+  opacity: 0; visibility: hidden; transform: translateY(4px);
+  transition: opacity var(--milo-motion-fast) var(--milo-ease-out), transform var(--milo-motion-fast) var(--milo-ease-out), visibility 0s linear var(--milo-motion-fast);
+}
+.quota-meter:hover .quota-popover, .quota-meter:focus-visible .quota-popover { opacity: 1; visibility: visible; transform: none; transition: opacity var(--milo-motion-fast) var(--milo-ease-out), transform var(--milo-motion-fast) var(--milo-ease-out), visibility 0s; }
+.quota-popover > b { font-size: var(--milo-fs-md); font-weight: 600; color: var(--milo-text-strong); }
+.quota-popover > b small { font-weight: 400; color: var(--milo-text-3); font-size: var(--milo-fs-sm); }
+.quota-popover-line { display: grid; gap: var(--milo-space-1); }
+.quota-popover-line .rq-bar { width: 100%; }
+.quota-popover-top { display: flex; justify-content: space-between; font-size: var(--milo-fs-sm); color: var(--milo-text-2); }
+.quota-popover-top strong { font-weight: 600; color: var(--milo-text-strong); }
+.quota-popover small { font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.quota-popover em { font-style: normal; font-size: var(--milo-fs-xs); line-height: 1.6; color: var(--milo-warning); }
+
+/* ---------- 模型面板 ---------- */
+.model-rail-button .quota-rail { position: absolute; left: 50%; bottom: 2px; width: 28px; height: 3px; margin-left: -14px; }
+/* 额度详情：面板底部横跨一整行，几个窗口并排（名字 · 百分比 · 重置时间，下面一条横条），提醒一行写完 */
+.quota-detail { flex: none; display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: var(--milo-space-4); padding: var(--milo-space-3) var(--milo-space-4); border-top: 1px solid var(--milo-line); background: var(--milo-inset); }
+.quota-detail header { display: grid; gap: 2px; }
+.quota-detail header b { font-size: var(--milo-fs-xs); font-weight: 600; color: var(--milo-text-2); }
+.quota-detail header small { font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.quota-detail-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--milo-space-2) var(--milo-space-4); min-width: 0; }
+.quota-detail-row { display: grid; gap: var(--milo-space-1); min-width: 0; font-size: var(--milo-fs-xs); font-variant-numeric: tabular-nums; }
+.quota-detail-top { display: flex; align-items: baseline; gap: var(--milo-space-2); min-width: 0; }
+.quota-detail-row .rq-bar { width: 100%; }
+.quota-detail-name { min-width: 0; color: var(--milo-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quota-detail-row b { margin-left: auto; font-weight: 600; color: var(--milo-text); }
+.quota-detail-row b.is-urgent { color: var(--milo-warning); }
+.quota-detail-row b.is-full { color: var(--milo-danger); }
+.quota-detail-row small { flex: none; color: var(--milo-text-3); }
+.quota-detail-alert { grid-column: 1 / -1; margin: var(--milo-space-2) 0 0; overflow: hidden; font-size: var(--milo-fs-xs); line-height: 1.6; color: var(--milo-warning); white-space: nowrap; text-overflow: ellipsis; }
+@media (max-width: 600px) {
+  .quota-detail { grid-template-columns: 1fr; row-gap: var(--milo-space-2); padding: var(--milo-space-3); }
+  .quota-detail header { display: flex; align-items: baseline; gap: var(--milo-space-2); }
+  .quota-detail-rows { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--milo-space-2) var(--milo-space-3); }
+  .quota-detail-row small { display: none; }
+  /* 有额度这一行时，模型和思考强度那一块让出它的高度，整个面板仍放得进屏幕 */
+  .model-panel:has(.quota-detail) .model-panel-body { height: min(440px, calc(70dvh - 112px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rq-bar i, .quota-meter, .quota-popover, .quota-meter:hover .quota-popover, .quota-meter:focus-visible .quota-popover { transition: none; }
+  .quota-popover { transform: none; }
+}
+@media (max-width: 800px) { .quota-meter-tail, .quota-meter-alert { display: none; } }
+
+/* ---------- 按量付费：余额 ---------- */
+.quota-meter.is-balance .quota-meter-tail { color: var(--milo-text-3); }
+.quota-meter.is-balance.is-urgent .quota-meter-value { color: var(--milo-warning); }
+.quota-balance-lines { display: grid; gap: var(--milo-space-1); }
+.quota-detail .quota-balance-lines .quota-popover-top { font-size: var(--milo-fs-sm); color: var(--milo-text-2); }
+.quota-detail .quota-balance-lines strong { font-size: var(--milo-fs-lg); font-weight: 600; color: var(--milo-text-strong); }
+.quota-balance-lines small { font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.quota-balance-empty { display: flex; align-items: center; gap: var(--milo-space-3); }
+.quota-balance-empty span { flex: 1; font-size: var(--milo-fs-sm); line-height: 1.6; color: var(--milo-text-2); }
+.quota-balance-setup {
+  flex: none; height: 32px; padding: 0 var(--milo-space-3); border: 0; border-radius: var(--milo-r-sm);
+  background: var(--milo-raised); box-shadow: inset 0 0 0 1px var(--milo-line-strong); color: var(--milo-text);
+  font: inherit; font-size: var(--milo-fs-sm); cursor: pointer; transition: background-color var(--milo-motion-fast) var(--milo-ease-out);
+}
+.quota-balance-setup:hover { background: var(--milo-fill-hover); }
+.quota-balance-setup:active { background: var(--milo-fill); }
+.quota-balance-setup:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .quota-balance-setup { transition: none; } }
