@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 )
@@ -34,6 +35,9 @@ func TestWithinDirs(t *testing.T) {
 }
 
 func TestTaskDirFileCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("taskDirFileCommand states the POSIX shell subset and rejects backslashes, so Windows paths never pass")
+	}
 	work := filepath.Join(t.TempDir(), "work")
 	workspace := filepath.Join(t.TempDir(), "workspace")
 	other := filepath.Join(t.TempDir(), "other")

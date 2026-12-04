@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -546,6 +547,9 @@ func (s *stoppableACP) RunDuplex(ctx context.Context, name string, args []string
 
 // 成员在任务目录里建交付目录的命令不再问用户（用户 12-04：群聊一直要授权）；删除照旧问。
 func TestDeepSeekTaskDirMkdirIsAllowed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("builds a POSIX mkdir command; taskDirFileCommand rejects backslashed Windows paths")
+	}
 	t.Setenv(deepSeekAPIKeyEnv, "x")
 	work := filepath.Join(t.TempDir(), "work")
 	command, _ := json.Marshal("mkdir -p " + filepath.Join(work, "deliverables"))
