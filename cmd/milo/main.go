@@ -216,7 +216,7 @@ func runServer(opts serverOptions, out io.Writer) error {
 	if err := publishInstance(dataDir, port); err != nil {
 		return err
 	}
-	defer os.Remove(instanceStatePath(dataDir))
+	defer removeInstanceState(dataDir)
 	fmt.Fprintf(out, "Milo App backend listening on http://127.0.0.1:%d\n", port)
 	if opts.remote {
 		fmt.Fprintf(out, "Remote execution enabled; connect a device with: milo agentd -server http://127.0.0.1:%d\n", port)

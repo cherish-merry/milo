@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -161,9 +159,7 @@ func TestWatchInstanceNoticesOwnerGone(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	// A backend that exits cleanly removes its state file, as runServer does.
-	if err := os.Remove(filepath.Join(dir, "client.json")); err != nil {
-		t.Fatal(err)
-	}
+	removeInstanceState(dir)
 	select {
 	case <-gone:
 	case <-time.After(2 * time.Second):

@@ -225,6 +225,19 @@ func appleScriptString(text string) string {
 func instanceLockPath(dataDir string) string  { return filepath.Join(dataDir, "client.lock") }
 func instanceStatePath(dataDir string) string { return filepath.Join(dataDir, "client.json") }
 
+// removeInstanceState 删掉 client.json。Windows 上删除一个正被 readInstance 轮询打开的文件会报共享冲突，
+// 短暂重试即可；真的删不掉也只是在数据目录里留一个陈旧文件，readInstance 按进程号仍会把它看成本没有 owner。
+func removeInstanceState(dataDir string) {
+	path := instanceStatePath(dataDir)
+	for attempt := 0; attempt < 10; attempt++ {
+		err := os.Remove(path)
+		if err == nil || os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // instance is what the owner of a data directory publishes in client.json.
 type instance struct {
 	PID  int `json:"pid"`
@@ -245,7 +258,7 @@ func claimInstance(dataDir string) (func(), instance, error) {
 	}
 	// An owner killed before cleaning up leaves its old port behind; drop it so
 	// a second launch waits for this instance's port instead of a dead one.
-	os.Remove(instanceStatePath(dataDir))
+	removeInstanceState(dataDir)
 	return func() {
 		platform.Unlock(file)
 		file.Close()
