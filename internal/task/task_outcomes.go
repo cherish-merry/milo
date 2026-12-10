@@ -86,7 +86,11 @@ func (t *Task) PlanState() string {
 		return ""
 	}
 	blocked, open := false, false
+	aside := t.SetAside()
 	for _, node := range t.Plan {
+		if aside[node.ID] {
+			continue
+		}
 		switch normalizedStatus(node.Status) {
 		case NodeProposed:
 			return PlanProposed

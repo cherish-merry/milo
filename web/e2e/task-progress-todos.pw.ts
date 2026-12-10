@@ -46,8 +46,7 @@ test('标了某一项的待办算那一项的子步骤：没标开始也当它�
     { id: '4', text: '[cause] 看退款明细', status: 'pending' },
   ]]))
   const head = page.locator('.progress-graph-head')
-  await expect(head.locator('.progress-graph-title')).toHaveText('在做：出概况表')
-  await expect(head.locator('.progress-graph-meta')).toContainText('1/2 子步骤')
+  await expect(head.locator('.progress-graph-title')).toHaveText('出概况表')
   await expect(head.locator('.progress-graph-meta')).toContainText('按区域汇总')
   await head.hover()
   const overview = page.locator('.pnode', { hasText: '出概况表' })
@@ -55,7 +54,7 @@ test('标了某一项的待办算那一项的子步骤：没标开始也当它�
   await expect(overview).not.toHaveClass(/is-guess/)
   await expect(overview.locator('.sub')).toHaveText('1/2')
   await expect(page.locator('.pnode', { hasText: '查下滑原因' })).toHaveClass(/is-queued/)
-  await expect(page.locator('.progress-graph-caption')).toContainText('按区域汇总')
+  await expect(page.locator('.progress-graph-meta')).toContainText('按区域汇总')
   await page.waitForTimeout(300)
   await page.screenshot({ path: resolve(shots, 'todo-active.png') })
 })
@@ -68,8 +67,9 @@ test('Agent 在 task.json 里写过子步骤却不更新：以待办的勾选为
   ]])
   ;(task.plan[0] as { steps?: { total: number; done: number } }).steps = { total: 3, done: 0 }
   await open(page, task)
-  await expect(page.locator('.progress-graph-meta')).toContainText('2/3 子步骤')
   await expect(page.locator('.progress-graph-meta')).toContainText('写结论')
+  await page.locator('.progress-graph-head').hover()
+  await expect(page.locator('.pnode', { hasText: '出概况表' }).locator('.sub')).toHaveText('2/3')
 })
 
 test('一项的待办全勾完、Agent 还没标完成：显示做完待验收', async ({ page }) => {
@@ -79,8 +79,7 @@ test('一项的待办全勾完、Agent 还没标完成：显示做完待验收',
     { id: '3', text: '[cause] 看退款明细', status: 'pending' },
   ]]))
   const head = page.locator('.progress-graph-head')
-  await expect(head.locator('.progress-graph-title')).toHaveText('在做：出概况表')
-  await expect(head.locator('.progress-graph-meta')).toContainText('做完，待验收')
+  await expect(head.locator('.progress-graph-title')).toHaveText('出概况表')
   await head.hover()
   await expect(page.locator('.pnode', { hasText: '出概况表' })).toHaveClass(/is-review/)
   await expect(page.locator('.pnode', { hasText: '出概况表' }).locator('.sub')).toHaveText('2/2')
@@ -89,11 +88,12 @@ test('一项的待办全勾完、Agent 还没标完成：显示做完待验收',
 test('Agent 什么都没报：推测第一个能开始的项在做，灰色；依赖没做完的不推测', async ({ page }) => {
   await open(page, fixture([{ ...plan[0], status: 'completed' }, plan[1], plan[2]]))
   const head = page.locator('.progress-graph-head')
-  await expect(head.locator('.progress-graph-title')).toHaveText('推测在做：查下滑原因')
+  await expect(head.locator('.progress-graph-title')).toHaveText('出概况表')
   await head.hover()
   await expect(page.locator('.pnode', { hasText: '查下滑原因' })).toHaveClass(/is-guess/)
   await expect(page.locator('.pnode', { hasText: '写成周报' })).toHaveClass(/is-queued/)
-  await expect(page.locator('.progress-graph-caption')).toContainText('按顺序推测')
+  await page.locator('.pnode', { hasText: '查下滑原因' }).hover()
+  await expect(page.locator('.progress-graph-meta')).toContainText('按顺序推测')
   await page.waitForTimeout(300)
   await page.screenshot({ path: resolve(shots, 'guess.png') })
 })
@@ -101,10 +101,11 @@ test('Agent 什么都没报：推测第一个能开始的项在做，灰色；�
 test('Agent 标了开始就不再推测；用时从 Milo 记下的开始时间算', async ({ page }) => {
   await open(page, fixture([{ ...plan[0], status: 'in_progress' }, plan[1], plan[2]], undefined, [{ kind: 'item_started', node_id: 'overview' } as TaskEvent]))
   const head = page.locator('.progress-graph-head')
-  await expect(head.locator('.progress-graph-title')).toHaveText('在做：出概况表')
+  await expect(head.locator('.progress-graph-title')).toHaveText('出概况表')
   await head.hover()
   await expect(page.locator('.pnode.is-guess')).toHaveCount(0)
-  await expect(page.locator('.progress-graph-caption')).toContainText('在做 不到 1 分钟')
+  await page.locator('.pnode', { hasText: '出概况表' }).hover()
+  await expect(page.locator('.progress-graph-meta')).toContainText('在做 不到 1 分钟')
 })
 
 test('清单还没写：岛上按待办报进度，展开是待办列表；先写的标注不显示', async ({ page }) => {
@@ -136,7 +137,7 @@ test('头部放不下时先省略说明，标题保持完整', async ({ page }) 
     { id: '3', text: '[overview] 写成 Markdown 并通读验收', status: 'pending' },
   ]]))
   const title = page.locator('.progress-graph-title')
-  await expect(title).toHaveText('在做：交付组件分析报告')
+  await expect(title).toHaveText('交付组件分析报告')
   expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await page.locator('.progress-graph').screenshot({ path: resolve(shots, 'head-narrow.png') })
 })

@@ -17,7 +17,7 @@
 .settings-navigation .settings-back{color:var(--accent)}
 .settings-product{margin-top:auto;padding:12px;color:var(--muted)}
 .runtime-settings{background:var(--milo-page);flex:1;min-width:0;overflow:auto;padding:64px 48px;overscroll-behavior:contain}
-.settings-content{max-width:680px;margin:0 auto}
+.settings-content{width:100%;max-width:680px;margin:0 auto}
 .runtime-settings h1{font-size:22px;font-weight:600;margin:0 0 12px}
 .runtime-settings h2{font-size:14px;font-weight:600;margin:0 0 8px}
 .runtime-settings p{font-size:12px;line-height:1.65;color:var(--muted);margin:4px 0 16px}

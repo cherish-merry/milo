@@ -12,6 +12,7 @@ import { TaskAuthBridge, needsLarkAuth } from './TaskAuthBridge'
 import { permissionInstance, useTaskPermissions } from './TaskPermissions'
 import { QuestionCard, useTaskQuestions } from './TaskQuestions'
 import { TabRow, useComposerTabs, type ComposerTab } from './ComposerTabs'
+import { useChatDrafts } from '../ChatDrafts'
 import { ComposerAnswerProvider, useAnswerSlots } from './composerAnswer'
 import type { QueuedMessage, Task, TaskEvent, TaskSnapshot } from './model'
 import { ForwardRow, GateAnswer, MentionJump, MessageText, TopicSide, TopicThread, type InboxController, type RelayAnswer, type Topics } from './Topics'
@@ -26,7 +27,7 @@ import { MiloMark } from '../ui/BrandIcons'
 export type ConversationActions = { approve?: () => void; resume?: () => void; setCheck?: (id: string, status: string) => void; startNewTask?: () => void; dismissNewTask?: () => void; applySnapshot?: (snapshot: TaskSnapshot) => void }
 
 // 群里的对话多带的东西：替任务说话的是谁、任务卡怎么画、角色表、打 @ 的候选。
-export type ConversationTeam = { owner: { name: string; glyph: string; color?: string; image?: string }; groupOwner?: { name: string; glyph: string; color?: string; image?: string }; card: (id: string, title: string, topic?: { inTopic: boolean; onMain: () => void; expanded: boolean }) => React.ReactNode; roles: import('./team').Role[]; mentions?: MentionItem[] }
+export type ConversationTeam = { owner: { name: string; glyph: string; color?: string; image?: string }; groupOwner?: { name: string; glyph: string; color?: string; image?: string }; gone?: (id: string) => boolean; card: (id: string, title: string, topic?: { inTopic: boolean; onMain: () => void; expanded: boolean }) => React.ReactNode; roles: import('./team').Role[]; mentions?: MentionItem[]; board?: (ctl: { open: (id: string) => void; current?: string; showChat: () => void }) => React.ReactNode; relayChat?: string; noted?: (target: string, text: string) => void; openTask?: (text: string, images: ChatImage[], files: ChatFile[]) => Promise<{ id: string }>; placeholder?: string }
 
 // 输入框的去向：回复某个任务（话送进那个任务的群主）或 @ 某个成员（话送进它正在跑的子任务）。
 type Target = { id: string; kind: 'task' | 'member'; name: string; glyph?: string; color?: string }
@@ -63,6 +64,11 @@ function TeamMessage({ event, zh, roles, groupOwner, openTask }: { event: TaskEv
     : groupOwner || { name: zh ? '群主' : 'Owner', glyph: zh ? '主' : 'O', color: undefined }
   // 成员交回的交代（Milo 拼给群主看的）：用户默认只看一行“C 交回了「哪一项」”，点开才看它自己的话；各项结果、中途的话、子任务 id 都不摊开
   // （用户 11-21：太长了，实际用户不会看；信息量太大、内部细节直接透传）。
+  // 成员问群主：只露一行，点开看原话；写给群主的处理说明不给用户看。
+  if (origin.kind === 'member' && text.startsWith('【成员提问】')) {
+    const asked = text.split('\n').slice(1).filter(line => /^\s*- /.test(line)).join('\n')
+    return <FoldRow who={who} label={zh ? '问了群主' : 'asked the owner'} item={/做「(.+?)」）问：/.exec(text)?.[1] || ''} body={asked} zh={zh} />
+  }
   if (origin.kind === 'member') {
     const lines = text.split('\n')
     const head = /^(.+?)（.+?）(.+?)「(.+?)」。?$/.exec(lines[0] || '')
@@ -163,6 +169,8 @@ function useTaskTabs({ task, active, busy, zh, actions, resumeAuth, inbox, topic
   // 群聊里有话题的放在话题里（@你 的回复带按钮），不做标签页。
   if (task) for (const item of inbox.pending) {
     if (chat && topics?.byId.has(item.parent_id)) continue
+    // 成员的提问在群主手上：群主能定就定，要你定的由它来问，这里不出现成员原话（用户 12-07）。
+    if (item.via === 'owner') continue
     const id = inbox.key(item), waiting = inbox.answering === id
     const where = chat ? text(`在任务「${item.parent_name}」`, `in “${item.parent_name}”`) : ''
     const error = inbox.error
@@ -203,6 +211,14 @@ function useTaskTabs({ task, active, busy, zh, actions, resumeAuth, inbox, topic
 }
 
 // onboarding：新任务页的首次启动引导（见 Onboarding.tsx）。card 挂在欢迎语下面；
+// 没发出去的原因，和当时的去向、草稿。单独一个组件盯着草稿，打字时不用重画整个对话。
+type RelayIssue = { message: string; to: string; text: string; attached: number }
+function DraftErrorArea({ draftKey, issue, error, hideAction, children }: { draftKey: string; issue?: RelayIssue; error?: string; hideAction: boolean; children: React.ReactNode }) {
+  const { draft } = useChatDrafts(draftKey)
+  const same = issue && issue.text === draft.text.trim() && issue.attached === draft.images.length + draft.files.length + (draft.refs?.length || 0)
+  return <ComposerArea error={error || (same ? issue.message : '')} hideAction={hideAction}>{children}</ComposerArea>
+}
+
 // notice 放在输入框上方；blocked 时输入框可以打草稿，发送不可用并说明原因。
 // hero 是首页标题上方的品牌视觉（有就绪卡时不给，退回小标志，免得把卡片挤出屏幕）。
 export type ConversationOnboarding = { hero?: React.ReactNode; card?: React.ReactNode; notice?: React.ReactNode; blocked: boolean }
@@ -245,9 +261,13 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
   const permissionBlocked = !active && (task?.status === 'failed' || task?.status === 'blocked') && denials.length > 0
   const resumeAuth = async (custom?: string, notice?: string) => { const message = custom || (zh ? '授权已完成，请继续推进任务。' : 'Authorization is complete. Continue the task.'); if (continueTask && task) await continueTask(task.id, message, notice || (zh ? '授权已完成，任务继续' : 'Authorized; the task continues')); else await send(message, [], []) }
   // 群聊里输入框的去向：验收“有问题”、停了的“回复任务”、打 @ 选的任务或成员。话直接送进那个任务，不经群聊的群主。
-  const [target, setTarget] = useState<Target>(), [relayError, setRelayError] = useState('')
-  const relay: RelayAnswer | undefined = task && chat ? (taskId, text) => taskAPI.relay(task.id, taskId, text, zh ? 'zh-CN' : 'en') : undefined
-  useEffect(() => { setTarget(undefined); setRelayError(''); setSide(undefined) }, [task?.id])
+  const [target, setTarget] = useState<Target>(), [relayIssue, setRelayIssue] = useState<RelayIssue>()
+  const relay: RelayAnswer | undefined = task && (chat || team?.relayChat) ? (taskId, text) => taskAPI.relay(team?.relayChat || task.id, taskId, text, zh ? 'zh-CN' : 'en') : undefined
+  // 群任务页主体是分配图；点负责人卡片切到这件任务自己的对话，顶上有回分配图的入口。
+  const [chatView, setChatView] = useState(false)
+  useEffect(() => setChatView(false), [task?.id])
+  const boardView = !!(task && team?.board && (chat || !chatView))
+  useEffect(() => { setTarget(undefined); setRelayIssue(undefined); setSide(undefined) }, [task?.id])
   const { strip, panel } = useTaskTabs({ task, active, busy, zh, actions, resumeAuth, inbox, topics, chat, openTask, reply: setTarget, relay })
   // 点任务卡在右侧滑出这个话题的完整对话（侧方卡片），同一时间只开一个；再点一次、点 ✕ 或按 Esc 收回。
   // 跳到某个话题（左栏、任务板、通知、@你 清单）就打开它的侧方卡片、滚到它的卡片并闪一下，用户自己翻过就不再跟到底部。
@@ -255,7 +275,7 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
   // 打开一个话题就算看过了它的“做好了”@你（用户 11-21：交付完要 @ 用户；看过即清，不要按钮）。
   const seeTopic = (id: string) => { for (const reply of topics?.byId.get(id)?.pending || []) if (reply.kind === 'done' && reply.item) inbox.markSeen(reply.item) }
   const toggleTopic = (id: string) => { if (side !== id) seeTopic(id); setSide(value => value === id ? undefined : id) }
-  const sideTopic = chat && side ? topics?.byId.get(side) : undefined
+  const sideTopic = chat && side && !team?.board ? topics?.byId.get(side) : undefined
   useEffect(() => { if (focusTopic) setFocus(focusTopic) }, [focusTopic?.nonce, focusTopic?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const focused = !!(focus && topics?.byId.has(focus.id))
   useEffect(() => {
@@ -272,7 +292,10 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
   }, [focus?.nonce, focus?.id, focused]) // eslint-disable-line react-hooks/exhaustive-deps
   // 有人在等你回答（提问卡、群主停在要你定的一项）：输入框发出的就是回答。
   const answers = useAnswerSlots(), answering = task ? answers.current : undefined
+  // 没发出去的原因只对当时那份草稿、那个去向有效：问题答完或关掉、去掉图片、改了字、发出去了，提示就不再挂着。
+  const replyTo = answering ? `answer:${answering.id}` : target ? `${target.kind}:${target.id}` : ''
   async function submit(text: string, images: ChatImage[], files: ChatFile[], refs?: MessageRefs) {
+    const setRelayError = (message: string) => setRelayIssue(message ? { message, to: replyTo, text: text.trim(), attached: images.length + files.length + (refs?.skills.length || 0) } : undefined)
     if (refs && (answering || (target && task))) { setRelayError(zh ? '回答和回复只能是文字；引用技能请直接发给任务。' : 'Answers and replies are text only; reference skills in a normal message.'); return { ok: false, restoreDraft: true } }
     if (answering) {
       if (images.length || files.length) { setRelayError(zh ? '回答只能是文字；图片和附件请回答后再发。' : 'Answers are text only; send images and files afterwards.'); return { ok: false, restoreDraft: true } }
@@ -280,17 +303,23 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
       try { const ok = await answering.answer(text); return ok === false ? { ok: false, restoreDraft: true } : { ok: true } }
       catch (e) { setRelayError((e as Error).message); return { ok: false, restoreDraft: true } }
     }
+    // 群页里直接说一句话：开出一件任务，由它的负责人接手（不经过群聊里的群主）。
+    if (!target && task && chat && team?.openTask) {
+      setRelayError('')
+      try { await team.openTask(text, images, files); return { ok: true } }
+      catch (e) { setRelayError((e as Error).message); return { ok: false, restoreDraft: true } }
+    }
     if (!target || !task) return send(text, images, files, refs)
     if (images.length || files.length) { setRelayError(zh ? '回复任务或成员时只能发文字；图片和附件请去那个任务里发。' : 'Replies to a task or member are text only; send images and files inside that task.'); return { ok: false, restoreDraft: true } }
     setRelayError('')
-    try { await taskAPI.relay(task.id, target.id, text, zh ? 'zh-CN' : 'en'); setTarget(undefined); return { ok: true } }
+    try { await taskAPI.relay(team?.relayChat || task.id, target.id, text, zh ? 'zh-CN' : 'en'); team?.noted?.(target.id, text); setTarget(undefined); return { ok: true } }
     catch (e) { setRelayError((e as Error).message); return { ok: false, restoreDraft: true } }
   }
   // 打 / 引用本机装的技能。
   const references = useMemo<ComposerReferences>(() => ({
     load: async () => (await listSkills()).skills.map(skill => ({ kind: 'skill' as const, id: skill.id, name: skill.name || skill.id, detail: skill.description })),
   }), [])
-  const mentions = team?.mentions?.length && chat ? { items: team.mentions, choose: (item: MentionItem) => setTarget({ id: item.id, kind: item.kind, name: item.name }) } : undefined
+  const mentions = team?.mentions?.length && (chat || team.board) ? { items: team.mentions, choose: (item: MentionItem) => setTarget({ id: item.id, kind: item.kind, name: item.name }) } : undefined
   const targetLabel = target && (target.kind === 'member'
     ? <><RoleAvatar glyph={team?.roles.find(role => role.id === target.id)?.avatar.glyph || [...target.name][0] || '?'} color={team?.roles.find(role => role.id === target.id)?.avatar.color} size="xs" />@{target.name}</>
     : <>{zh ? '接着聊' : 'Reply in'}「{target.name}」</>)
@@ -298,13 +327,15 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
   const placeholder = answering ? (zh ? '写你的回答，发送即提交…' : 'Type your answer and send…')
     : !team || !task ? undefined
     : target ? (target.kind === 'member' ? (zh ? `对 ${target.name} 说…` : `Message ${target.name}…`) : (zh ? `接着聊「${target.name}」…` : `Keep talking about “${target.name}”…`))
+    : team.placeholder && (chat || boardView) ? team.placeholder
     : chat ? (zh ? `有什么想做的，跟 ${team.owner.name} 说…` : `Tell ${team.owner.name} what you need…`) : (zh ? `发给${team.owner.name}…` : `Message ${team.owner.name}…`)
   // 正文里指向本地文件的链接点了在本机用默认应用打开（对话、过程区、验收面板共用）。
   const openLocal = task ? (path: string) => taskAPI.openPath(task.id, path, zh ? 'zh-CN' : 'en') : null
   // 已登记的产出只在成果区给入口，对话正文里指向它的链接显示成文字。
   const registered = task ? registeredOutputMatcher(task.outputs, task.workspace?.path) : null
   return <MarkdownLinkContext.Provider value={openLocal}><RegisteredOutputContext.Provider value={registered}><ComposerAnswerProvider value={answers.registry}><section className={`chat task-chat${!task && !team ? ' is-home' : ''}${sideTopic ? ' has-side' : ''}`} aria-label={zh ? '任务对话' : 'Task conversation'} onKeyDown={sideTopic ? event => { if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element).closest('.composer-wrap')) setSide(undefined) } : undefined}>
-    {task ? <div className="message-list" ref={messages} onScroll={e => followScroll(e.currentTarget)}>
+    {boardView && team?.board ? <div className="message-list team-page-scroll">{team.board({ open: toggleTopic, current: sideTopic?.id, showChat: () => setChatView(true) })}</div> : task ? <div className="message-list" ref={messages} onScroll={e => followScroll(e.currentTarget)}>
+      {team?.board && !chat && <div className="dv-back"><button type="button" onClick={() => setChatView(false)}>{zh ? '回到分配图' : 'Back to the map'}</button></div>}
       {rows.map((event, index) => {
         if (!Array.isArray(event) && event.kind === 'failed' && permissionBlocked && permissionEvents.some(item => item.seq === event.seq) && /^(工具授权被运行时拒绝|这一步未获运行时许可)/.test(event.text || '')) return null
         if (Array.isArray(event)) {
@@ -322,6 +353,8 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
         if (event.kind === 'scheduled') return <div className="user-message is-automation" key={event.seq}><div>{event.origin?.kind === 'automation' && <button type="button" className="automation-origin" disabled={!openAutomation} onClick={() => openAutomation?.(event.origin!.id)}><CalendarClock size={13} aria-hidden="true" />{zh ? `自动化 · ${event.origin.title}` : `Automation · ${event.origin.title}`}{event.origin.trigger === 'missed' && (zh ? ' · 补跑' : ' · catch-up')}{event.origin.trigger === 'manual' && (zh ? ' · 手动运行' : ' · manual')}</button>}{answerText(event.text || '')}</div></div>
         // 群：群主开的任务是一张卡片；任务做好了、停了是一行灰字；用户对任务或成员说的话带去向；
         // 成员交代、群主交给成员的说明是 Milo 转达的事实，收成一行，可展开看原文。
+        // 任务被删掉后群聊里它的那段会一起清掉；群聊当时正忙、没清成时，至少不显示点不开的卡片。
+        if (event.kind === 'group_task' && event.origin && team?.gone?.(event.origin.id)) return null
         if (event.kind === 'group_task' && event.origin) {
           // 群聊里一个任务一个话题：卡片是根，下面折着回复。
           const topic = topics?.byId.get(event.origin.id)
@@ -350,14 +383,14 @@ export function TaskConversation({ task, active, busy, error, send, continueTask
         return <article className="assistant-message" key={event.seq}><div className="assistant-body">{team && event.kind === 'proposal' && <Speaker glyph={team.owner.glyph} color={team.owner.color} image={team.owner.image} owner={!team.owner.color} name={team.owner.name} />}<MarkdownContent>{text}</MarkdownContent>{event.kind === 'failed' && /tool evidence|tool_use IDs/.test(event.text) && <details><summary>{zh ? '诊断详情' : 'Diagnostic details'}</summary><pre>{task.events.filter(e => e.kind === 'verification_diagnostic' && e.seq < event.seq).at(-1)?.text || event.text}</pre></details>}</div></article>
       })}
       {/* 成员需要你时以自己的身份说一句，标明在哪个任务里；回答在输入框上的标签页。 */}
-      {inbox.pending.filter(item => item.kind === 'question' && item.question && !(chat && topics?.byId.has(item.parent_id))).map(item => <article className="assistant-message team-member-ask" key={inbox.key(item)}><div className="assistant-body"><Speaker glyph={item.glyph || [...(item.name || '?')][0] || '?'} color={item.color} owner={!item.color} name={item.name || ''} note={chat ? (zh ? `在任务「${item.parent_name}」` : `in “${item.parent_name}”`) : undefined} tag={zh ? '等你' : 'Needs you'} /><p>{item.question!.questions[0]?.question}</p></div></article>)}
+      {inbox.pending.filter(item => item.kind === 'question' && item.question && item.via !== 'owner' && !(chat && topics?.byId.has(item.parent_id))).map(item => <article className="assistant-message team-member-ask" key={inbox.key(item)}><div className="assistant-body"><Speaker glyph={item.glyph || [...(item.name || '?')][0] || '?'} color={item.color} owner={!item.color} name={item.name || ''} note={chat ? (zh ? `在任务「${item.parent_name}」` : `in “${item.parent_name}”`) : undefined} tag={zh ? '等你' : 'Needs you'} /><p>{item.question!.questions[0]?.question}</p></div></article>)}
       {(queued || []).map((message, index) => message.origin?.kind === 'system' ? <SystemMessage key={`queued-${index}`} title={message.origin.title} text={message.text} zh={zh} /> : <div className="user-message task-queued-message" key={`queued-${index}`}><div>{message.text}<MessageAttachments files={message.files} zh={zh} /><small>{zh ? '这一轮结束后转达' : 'Sent when this turn ends'}</small></div></div>)}
       {permissionBlocked && <article className="assistant-message"><div className="assistant-body">{denials.map(event => <p key={event.seq}>{permissionConversation(event, permissionEvents, zh)}</p>)}</div></article>}
       {active && !liveActivity && !topicBusy && <div className="thinking" role="status"><span>{hideProcess && team ? <ChatBusyLine task={task} owner={team.owner.name} zh={zh} /> : (zh ? '正在开始' : 'Starting')}</span><i /><i /><i /></div>}
     </div> : <div className={`welcome-stage${task ? '' : ' is-home'}${onboarding?.card ? ' has-card' : ''}`}><div className="welcome">{!task && (onboarding?.hero ?? <div className="welcome-mark"><MiloMark size={56} /></div>)}{!task && <span className="welcome-hello">{greeting(zh)}</span>}<h1>{zh ? '你想完成什么？' : 'What would you like to accomplish?'}</h1><p>{!task ? (zh ? '你的 Agent 工作台：交代一个目标，拿回一项项能验收的成果。' : 'Your Agent workbench: hand over a goal, get back deliverables you can check.') : zh ? '说出你要的结果，Milo 会拆成一项项能看、能试的交付。' : 'Describe the result you want; Milo breaks it into deliverables you can see and try.'}</p></div>{onboarding?.card}</div>}
     {sideTopic && team && task && <TopicSide key={sideTopic.id} topic={sideTopic} ctx={topics!.ctx} inbox={inbox} close={() => setSide(undefined)} openTask={openTask} busy={topicBusy === sideTopic.id ? <ChatBusyLine task={task} owner={team.owner.name} zh={zh} /> : undefined} relay={relay} />}
-    {chat && topics && <MentionJump topics={[...topics.byId.values()]} zh={zh} go={id => setFocus({ id, nonce: Date.now() })} />}
-    <ComposerArea error={error || relayError} hideAction={active || busy}>{!task && onboarding?.notice}<ChatComposer allowEmpty={!!answering?.ready} conversationId={`task:${task?.id || 'new'}`} runtimeControl={runtimeControl} modelControl={modelControl} workspaceControl={workspaceControl} permissionControl={permissionControl} connectorControl={connectorControl} contextControl={contextControl} tabs={strip} tabPanel={panel} placeholder={!task && onboarding?.blocked ? (zh ? '接上运行时后就能发消息' : 'Connect a runtime to start messaging') : placeholder} target={answering ? { id: `answer:${answering.id}`, label: answerLabel, clear: () => { answers.dismiss(answering.id); setRelayError('') } } : target ? { id: `${target.kind}:${target.id}`, label: targetLabel, clear: () => { setTarget(undefined); setRelayError('') } } : undefined} mentions={mentions} references={references} send={submit} streaming={(active || busy) && !target && !answering} queueWhileStreaming={active && !!task} blocked={!task && !!onboarding?.blocked} stop={stop} /></ComposerArea>
+    {chat && topics && !team?.board && <MentionJump topics={[...topics.byId.values()]} zh={zh} go={id => setFocus({ id, nonce: Date.now() })} />}
+    <DraftErrorArea draftKey={`task:${task?.id || 'new'}`} issue={relayIssue?.to === replyTo ? relayIssue : undefined} error={error} hideAction={active || busy}>{!task && onboarding?.notice}<ChatComposer allowEmpty={!!answering?.ready} conversationId={`task:${task?.id || 'new'}`} runtimeControl={runtimeControl} modelControl={modelControl} workspaceControl={workspaceControl} permissionControl={permissionControl} connectorControl={connectorControl} contextControl={contextControl} tabs={strip} tabPanel={panel} placeholder={!task && onboarding?.blocked ? (zh ? '接上运行时后就能发消息' : 'Connect a runtime to start messaging') : placeholder} target={answering ? { id: `answer:${answering.id}`, label: answerLabel, clear: () => { answers.dismiss(answering.id) } } : target ? { id: `${target.kind}:${target.id}`, label: targetLabel, clear: () => { setTarget(undefined) } } : undefined} mentions={mentions} references={references} send={submit} streaming={(active || busy) && !target && !answering} queueWhileStreaming={active && !!task} blocked={!task && !!onboarding?.blocked} stop={stop} /></DraftErrorArea>
   </section></ComposerAnswerProvider></RegisteredOutputContext.Provider></MarkdownLinkContext.Provider>
 }
 

@@ -181,7 +181,7 @@ export function useTasks(locale: string) {
       const result = await taskAPI.manage(target, action, name, locale)
       if (!mounted.current) return
       if ('deleted' in result || action === 'archive') {
-        setTasks(old => action === 'archive' ? old.map(t => t.id === target ? { ...t, archived: true } : t) : old.filter(t => t.id !== target))
+        setTasks(old => action === 'archive' ? old.map(t => t.id === target ? { ...t, archived: true } : t) : old.filter(t => t.id !== target && t.parent?.task_id !== target))
         if (selected.current === target) select('')
       } else {
         setTasks(old => [result.task, ...old.filter(t => t.id !== result.task.id)])
@@ -231,6 +231,7 @@ export function useTasks(locale: string) {
   const approvePlan = () => act(target => taskAPI.approvePlan(target, locale))
   const resume = () => act(target => taskAPI.resume(target, locale))
   const setCheck = (checkID: string, status: string, note = '') => act(target => taskAPI.setCheck(target, checkID, status, note, locale))
+  const changeItem = (itemID: string, action: 'dismiss_item' | 'restore_item') => act(target => taskAPI.changeItem(target, itemID, action, locale))
   const dismissNewTask = () => act(target => taskAPI.dismissNewTask(target, locale))
   async function startNewTask() {
     if (!id || operation.current) return
@@ -248,5 +249,5 @@ export function useTasks(locale: string) {
     const onSnapshot = (event: Event) => applyLatest.current((event as CustomEvent<TaskSnapshot>).detail)
     window.addEventListener(TASK_SNAPSHOT_EVENT, onSnapshot); return () => window.removeEventListener(TASK_SNAPSHOT_EVENT, onSnapshot)
   }, [])
-  return { applySnapshot, tasks, listed, id, snapshot: view, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setPermissionMode, setModel, setEffort, deleteWorkflow, approvePlan, resume, setCheck, dismissNewTask, startNewTask }
+  return { applySnapshot, tasks, listed, id, snapshot: view, error: error || pollError, busy, loading, select, send, continueTask, stop, manage, setPermissionMode, setModel, setEffort, deleteWorkflow, approvePlan, resume, setCheck, changeItem, dismissNewTask, startNewTask }
 }

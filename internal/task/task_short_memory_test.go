@@ -54,3 +54,21 @@ func indexOf(text, part string) int {
 	}
 	return -1
 }
+
+// 成员提问叫醒的一轮沿用原会话，上下文到平常上限两倍才换；用户发话照常换。
+func TestMemberQuestionKeepsSession(t *testing.T) {
+	policy := &ShortMemoryPolicy{KeepTurns: 3, MaxTurns: 2, MaxShare: 0.3}
+	user := AutonomousEvent{Kind: "user", Text: "u"}
+	question := AutonomousEvent{Kind: "user", Text: "q", Origin: &EventOrigin{Kind: "member", Trigger: MemberQuestionTrigger}}
+	events := []AutonomousEvent{user, user, user}
+	if !shouldRotateSession(&Task{Events: append(events, user)}, policy) {
+		t.Fatal("a user message past MaxTurns should rotate")
+	}
+	asked := append(append([]AutonomousEvent{}, events...), question)
+	if shouldRotateSession(&Task{Events: asked, Context: &TaskContextUsage{Used: 100, Window: 200}}, policy) {
+		t.Fatal("a member question should keep the session")
+	}
+	if !shouldRotateSession(&Task{Events: asked, Context: &TaskContextUsage{Used: 120, Window: 200}}, policy) {
+		t.Fatal("a nearly full session should still rotate")
+	}
+}

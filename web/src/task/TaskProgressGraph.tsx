@@ -4,23 +4,21 @@ import { nodeResult, nodeStatus } from './TaskProgress'
 import { artifactPreviewOpen, insideArtifactPreview, TaskOutputList } from './TaskArtifacts'
 import { fallbackName } from './ModelSelector'
 import { ChevronDown, ChevronUp } from 'lucide-react'
+import { eventGraphItems, eventOfRound, groupEvents, inOrder, itemFinished, setAside } from './progressEvents'
 import './progress-graph.css'
 
-// 任务标题那一行的进度岛：收起是一颗药丸（在做什么、几秒前有进展、几项完成、总用时），
-// 悬停或点一下展开成浮层里的进度图：清单里每项一个节点，按 depends_on 分层连线，没有依赖的并排；
-// 在做的节点带子进度环和分数，标签只写名字（状态看颜色），最右是「结果」。
-// 悬停节点的说明写在图下面一行说明栏里，不用浮动提示，免得盖住图或盖到对话上；
+// 任务标题那一行的进度岛：收起是一颗药丸（哪件事、现在怎样、几个结果），悬停或点一下展开成浮层里的卡片。
+// 一件事一张卡片，从开始到做完都是同一张：清单每项一个节点的流程图（按 depends_on 分层连线，没有依赖的并排）。现状写在岛上，文件从「结果」进，卡片里不再重复（用户 12-08 定的）。
+// 在做的节点带子进度环和分数，标签只写名字（状态看颜色），最右是「结果」。悬停节点时岛上那句现状换成节点的说明，不用浮动提示。
 // 点「结果」药丸或「结果」节点，同一个浮层换成交付物清单，两者不会同时出现。
 // 进度由 Milo 从事件推算，不信 Agent 口述；交付物只从「结果」进。
 // Agent 用自带待办随做随勾时（todos 事件），每条开头的「[id]」说明它属于清单哪一项：只属于一项的算成那一项的子步骤，
 // 那一项还没标开始就当它在做，全勾完了显示「做完，待验收」；跨项和没标的只用来写“现在在做什么”。
 // 这一轮在跑却没有哪一项在做时（Agent 没报），按顺序推测第一个能开始的项在做，用灰色画，Agent 一报就换成真的。
-// 一个任务聊久了清单会越积越多：一批清单一张卡片，用岛上结果右边的上下按钮切换；切到哪一轮，岛上的标题、几项完成、结果数
-// 和展开的图、结果都换成那一轮的（那一轮没有结果就是 0）。默认是当前这一张，新一轮开始时回到最新。
-// 加了新清单项的那条消息才开一张新卡片；之后只是补充、修改的消息（没加清单项）都算在这张卡片里，不单独成卡片。
-// 当前这张卡片的图里是最近一轮新加的项和以前没做完的项，头部的几分之几也只数这些；以前各轮的卡片里是那一轮做完的项。
-// 结果也跟着卡片走：当前这张只列每个产出的最新版，以前各张卡片里是那一批（连同后续修改）交付的最后一版，不再另有一份历史版本列表。
-// 轮次是后端在清单项第一次出现、文件每次归档时记的（round）。
+// 卡片按事件分，不按对话轮次（怎么归见 progressEvents.ts）：接着聊同一件事还是那一张，用户要的东西换了才有新的一张。
+// 岛上结果右边的上下按钮切换事件（手机上下滑，见 PhoneWorkspace），标题、现状、结果数、图和结果一起换；没有页码，也没有历史列表（用户 12-07 定的）。
+// 默认是最近有进展的那件，用户发了新消息或换了一件事就回到它。
+// 一份文件只算在最后改它的那件事里，不会跟着往后累加。翻篇的「等你」留在自己那件事里，可以点「不做了」关掉，关掉的和排队的节点右上角能恢复、关掉。
 
 type NodeState = 'queued' | 'active' | 'done' | 'wait' | 'dropped'
 // inferred：todo 是从待办推出来的在做，guess 是按顺序推测的在做；review 是它的待办都勾完了、Agent 还没标完成。
@@ -54,7 +52,7 @@ function turnTodos(events: TaskEvent[], planIDs: string[]) {
   return { todos, movedAt }
 }
 
-const COL = 150, ROW = 64, X0 = 30, R = 12, RING = 18, LABEL_MAX = 12
+const COL = 96, GAP = 40, ROW = 64, X0 = 30, R = 12, RING = 18, LABEL_MAX = 12
 // 标签按 12px 字估宽：中日韩字占满一格，其余约六成。
 const labelWidth = (text: string) => [...text].reduce((sum, ch) => sum + (/[\u2e80-\uffff]/.test(ch) ? 12 : 7.2), 0)
 
@@ -82,9 +80,10 @@ const memberLine = (m: Milestone) => m.delegation ? `${m.delegation.name} · ${f
 // 列距和左右留白按最长的标签算，名字不会被浮层边缘裁掉，也不会和隔壁列的名字挤在一起。
 // 跨好几列的连线（比如第一列的项直连「结果」）在经过的每一列里占一个空位、从空位穿过去，
 // 不再直直压过中间列的节点和名字；每列按连线来处的上下位置排序，少交叉。
-const RESULT = '\u0000result'
+const RESULT = '\u0000result', PLACEHOLDER = '\u0000now'
 type Point = { x: number; y: number }
-type Edge = { key: string; from: Placed; points: Point[] }
+// left、right 是这一段两头那两列名字的半宽。
+type Edge = { key: string; from: Placed; points: (Point & { left: number; right: number })[] }
 
 function layout(plan: Milestone[]) {
   const ids = new Set(plan.map(m => m.id))
@@ -141,17 +140,19 @@ function layout(plan: Milestone[]) {
   const height = 30 + (rows - 1) * ROW + 46 + (plan.some(m => m.delegation) ? 14 : 0)
   const mid = (height - (plan.some(m => m.delegation) ? 14 : 0)) / 2
   const widest = (layer: Milestone[] = []) => Math.max(RING * 2, ...layer.map(m => Math.max(labelWidth(shorten(nodeName(m), LABEL_MAX)), labelWidth(memberLine(m)) * 0.88)))
-  const col = Math.max(COL, ...layers.map(layer => widest(layer) + 24))
-  const x0 = Math.max(X0, widest(layers[0]) / 2 + 4)
-  const resultX = x0 + resultColumn * col
-  const point = (id: string): Point => id === RESULT ? { x: resultX, y: mid } : { x: x0 + columnOf(id) * col, y: mid + (offset.get(id) || 0) * ROW }
-  const slotPoint = (id: string, column: number): Point => ({ x: x0 + column * col, y: mid + (offset.get(id) || 0) * ROW })
+  // 每列按自己最长的名字占宽，列和列的名字之间留 GAP 给连线拐弯：线只在这段空里上下走，不压到名字。
+  const half = [...layers.map(layer => widest(layer) / 2), RING]
+  const xs = [Math.max(X0, half[0] + 4)]
+  for (let c = 1; c <= resultColumn; c++) xs[c] = xs[c - 1] + Math.max(COL, half[c - 1] + half[c] + GAP)
+  const resultX = xs[resultColumn]
+  const point = (id: string): Point => id === RESULT ? { x: resultX, y: mid } : { x: xs[columnOf(id)], y: mid + (offset.get(id) || 0) * ROW }
+  const slotPoint = (id: string, column: number): Point => ({ x: xs[column], y: mid + (offset.get(id) || 0) * ROW })
   const placed = new Map<string, Placed>()
   for (const m of plan) placed.set(m.id, { m, ...point(m.id), state: nodeState(m) })
   const edges: Edge[] = chains.map(({ link, chain }) => ({
     key: `${link.from}->${link.to === RESULT ? 'result' : link.to}`,
     from: placed.get(link.from)!,
-    points: chain.slice(1).map((id, k) => k < chain.length - 2 ? slotPoint(id, columnOf(link.from) + k + 1) : point(id)),
+    points: chain.slice(1).map((id, k) => ({ ...(k < chain.length - 2 ? slotPoint(id, columnOf(link.from) + k + 1) : point(id)), left: half[columnOf(link.from) + k], right: half[columnOf(link.from) + k + 1] })),
   }))
   return { placed, edges, layers, height, mid, resultX, width: resultX + X0 + 10 }
 }
@@ -191,7 +192,17 @@ function agoText(ms: number, zh: boolean) {
 
 const terminal = ['completed', 'failed', 'stopped', 'cancelled', 'paused', 'blocked', 'interrupted']
 
-export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; active: boolean; zh: boolean; openTask?: (id: string) => void }) {
+export function TaskProgressGraph({ task, active, zh, openTask, changeItem }: { task: Task; active: boolean; zh: boolean; openTask?: (id: string) => void; changeItem?: (id: string, action: 'dismiss_item' | 'restore_item') => void }) {
+  // 轮次都换算成从任务第一条消息数起的序号：后端把每一轮的开始时间给过来（round_starts，老记录也有），
+  // 记在清单项和文件上的 round 是从开始计数那一刻数起的，要加上之前已有的轮数；没记的清单项按它开始做的那一轮（item_rounds）。
+  const roundTotal = task.round_starts?.length ?? task.rounds ?? 0
+  const roundShift = task.round_starts ? Math.max(0, task.round_starts.length - (task.rounds || 0)) : 0
+  const { addedIn, activeIn } = useMemo(() => {
+    const added = new Map((task.plan || []).map(m => [m.id, m.round ? m.round + roundShift : task.item_rounds?.[m.id] ?? 0]))
+    const active = new Map((task.plan || []).map(m => [m.id, Math.max(added.get(m.id)!, m.touched ? m.touched + roundShift : 0)]))
+    return { addedIn: (id: string) => added.get(id) ?? 0, activeIn: (id: string) => active.get(id) ?? 0 }
+  }, [task.plan, roundShift, task.item_rounds])
+  const aside = useMemo(() => setAside(task.plan || [], activeIn), [task.plan, activeIn])
   // 派给成员的项：子步骤取成员子任务自己的清单，节点下面写是谁在做。自己做的项：子步骤取标了它的待办。
   const { plan, todos, movedAt } = useMemo(() => {
     const base: Item[] = (task.plan || []).map(m => m.delegation?.steps && !m.steps ? { ...m, steps: m.delegation.steps } : m)
@@ -208,31 +219,25 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
       return next
     })
     // Agent 没报：这一轮在跑、清单已定、没有哪一项在做也没有在等人，就推测第一个依赖都做完的项在做。
-    const busy = items.some(m => nodeStatus(m) === 'in_progress' || nodeStatus(m) === 'blocked' || memberRunning(m) || memberWaiting(m))
+    const busy = items.some(m => !aside.has(m.id) && (nodeStatus(m) === 'in_progress' || nodeStatus(m) === 'blocked' || memberRunning(m) || memberWaiting(m)))
     if (active && task.plan_state !== 'proposed' && !busy) {
       const ids = new Set(items.map(m => m.id))
       const finished = new Set(items.filter(m => ['completed', 'not_applicable'].includes(nodeStatus(m))).map(m => m.id))
-      const index = items.findIndex(m => nodeStatus(m) === 'pending' && !m.delegation && (m.depends_on || []).every(dep => finished.has(dep) || !ids.has(dep)))
+      const index = items.findIndex(m => nodeStatus(m) === 'pending' && !aside.has(m.id) && !m.delegation && (m.depends_on || []).every(dep => finished.has(dep) || !ids.has(dep)))
       if (index >= 0) items = items.map((m, i) => i === index ? { ...m, status: 'in_progress', inferred: 'guess' } : m)
     }
     return { plan: items, todos, movedAt }
-  }, [task.plan, task.events, task.plan_state, active])
-  // 最近一轮：在跑的时候是任务当前这一轮（哪怕这一轮还没加清单项，也不再拿上一轮的几分之几充数），
-  // 停下以后是清单里最大的轮次；以前各轮里做完（或不做了）的收起来，没做完的留在图里。
-  // 轮次都换算成从任务第一条消息数起的序号：后端把每一轮的开始时间给过来（round_starts，老记录也有），
-  // 记在清单项和文件上的 round 是从开始计数那一刻数起的，要加上之前已有的轮数；没记的清单项按它开始做的那一轮（item_rounds）。
-  const roundTotal = task.round_starts?.length ?? task.rounds ?? 0
-  const roundShift = task.round_starts ? Math.max(0, task.round_starts.length - (task.rounds || 0)) : 0
-  const planRound = useMemo(() => new Map(plan.map(m => [m.id, m.round ? m.round + roundShift : task.item_rounds?.[m.id] ?? 0])), [plan, roundShift, task.item_rounds])
-  const { shown, past, latest } = useMemo(() => {
-    const listed = Math.max(0, ...planRound.values())
-    const latest = active ? Math.max(listed, roundTotal) : listed
-    const old = (m: Item) => planRound.get(m.id)! < latest && ['completed', 'not_applicable'].includes(nodeStatus(m))
-    return { shown: plan.filter(m => !old(m)), past: plan.filter(old), latest }
-  }, [plan, planRound, active, roundTotal])
-  const graph = useMemo(() => layout(shown), [shown])
-  // 以前各轮：一轮一张卡片，从旧到新。
-  const pastGraphs = useMemo(() => [...new Set(past.map(m => planRound.get(m.id)!))].sort((a, b) => a - b).map(round => ({ round, graph: layout(past.filter(m => planRound.get(m.id) === round)) })), [past, planRound])
+  }, [task.plan, task.events, task.plan_state, active, aside])
+  // 各件事的卡片，最近有进展的在最后，就是当前这件。
+  const single = task.parent ? task.name?.trim() || '' : undefined
+  // 图里只画这一次在做的（见 progressEvents.ts）。在跑但还没动到哪一项时放一个占位的节点，不拿上次做完的充数。
+  const cards = useMemo(() => groupEvents(plan, addedIn, activeIn, single).map((event, i, all) => {
+    const live = active && i === all.length - 1 && task.plan_state !== 'proposed'
+    let items: Item[] = eventGraphItems(event, activeIn, live ? roundTotal : 0)
+    if (live && event.round < roundTotal && !items.some(m => nodeState(m) === 'active')) items = [...items, { id: PLACEHOLDER, name: zh ? '处理中' : 'Working', status: 'in_progress', summary: '', evidence: [], inferred: 'todo' }]
+    return { ...event, graph: layout(inOrder(items, id => id === PLACEHOLDER ? roundTotal : activeIn(id))) }
+  }), [plan, addedIn, activeIn, single, active, roundTotal, task.plan_state, zh])
+  const latestKey = cards.at(-1)?.key
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (!active) return
@@ -246,18 +251,20 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
   const [hovered, setHovered] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [view, setView] = useState<'graph' | 'results'>('graph')
-  // 在看第几张卡片（空 = 最新一张）；dir 是刚才往哪边翻的，新卡片从那一边进来。
-  const [page, setPage] = useState<number>()
+  // 在看哪件事（空 = 当前这件）；dir 是刚才往哪边翻的，新卡片从那一边进来。
+  const [page, setPage] = useState<string>()
   const [dir, setDir] = useState(1)
+  // 用户又发了消息，或当前这件换了：回到当前这件，不停在以前那件上（否则在跑时岛上还写着以前的「做好了」）。
+  useEffect(() => setPage(undefined), [roundTotal, latestKey, task.id])
   const card = useRef<HTMLElement>(null)
   const resultsButton = useRef<HTMLButtonElement>(null)
   // 鼠标移出后留 200ms 宽限再收起，经过边缘时不会闪一下。
   const leaveTimer = useRef<number | undefined>(undefined)
-  // 停在切换轮次的上下按钮上不展开：翻轮次只换岛上的标题和计数，要看详情再点岛或停到别处。
+  // 停在切换事件的上下按钮上不展开：只换岛上的内容，要看详情再点岛或停到别处。
   const onSwitch = (target: EventTarget) => !!(target as Element).closest?.('.progress-graph-switch')
   const enter = (target: EventTarget) => { window.clearTimeout(leaveTimer.current); if (!onSwitch(target)) setHovered(true) }
   const leave = () => { window.clearTimeout(leaveTimer.current); leaveTimer.current = window.setTimeout(() => { if (artifactPreviewOpen()) return; setHovered(false); setTip(undefined) }, 200) }
-  // 结果是不是点「结果」钉开的：只有这样再点「结果」才收起；悬停换成结果、或切了轮次以后点它，是要看结果。
+  // 结果是不是点「结果」钉开的：只有这样再点「结果」才收起；悬停换成结果、或切了事件以后点它，是要看结果。
   const resultsClicked = useRef(false)
   const collapse = () => { window.clearTimeout(leaveTimer.current); resultsClicked.current = false; setPinned(false); setHovered(false); setTip(undefined) }
   useEffect(() => () => window.clearTimeout(leaveTimer.current), [])
@@ -277,11 +284,12 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
   // 只有普通任务既没清单也没在跑才不画。
   if (!plan.length && !active && task.status !== 'running' && task.status !== 'queued' && !task.parent) return null
 
-  const nodes = [...graph.placed.values()]
+  const picked = page === undefined ? -1 : cards.findIndex(item => item.key === page)
+  const index = picked < 0 ? cards.length - 1 : picked
+  const current = cards.at(-1), shownCard = cards[index], viewingPast = index !== cards.length - 1
+  const nodes = current ? [...current.graph.placed.values()] : []
   const running = nodes.filter(node => node.state === 'active')
-  const waiting = nodes.filter(node => node.state === 'wait')
-  const done = nodes.filter(node => node.state === 'done' || node.state === 'dropped').length
-  const allDone = nodes.every(node => node.state === 'done' || node.state === 'dropped')
+  const waiting = nodes.filter(node => node.state === 'wait' && !aside.has(node.m.id))
   const outputs = (task.outputs || []).filter(output => output.status !== 'missing')
   const started = timeOf(task.events.find(event => event.kind === 'started')) || Date.parse(task.created_at)
   const lastTerminal = timeOf([...task.events].reverse().find(event => terminal.includes(event.kind)))
@@ -296,7 +304,8 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
   })()
   // 在做的那一项的进度环：有子步骤按子步骤，没有就按用时估算，1 倍预计用时走到 63%，2 倍到 86%，封顶 92%。
   // 一项开始的时间：Agent 标开始时 Milo 记的，没有就取它的待办第一次动起来的时间。
-  const begunAt = (id: string) => startedAt(task.events, id) ?? movedAt.get(id)
+  // 占位的「处理中」从这条消息开始跑的时候算，不从任务开头算，否则刚收到消息环就快满了。
+  const begunAt = (id: string) => id === PLACEHOLDER ? timeOf([...task.events].reverse().find(event => event.kind === 'started')) : startedAt(task.events, id) ?? movedAt.get(id)
   const timeRing = (node: Placed) => {
     const begun = (node.m.delegation ? Date.parse(node.m.delegation.started_at) || undefined : undefined) ?? begunAt(node.m.id) ?? started
     const spent = Math.max(0, now - (begun || now))
@@ -324,27 +333,34 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
     meta = [...progress, active && progressAt ? agoText(quiet, zh) : ''].filter(Boolean).join(' · ')
     stale = active && quiet >= 60000
   }
-  else if (task.plan_state === 'proposed') { title = text('等你确认清单', 'Waiting for you to confirm the list'); meta = text('在下面的输入框里点开始', 'Confirm in the composer below') }
-  else if ((task.pending_questions || 0) > 0 || (task.pending_permissions || 0) > 0) { title = text('等你回答', 'Waiting for your answer'); meta = text('在下面的输入框里', 'In the composer below') }
-  else if (running.length && (active || running.some(node => memberRunning(node.m)))) {
-    // 群主自己在做，或者成员在做：都算在做。成员做的那项写“谁 到 3/5”。只是推测的（Agent 还没报）写“推测在做”。
-    const names = running.map(node => nodeName(node.m))
-    title = running.every(node => node.m.inferred === 'guess') ? text(`推测在做：${names.join('、')}`, `Probably working on: ${names.join(', ')}`) : text(`在做：${names.join('、')}`, `Working on: ${names.join(', ')}`)
-    const parts = [running.length > 1 ? text(`${running.length} 项同时做`, `${running.length} in parallel`) : '', ...running.map(node => node.m.review ? text('做完，待验收', 'done, checking') : fraction(node.m) ? (running.length > 1 || node.m.delegation ? `${node.m.delegation ? node.m.delegation.name : shorten(nodeName(node.m), 6)} ${text('到', 'at')} ${fraction(node.m)}` : text(`${fraction(node.m)} 子步骤`, `${fraction(node.m)} steps`)) : ''), doing ? shorten(doing.text, 28) : '', active && progressAt ? agoText(quiet, zh) : '']
-    meta = parts.filter(Boolean).join(' · ')
+  else {
+    // 标题是这件事的名字，后面那句说它现在怎样。
+    title = current!.name
+    const sentence = () => {
+      if (task.plan_state === 'proposed') return text('等你在下面确认清单', 'Confirm the list in the composer below')
+      if ((task.pending_questions || 0) > 0 || (task.pending_permissions || 0) > 0) return text('等你在下面回答', 'Waiting for your answer below')
+      if (active || running.some(node => memberRunning(node.m))) {
+        // 成员在做的写谁做到第几步；自己在做的写正在做的那条待办，没有就写在做的那一项。
+        const members = running.filter(node => node.m.delegation).map(node => [node.m.delegation!.name, shorten(nodeName(node.m), 12), fraction(node.m)].filter(Boolean).join(' '))
+        const own = doing ? doing.text : running.filter(node => !node.m.delegation && node.m.id !== PLACEHOLDER).map(node => nodeName(node.m)).join(text('、', ', '))
+        return [...members, own || (members.length ? '' : active ? text('正在处理你说的', 'Working on your message') : '')].filter(Boolean).join(' · ')
+      }
+      if (waiting.length) {
+        const first = waiting[0].m
+        if (first.delegation) return first.delegation.state === 'waiting_user' ? text(`${first.delegation.name}在等你`, `${first.delegation.name} needs you`) : text(`${first.delegation.name}停了${first.delegation.reason ? `：${first.delegation.reason}` : ''}`, `${first.delegation.name} stopped${first.delegation.reason ? `: ${first.delegation.reason}` : ''}`)
+        return nodeResult(first.result).needsYou || text(`等你：${nodeName(first)}`, `Waiting for you: ${nodeName(first)}`)
+      }
+      const left = current!.items.filter(m => !itemFinished(m) && !aside.has(m.id)).length
+      if (left) return text(`停下了，还有 ${left} 项`, `Paused, ${left} left`)
+      return current!.note
+    }
     stale = active && quiet >= 60000
-  } else if (active) { title = allDone ? text('收尾中', 'Wrapping up') : text('正在开始', 'Starting'); meta = progressAt ? agoText(quiet, zh) : ''; stale = quiet >= 60000 }
-  else if (waiting.length) {
-    title = text(`等你：${waiting.map(node => nodeName(node.m)).join('、')}`, `Waiting for you: ${waiting.map(node => nodeName(node.m)).join(', ')}`)
-    const first = waiting[0].m
-    // 成员停在等用户的地方：写明是谁在等；停了就写停了。
-    meta = first.delegation ? (first.delegation.state === 'waiting_user' ? text(`${first.delegation.name}在等你`, `${first.delegation.name} needs you`) : text(`${first.delegation.name}停了${first.delegation.reason ? `：${first.delegation.reason}` : ''}`, `${first.delegation.name} stopped${first.delegation.reason ? `: ${first.delegation.reason}` : ''}`)) : nodeResult(first.result).needsYou || text('在下面的输入框里回复', 'Reply in the composer below')
+    meta = [sentence(), stale ? agoText(quiet, zh) : ''].filter(Boolean).join(' · ')
   }
-  else if (allDone) { title = text('做好了', 'Done'); meta = past.length ? text(`本轮 ${nodes.length} 项都完成`, `All ${nodes.length} items this round finished`) : text(`${nodes.length} 项都完成`, `All ${nodes.length} items finished`) }
-  else { title = text('已暂停', 'Paused'); meta = text(`还有 ${nodes.length - done} 项`, `${nodes.length - done} items left`) }
 
-  const resultDone = allDone && nodes.length > 0
-  const tone = active || running.some(node => memberRunning(node.m)) ? 'active' : waiting.length || task.plan_state === 'proposed' || (task.pending_questions || 0) > 0 ? 'wait' : (nodes.length && allDone) || emptyDone ? 'done' : 'idle'
+  const busyNow = active || running.some(node => memberRunning(node.m))
+  const toneOf = (card: typeof cards[number]) => card.items.some(m => nodeState(m) === 'wait') ? 'wait' : card.items.every(itemFinished) ? 'done' : 'idle'
+  const tone = busyNow ? 'active' : (task.pending_questions || 0) > 0 || (task.pending_permissions || 0) > 0 || task.plan_state === 'proposed' || waiting.length ? 'wait' : current ? (toneOf(current) === 'wait' ? 'done' : toneOf(current)) : emptyDone ? 'done' : 'idle'
   const describe = (node: Placed) => {
     const name = nodeName(node.m), result = nodeResult(node.m.result), member = node.m.delegation
     const begun = member ? (timeOf({ time: member.started_at } as TaskEvent) ?? begunAt(node.m.id)) : begunAt(node.m.id)
@@ -356,99 +372,82 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
     if (node.state === 'dropped') return `${name} · ${text('不做了', 'dropped')}`
     return `${name} · ${text('排队', 'queued')}${node.m.outcome ? ` · ${shorten(node.m.outcome, 60)}` : ''}`
   }
-  // 连线逐段画平滑 S 形：起点在节点（或进度环）右边，经过空位时水平穿过，终点在目标节点左边。
-  const edge = ({ key, from, points }: { key: string; from: Placed; points: { x: number; y: number }[] }) => {
-    let x = from.x + (from.state === 'active' ? RING + 2 : R), y = from.y, d = `M${x} ${y}`
+  // 连线逐段画：先水平走出自己这列的名字，在两列之间的空里拐弯，再水平走到目标。
+  const edge = ({ key, from, points }: ReturnType<typeof layout>['edges'][number]) => {
+    let column = from.x, y = from.y, d = `M${from.x + (from.state === 'active' ? RING + 2 : R)} ${y}`
     points.forEach((p, k) => {
-      const xEnd = k === points.length - 1 ? p.x - R : p.x, bend = Math.min(56, (xEnd - x) / 2)
-      d += ` C${x + bend} ${y} ${xEnd - bend} ${p.y} ${xEnd} ${p.y}`
-      x = xEnd; y = p.y
+      const start = column + p.left + 4, stop = p.x - p.right - 4, middle = (start + stop) / 2
+      if (y !== p.y) d += ` H${start} C${middle} ${y} ${middle} ${p.y} ${stop} ${p.y}`
+      d += ` H${k === points.length - 1 ? p.x - R : p.x}`
+      column = p.x; y = p.y
     })
     return <path key={key} className={`edge${from.state === 'done' ? ' is-done' : ''}`} d={d} />
   }
   const circumference = 2 * Math.PI * RING
-  const resultTip = resultDone ? text(`结果 · ${outputs.length} 个交付物`, `Results · ${outputs.length} deliverables`) : text('结果 · 全部做完后点亮', 'Results · lights up when everything is done')
-  // 没悬停时说明栏写当前最要紧的那一项，悬停哪个节点就换成哪个。
-  const liveCaption = (!nodes.length && past.length ? (todos.length ? text('没加新清单项，这是 Agent 列的步骤', 'No new items this round; these are the agent’s own steps') : text('这一轮没加新清单项，过程在下面', 'No new items this round; the work is below')) : !nodes.length ? (todos.length ? text('清单还没写出来，这是 Agent 自己列的步骤', 'No list yet; these are the agent’s own steps') : text('清单还没写出来，过程在下面', 'No list yet; the work is below')) : running.length ? describe(running[0]) : waiting.length ? describe(waiting[0]) : allDone ? resultTip : nodes.find(node => node.state === 'queued') ? describe(nodes.find(node => node.state === 'queued')!) : '')
   const todoList = !nodes.length && todos.length > 0
-  // 每一轮用户说了什么只在事件齐全时写（事件可能只载入了后一段，对不上就只写第几轮）。
-  const roundStarts = task.events.filter(event => (event.kind === 'user' || event.kind === 'scheduled') && event.origin?.kind !== 'system' && event.origin?.kind !== 'member')
-  // 轮次从后往前对：最后一条开头的消息就是任务当前这一轮。事件只载入了后一段、或轮次是后来才开始记的（更早的消息没有编号），都对得上。
+  // 一版文件是第几轮归档的：记了就用记的；旧记录按归档时间落在哪一轮算。
+  const roundStarts = task.round_starts || task.events.filter(event => (event.kind === 'user' || event.kind === 'scheduled') && event.origin?.kind !== 'system' && event.origin?.kind !== 'member').map(event => event.time)
   const roundOffset = roundTotal - roundStarts.length
-  const roundAsk = (round: number) => round > 0 ? (roundStarts[round - 1 - roundOffset]?.text || '').split(/\r?\n/)[0].trim() : ''
-  // 一版文件属于哪一轮：归档时记了就用记的；旧记录按归档时间落在哪一轮算，时间对不上才跟它的清单项走。
-  const roundAt = (time: string) => {
-    const at = Date.parse(time)
-    if (!Number.isFinite(at)) return undefined
-    if (task.round_starts) return task.round_starts.reduce((found, start, i) => at >= Date.parse(start) ? i + 1 : found, 0)
-    // 后端没给各轮的时间（旧版后端）：按已载入的消息从后往前对。
-    const found = roundStarts.reduce((last, event, i) => at >= Date.parse(event.time) ? i : last, -1)
-    if (!roundTotal) return undefined
-    return found >= 0 ? Math.max(0, roundOffset + found + 1) : roundOffset <= 0 ? 0 : undefined
-  }
+  const roundAt = (time: string) => { const at = Date.parse(time); return Number.isFinite(at) ? roundStarts.reduce((found, start, i) => at >= Date.parse(start) ? Math.max(0, roundOffset + i + 1) : found, 0) : 0 }
   const artifacts = new Map((task.artifacts || []).map(artifact => [artifact.id, artifact]))
-  // 一个文件产出能打开的各版，带上各自的轮次；最近一轮之后归档的也算在当前这一轮。
-  const fileVersions = (output: TaskOutput) => {
+  const ownerOf = (node?: string) => cards.find(item => item.items.some(m => m.id === node))?.key
+  // 一版文件属于哪件事：它挂的那一项就在那一轮有进展，跟那一项走；否则看那一轮在做哪件。
+  const versionOwner = (output: TaskOutput, round: number) => output.node_id && ownerOf(output.node_id) && [addedIn(output.node_id), activeIn(output.node_id)].includes(round) ? ownerOf(output.node_id)! : eventOfRound(cards, round, addedIn, activeIn)
+  // 某件事的结果：文件算在最后改它的那件事里，带上在这件事里改过的各版；链接和预览跟它的清单项走，认不出的放在当前这件。
+  const outputsOf = (key?: string): TaskOutput[] => outputs.flatMap(output => {
+    if (output.type !== 'file') return (ownerOf(output.node_id) ?? latestKey) === key ? [output] : []
     const own = output.artifact_id ? artifacts.get(output.artifact_id) : undefined
-    const list = output.versions?.length ? output.versions : own ? [{ artifact_id: own.id, size: own.size, created_at: own.created_at, round: own.round }] : []
-    return list.filter(version => artifacts.has(version.artifact_id)).map((version, i) => ({ version, number: i + 1, round: Math.min(latest, (version.round ? version.round + roundShift : undefined) ?? roundAt(version.created_at) ?? planRound.get(output.node_id || '') ?? 0) }))
-  }
-  // 卡片：以前各批清单 + 当前这一张（最后一张）。
-  const cards = [...pastGraphs.map(item => ({ ...item, current: false })), { round: latest, graph, current: true }]
-  // 某一轮落在哪张卡片：不晚于它的最后一张（没加清单项的轮次并进前一张）；比第一张还早的归第一张。
-  const cardRound = (round: number) => cards.reduce((found, item) => item.round <= round ? item.round : found, cards[0].round)
-  // 一张卡片之后、下一张之前，用户又发了几条没加清单项的消息。
-  const followUps = (i: number) => cards[i].round > 0 ? Math.max(0, (i < cards.length - 1 ? cards[i + 1].round : (roundTotal || latest) + 1) - cards[i].round - 1) : 0
-  const index = Math.max(0, Math.min(page ?? cards.length - 1, cards.length - 1))
-  // 新一轮开始（卡片变多）时回到最新那一张。
-  const cardCount = useRef(cards.length)
-  useEffect(() => { if (cards.length !== cardCount.current) { cardCount.current = cards.length; setPage(undefined) } }, [cards.length])
-  const shownCard = cards[index]
-  // 某一张卡片交付的结果：文件是这一批（连同后续修改）归档的版本，这期间改过不止一版才带版本列表（可预览、删除）；
-  // 链接和预览跟它的清单项走。当前这一张只列这一批的：这一批里归档过的文件（列最新版）和图里这些项的产出；
-  // 以前各批交付、这一批没再动过的结果只在它们那一张里。认不出属于哪一项的链接放在当前这一张。
-  const shownIDs = new Set(shown.map(m => m.id))
-  const outputsOf = (round: number, current: boolean): TaskOutput[] => outputs.flatMap(output => {
-    const node = output.node_id || '', itemRound = planRound.get(node)
-    const ownsItem = current ? shownIDs.has(node) : itemRound !== undefined && cardRound(itemRound) === round
-    if (output.type !== 'file') return ownsItem || (current && itemRound === undefined) ? [output] : []
-    const all = fileVersions(output), mine = all.filter(item => cardRound(item.round) === round), last = mine.at(-1)
-    const versions = mine.length > 1 ? mine.map(item => item.version) : undefined
-    if (current) return mine.length || ownsItem || !all.length ? [{ ...output, versions }] : []
-    if (!last) return []
-    return [{ ...output, artifact_id: last.version.artifact_id, size: last.version.size, versions, reason: all.length > 1 ? text(`第 ${last.number} 版`, `Version ${last.number}`) : output.reason }]
+    const list = (output.versions?.length ? output.versions : own ? [{ artifact_id: own.id, size: own.size, created_at: own.created_at, round: own.round }] : []).filter(version => artifacts.has(version.artifact_id))
+    const owners = list.map(version => versionOwner(output, version.round ? version.round + roundShift : roundAt(version.created_at)))
+    if ((owners.at(-1) ?? ownerOf(output.node_id) ?? latestKey) !== key) return []
+    const mine = list.filter((_, i) => owners[i] === key)
+    return [{ ...output, versions: mine.length > 1 ? mine : undefined }]
   })
-  const cardOutputs = outputsOf(shownCard.round, shownCard.current)
-  // 看结果时翻到哪一张都还是看结果：那一张没有新交付的就写明没有，不换成流程图。
+  const cardOutputs = outputsOf(shownCard?.key)
+  // 看结果时切到哪件都还是看结果：那件没有就写明没有，不换成流程图。
   const showingResults = view === 'results' && (cardOutputs.length > 0 || cards.length > 1)
-  // 翻到另一张卡片，在看图就还是看图，在看结果就还是看结果。
+  // step -1 = 上一件（更早），1 = 下一件。在看图就还是看图，在看结果就还是看结果。
   const flip = (step: number) => {
-    const next = Math.max(0, Math.min(index + step, cards.length - 1))
-    if (next === index) return
-    setDir(step); setPage(next === cards.length - 1 ? undefined : next); setTip(undefined); resultsClicked.current = false
-    // 没钉开时翻轮次不展开详情（路过岛时被悬停展开的也收起）；已经点开着的照常换内容。
+    const next = cards[index + step]
+    if (!next) return
+    setDir(step); setPage(index + step === cards.length - 1 ? undefined : next.key); setTip(undefined); resultsClicked.current = false
+    // 没钉开时切换不展开详情（路过岛时被悬停展开的也收起）；已经点开着的照常换内容。
     if (!pinned) setHovered(false)
   }
-  // 卡片按先后编号（不是消息的序号）；没有轮次记录的旧清单叫「更早」。
-  const cardName = shownCard.current && cards.length > 1 ? text('本轮', 'This round') : shownCard.round ? text(`第 ${index + 1 - (cards[0].round ? 0 : 1)} 轮`, `Round ${index + 1 - (cards[0].round ? 0 : 1)}`) : text('更早', 'Earlier')
-  const later = followUps(index)
-  const laterText = later ? text(`含 ${later} 条后续消息`, `+${later} follow-ups`) : ''
-  const caption = tip ?? (shownCard.current ? liveCaption : [text(`${cardName} · ${shownCard.graph.placed.size} 项都做完了`, `${cardName} · all ${shownCard.graph.placed.size} items finished`), roundAsk(shownCard.round) ? `「${shorten(roundAsk(shownCard.round), 40)}」` : ''].filter(Boolean).join(' · '))
-  const openResults = () => { if (cardOutputs.length || cards.length > 1) { setView('results'); setPinned(true) } }
+  const headTitle = viewingPast ? shownCard.name : title
+  const headMeta = (shownCard && tip) || (viewingPast ? shownCard.note : meta)
+  const headTone = viewingPast ? toneOf(shownCard) : tone
+  // 还在做就不点亮：接着聊的时候「结果」先熄灭，这次做完再亮。
+  const lit = !!shownCard && shownCard.items.every(itemFinished) && (viewingPast || !busyNow)
+  const emptyCaption = todos.length ? text('清单还没写出来，这是 Agent 自己列的步骤', 'No list yet; these are the agent’s own steps') : text('清单还没写出来，过程在下面', 'No list yet; the work is below')
+  const canShowResults = cardOutputs.length > 0 || cards.length > 1
+  const openResults = () => { if (canShowResults) { setView('results'); setPinned(true) } }
   const toggle = () => { if (pinned) collapse(); else setPinned(true) }
-  // 停在「结果」上换成交付物；只有停到标题那一段才换回进度图。掠过岛的空白边和右侧用时不切换，
+  // 停在「结果」上换成交付物；只有停到标题那一段才换回进度图。掠过岛的空白边不切换，
   // 否则从「结果」往下移到清单时会途经岛的下边沿，清单还没够到就被换掉。
   const hoverHead = (target: EventTarget) => {
     const node = target as Element
-    if ((cardOutputs.length || cards.length > 1) && resultsButton.current?.contains(node)) setView('results')
+    if (canShowResults && resultsButton.current?.contains(node)) setView('results')
     else if (view === 'results' && node.closest?.('.progress-graph-dot, .progress-graph-title, .progress-graph-meta')) setView('graph')
   }
-  // 画一张图。lit：这张图的「结果」是否点亮（以前各轮都做完了，一律点亮）；round：以前某一轮的图，它的「结果」点开是那一轮交付的。
-  const drawGraph = (g: ReturnType<typeof layout>, lit: boolean, round?: number) => {
+  // 节点右上角：还没开始的可以关掉，关掉的可以恢复；在等用户的在图下面写着缺什么，从那里关。派给成员的、待确认的清单不在这里关。
+  const corner = (node: Placed) => {
+    if (!changeItem || node.m.delegation || task.plan_state === 'proposed') return null
+    const restore = node.state === 'dropped' && !!node.m.dismissed
+    if (!restore && node.state !== 'queued') return null
+    const label = restore ? text(`恢复「${nodeName(node.m)}」`, `Restore “${nodeName(node.m)}”`) : text(`不做「${nodeName(node.m)}」了`, `Drop “${nodeName(node.m)}”`)
+    const run = () => { setTip(undefined); changeItem(node.m.id, restore ? 'restore_item' : 'dismiss_item') }
+    return <g className="corner" transform={`translate(${R + 1} ${-R + 1})`} role="button" tabIndex={0} aria-label={label} onMouseEnter={() => setTip(label)} onMouseLeave={() => setTip(describe(node))} onClick={event => { event.stopPropagation(); run() }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); run() } }}>
+      <circle className="corner-hit" r={11} />
+      <circle className="corner-face" r={7} />
+      <path className="corner-mark" d={restore ? 'M-2.6 -1.5 A3 3 0 1 1 -3 0.6 M-2.8 -3.6 V-1.3 H-0.5' : 'M-2.3 -2.3 L2.3 2.3 M2.3 -2.3 L-2.3 2.3'} />
+    </g>
+  }
+  // 画一张图：lit 是它的「结果」点亮没有。
+  const drawGraph = (g: ReturnType<typeof layout>) => {
     const items = [...g.placed.values()], finished = items.filter(node => node.state === 'done' || node.state === 'dropped').length
-    const delivered = round === undefined ? outputs.length : outputsOf(round, false).length
-    const tipOfResult = round === undefined ? resultTip : delivered ? text(`结果 · 这一轮交付了 ${delivered} 个`, `Results · ${delivered} delivered this round`) : text('结果 · 这一轮没有登记交付物', 'Results · nothing registered this round')
-    const showResults = round === undefined ? openResults : delivered ? () => { setView('results'); setPinned(true) } : undefined
+    const delivered = cardOutputs.length, showResults = delivered ? openResults : undefined
+    const tipOfResult = !lit ? text('结果 · 全部做完后点亮', 'Results · lights up when everything is done') : delivered ? text(`结果 · ${delivered} 个文件`, `Results · ${delivered}`) : text('做好了 · 这件事没有文件', 'Done · no files')
     return <svg viewBox={`0 0 ${g.width} ${g.height}`} style={{ '--graph-w': g.width } as CSSProperties} preserveAspectRatio="xMidYMid meet" role="img" aria-label={text(`${finished} / ${items.length} 项完成`, `${finished} of ${items.length} done`)} onMouseLeave={() => setTip(undefined)}>
       {g.edges.map(edge)}
       {items.map(node => {
@@ -464,6 +463,7 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
           <text className="lbl" y={RING + 16} textAnchor="middle">{shorten(nodeName(node.m), LABEL_MAX)}</text>
           {member && <text className="role" y={RING + 30} textAnchor="middle">{memberLine(node.m)}</text>}
           <circle className="hit" r={RING + 6} />
+          {corner(node)}
         </g>
       })}
       <g className={`pnode is-result${lit ? ' is-done' : ''}${delivered ? ' is-clickable' : ''}`} transform={`translate(${g.resultX} ${g.mid})`} onMouseEnter={() => setTip(tipOfResult)} onMouseLeave={() => setTip(undefined)} onClick={showResults}>
@@ -474,40 +474,27 @@ export function TaskProgressGraph({ task, active, zh, openTask }: { task: Task; 
       </g>
     </svg>
   }
-  // 当前这一轮：有清单项画图；还没有清单项但 Agent 列了待办就列待办。
-  const currentRound = todoList
-    ? <ol className="progress-graph-todos" aria-label={text('Agent 列的步骤', 'Agent’s steps')}>{todos.map((todo, index) => <li key={index} className={`is-${todo.status}`}>{todo.text}</li>)}</ol>
-    : drawGraph(graph, resultDone)
-  // 岛上显示的是选中的那一轮：以前的轮次都做完了，标题写第几轮，说明写那一轮用户说了什么。
-  const viewingPast = !shownCard.current
-  const pastCount = shownCard.graph.placed.size
-  const headTitle = viewingPast ? text(`${cardName} · 做好了`, `${cardName} · done`) : title
-  const headMeta = viewingPast ? [shorten(roundAsk(shownCard.round), 28), laterText].filter(Boolean).join(' · ') : meta
-  const headCount = viewingPast ? (pastCount ? `${pastCount}/${pastCount}` : '') : nodes.length ? `${cards.length > 1 ? text('本轮 ', 'This round ') : ''}${done}/${nodes.length}` : ''
-  const headTone = viewingPast ? 'done' : tone
-  const headResultsDone = viewingPast || resultDone
-  const showResultsPill = outputs.length > 0 || cards.length > 1
-  return <section ref={card} className={`progress-graph is-${headTone}${open ? ' is-open' : ''}`} aria-label={text('任务进度', 'Task progress')} onMouseEnter={event => enter(event.target)} onMouseMove={event => { if (!hovered) enter(event.target) }} onMouseLeave={leave}>
+  // 图下面写明在等用户什么，不想做就关掉。派给成员的、待确认的清单不在这里关。
+  const needs = shownCard ? [...shownCard.graph.placed.values()].filter(node => node.state === 'wait' && !node.m.delegation) : []
+  const body = !shownCard ? (todoList ? <ol className="progress-graph-todos" aria-label={text('Agent 列的步骤', 'Agent’s steps')}>{todos.map((todo, i) => <li key={i} className={`is-${todo.status}`}>{todo.text}</li>)}</ol> : null) : drawGraph(shownCard.graph)
+  return <section ref={card} className={`progress-graph is-${headTone}${open ? ' is-open' : ''}${cards.length > 1 ? ' is-many' : ''}`} aria-label={text('任务进度', 'Task progress')} onMouseEnter={event => enter(event.target)} onMouseMove={event => { if (!hovered) enter(event.target) }} onMouseLeave={leave}>
     <div className="progress-graph-head" role="button" tabIndex={0} aria-expanded={open} onMouseOver={event => hoverHead(event.target)} onClick={event => { toggle(); if (event.detail > 0) event.currentTarget.blur() }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle() } }}>
       <span className="progress-graph-dot" aria-hidden="true" />
       <span className="progress-graph-title" role="status">{headTitle}</span>
-      {headMeta && <span className={`progress-graph-meta${stale && !viewingPast ? ' is-stale' : ''}`}>{headMeta}</span>}
-      <span className="progress-graph-right">
-        {headCount && <span>{headCount}</span>}
-        {showResultsPill && <button ref={resultsButton} type="button" className={`progress-graph-results${headResultsDone ? ' is-done' : ''}${cardOutputs.length ? '' : ' is-empty'}`} aria-expanded={open && showingResults} aria-label={text(`${cardName}的结果 · ${cardOutputs.length} 个`, `${cardName} results · ${cardOutputs.length}`)} onClick={event => { event.stopPropagation(); if (pinned && showingResults && resultsClicked.current) collapse(); else { openResults(); resultsClicked.current = true } }}>{text('结果', 'Results')}<span className="count">{cardOutputs.length}</span></button>}
-        {cards.length > 1 && <span className="progress-graph-switch" role="group" aria-label={text(`切换轮次，现在是第 ${index + 1} 张，共 ${cards.length} 张`, `Switch rounds, ${index + 1} of ${cards.length}`)} onClick={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() }}>
-          <button type="button" disabled={index === 0} onClick={() => flip(-1)} aria-label={text('上一轮', 'Previous round')} title={text('上一轮', 'Previous round')}><ChevronUp size={14} aria-hidden="true" /></button>
-          <span className="progress-graph-switch-count" aria-live="polite">{index + 1}/{cards.length}</span>
-          <button type="button" disabled={index === cards.length - 1} onClick={() => flip(1)} aria-label={text('下一轮', 'Next round')} title={text('下一轮', 'Next round')}><ChevronDown size={14} aria-hidden="true" /></button>
+      {headMeta && <span className={`progress-graph-meta${stale && !viewingPast && !tip ? ' is-stale' : ''}`}>{headMeta}</span>}
+      {(outputs.length > 0 || cards.length > 1) && <span className="progress-graph-right">
+        <button ref={resultsButton} type="button" className={`progress-graph-results${lit ? ' is-done' : ''}${cardOutputs.length ? '' : ' is-empty'}`} aria-expanded={open && showingResults} aria-label={text(`「${headTitle}」的结果 · ${cardOutputs.length} 个`, `Results of “${headTitle}” · ${cardOutputs.length}`)} onClick={event => { event.stopPropagation(); if (pinned && showingResults && resultsClicked.current) collapse(); else { openResults(); resultsClicked.current = true } }} onKeyDown={event => event.stopPropagation()}>{text('结果', 'Results')}<span className="count">{cardOutputs.length}</span></button>
+        {cards.length > 1 && <span className="progress-graph-switch" role="group" aria-label={text('切换事件', 'Switch events')} onClick={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() }}>
+          <button type="button" data-step="-1" disabled={index === 0} onClick={() => flip(-1)} aria-label={text('上一件事', 'Previous')} title={text('上一件事', 'Previous')}><ChevronUp size={14} aria-hidden="true" /></button>
+          <button type="button" data-step="1" disabled={!viewingPast} onClick={() => flip(1)} aria-label={text('下一件事', 'Next')} title={text('下一件事', 'Next')}><ChevronDown size={14} aria-hidden="true" /></button>
         </span>}
-      </span>
+      </span>}
     </div>
     <div className="progress-graph-body"><div className={showingResults ? 'is-results' : undefined}>
-    {showingResults ? <TaskOutputList key={index} task={task} outputs={cardOutputs} zh={zh} empty={<p className="progress-graph-empty">{text(`${cardName}没有交付结果`, `No results in ${cardName.toLowerCase()}`)}</p>} /> : <>
-    <div key={index} className="progress-graph-card" style={{ '--dir': dir } as CSSProperties}>
-      {shownCard.current ? currentRound : drawGraph(shownCard.graph, true, shownCard.round)}
-    </div>
-    <p className="progress-graph-caption" aria-live="polite">{caption}</p>
+    {showingResults ? <TaskOutputList key={index} task={task} outputs={cardOutputs} zh={zh} empty={<p className="progress-graph-empty">{text('这件事没有文件', 'No files')}</p>} /> : <>
+    <div key={index} className="progress-graph-card" style={{ '--dir': dir } as CSSProperties}>{body}</div>
+    {!shownCard && <p className="progress-graph-caption">{emptyCaption}</p>}
+    {needs.map(node => <div key={node.m.id} className="progress-graph-need"><span><b>{nodeName(node.m)}</b>{nodeResult(node.m.result).needsYou || nodeResult(node.m.result).limits || text('等你', 'Waiting for you')}</span>{changeItem && task.plan_state !== 'proposed' && <button type="button" onClick={() => changeItem(node.m.id, 'dismiss_item')}>{text('不做了', 'Drop it')}</button>}</div>)}
     </>}
     </div></div>
   </section>

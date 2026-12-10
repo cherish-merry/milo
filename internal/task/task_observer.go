@@ -51,6 +51,11 @@ type taskStageObserver struct {
 	todos      []runner.TodoItem
 	todoText   map[string]string
 	todoSeeded bool
+	// 旁路（见 task_sidecar.go）：scanned 是上次扫描交付目录的时间，outputSeen 记着这一轮已经处理过的交付文件，
+	// justCompleted 是刚标成完成、还没补过证据的清单项。
+	scanned       time.Time
+	outputSeen    map[string]bool
+	justCompleted []string
 }
 
 // midRunPublishInterval 是运行中补归档的最小间隔：登记了但文件还没写好的产出，过几秒再试一次。
@@ -78,6 +83,9 @@ func (o *taskStageObserver) adoptDocument(read uint64, data []byte, ok bool) boo
 		for _, item := range o.task.Plan {
 			if item.ID != "" && item.Status == "in_progress" && before[item.ID] != "in_progress" {
 				o.record(AutonomousEvent{Kind: "item_started", NodeID: item.ID})
+			}
+			if item.ID != "" && item.Status == "completed" && before[item.ID] != "completed" {
+				o.justCompleted = append(o.justCompleted, item.ID)
 			}
 		}
 	}
@@ -354,6 +362,10 @@ func (o *taskStageObserver) tick(final bool) {
 		return
 	}
 	documentChanged := o.adoptDocument(read, data, ok)
+	// 旁路补登记的产出和证据也算文档变化，随后一起归档、推给界面。
+	if o.sidecar(final) {
+		documentChanged = true
+	}
 	published := false
 	if final || documentChanged || (time.Since(o.published) >= midRunPublishInterval && unarchivedFileOutputs(o.task)) {
 		published = o.rt.Store.publishTaskOutputs(o.task, o.workspace)

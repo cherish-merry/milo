@@ -11,7 +11,7 @@ type Order = { id: string; plan: string; plan_name: string; days: number; amount
 export type Plan = { id: string; name: string; price: string; days: number; once?: boolean }
 // 额度：5 小时窗口和每周窗口已用的百分比（不含金额），reset 是窗口清零的时间，窗口还没开始时为空。
 type QuotaWindow = { limited: boolean; percent: number; reset?: string }
-export type Quota = { limited: boolean; five_hour: QuotaWindow; weekly: QuotaWindow }
+export type Quota = { limited: boolean; five_hour: QuotaWindow; weekly: QuotaWindow; total?: QuotaWindow }
 export type Billing = { enabled: boolean; exempt?: boolean; active: boolean; plan?: string; expires?: string; currency: string; checkout: boolean; plans: Plan[]; entries: Entry[]; orders: Order[]; quota?: Quota; renewal?: 'active' | 'canceling' | 'past_due'; manage_url?: string }
 type BillingView = { configured: boolean; billing?: Billing }
 
@@ -105,9 +105,9 @@ export function BillingPanel({ zh }: { zh: boolean }) {
     </div>
   }
 
-  const quotaRow = (label: string, w: QuotaWindow) => {
+  const quotaRow = (label: string, w: QuotaWindow, note?: string) => {
     const percent = Math.max(0, Math.min(100, w.percent))
-    const reset = !w.limited ? (zh ? '不限' : 'Unlimited') : w.reset ? (zh ? `${time.format(new Date(w.reset))} 重置` : `Resets ${time.format(new Date(w.reset))}`) : (zh ? '下一次使用时开始计时' : 'Starts with your next request')
+    const reset = note || (!w.limited ? (zh ? '不限' : 'Unlimited') : w.reset ? (zh ? `${time.format(new Date(w.reset))} 重置` : `Resets ${time.format(new Date(w.reset))}`) : (zh ? '下一次使用时开始计时' : 'Starts with your next request'))
     return <div className={`quota-row${w.limited && percent >= 100 ? ' quota-full' : ''}`}>
       <div className="quota-label"><span>{label}</span><b>{w.limited ? (zh ? `已用 ${percent}%` : `${percent}% used`) : '—'}</b></div>
       {w.limited && <div className="quota-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><i style={{ transform: `scaleX(${percent / 100})` }}/></div>}
@@ -117,6 +117,7 @@ export function BillingPanel({ zh }: { zh: boolean }) {
   const quotaCard = quota?.limited && <div className="billing-card quota-card">
     {quotaRow(zh ? '5 小时额度' : '5-hour limit', quota.five_hour)}
     {quotaRow(zh ? '每周额度' : 'Weekly limit', quota.weekly)}
+    {quota.total?.limited && quotaRow(zh ? '总额度' : 'Total limit', quota.total, zh ? '用完后不再恢复' : 'Does not reset')}
     <p className="billing-note">{zh ? '额度从窗口里的第一次使用开始计时，到点自动恢复；用完后要等重置才能开始新的对话。' : 'Each window starts with your first request and resets automatically. When a limit is reached, new conversations wait until it resets.'}</p>
   </div>
 

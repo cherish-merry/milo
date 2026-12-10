@@ -18,19 +18,34 @@ type ProgressHandler func(ctx context.Context, arguments json.RawMessage) (strin
 
 var updateProgressToolDefinition = map[string]any{
 	"name": UpdateProgressToolName,
-	"description": "Update one checklist item in the task's progress view right away. Call it the moment you start an item (status in_progress), " +
-		"each time you finish a sub-step (steps_done/steps_total), and the moment an item passes its acceptance (status completed, with delivered). " +
-		"One call is enough: no need to read task.json first. Do not save status changes for the end of the turn. " +
-		"Adding or rewriting items, outputs or evidence still goes through task.json.",
+	"description": "Create or update one checklist item in the task's progress view right away; Milo merges it into task.json, so never read or edit task.json for this. " +
+		"To create an item, call with a new id plus name, acceptance and event (one call per item, at the start, alongside your first commands). " +
+		"When the user asks to rework something already done, set that existing item back to in_progress instead of creating another. Call again the moment you start an item (status in_progress) and the moment it is done (status completed, with delivered; add checked if you tested it). " +
+		"Sub-steps come from your own todo list, files you put in the deliverables folder are registered as outputs, and the commands and screenshots of any check you ran are attached as evidence, all automatically. " +
+		"Do not save status changes for the end of the turn.",
 	"inputSchema": map[string]any{
-		"type":     "object",
-		"required": []string{"id"},
+		"type": "object",
 		"properties": map[string]any{
-			"id":          map[string]any{"type": "string", "description": "The plan item id in task.json."},
+			"id":         map[string]any{"type": "string", "description": "The plan item id: a short stable slug. A new id together with name creates the item."},
+			"name":       map[string]any{"type": "string", "description": "What the user gets, starting with a verb, 4-12 characters. Required when creating."},
+			"outcome":    map[string]any{"type": "string", "description": "One sentence describing the result the user will have."},
+			"acceptance": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "1-3 checks the user could try themselves."},
+			"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Ids of items this one waits for."},
+			"origin":     map[string]any{"type": "string", "enum": []string{"user", "agent"}, "description": "agent when the user did not ask for this item."},
+			"event":      map[string]any{"type": "string", "description": "The thing the user is after that this item belongs to, named as the user would say it, 4-14 characters. Give it when creating. Follow-ups, corrections, fixes of what it broke, repackaging and \"continue\" belong to the same event: reuse its exact name. Use a new name only when the user's goal changes."},
+			"event_note": map[string]any{"type": "string", "description": "One plain sentence, at most 24 characters, on where that event stands now for the user. Send it when completing an item; it replaces the previous one."},
+			"events": map[string]any{"type": "array", "description": "Only to sort existing items that have no event yet, or to fix a wrong grouping; id can be omitted. Oldest first.", "items": map[string]any{"type": "object", "required": []string{"name", "items"}, "properties": map[string]any{
+				"name":  map[string]any{"type": "string"},
+				"note":  map[string]any{"type": "string", "description": "Where it stands now, one sentence, at most 24 characters."},
+				"items": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Item ids."},
+			}}},
 			"status":      map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "completed", "blocked", "not_applicable"}},
-			"steps_done":  map[string]any{"type": "integer", "minimum": 0, "description": "Sub-steps finished so far."},
-			"steps_total": map[string]any{"type": "integer", "minimum": 1, "description": "Total sub-steps of this item."},
+			"steps_done":  map[string]any{"type": "integer", "minimum": 0, "description": "Only when you keep no todo list: sub-steps finished so far."},
+			"steps_total": map[string]any{"type": "integer", "minimum": 1, "description": "Only when you keep no todo list: total sub-steps."},
 			"delivered":   map[string]any{"type": "string", "description": "1-2 sentences of what the user got; write it when completing."},
+			"checked":     map[string]any{"type": "string", "description": "One sentence: what you tried and how it went, if you tested it."},
+			"limits":      map[string]any{"type": "string", "description": "What does not work or was not verified, if anything."},
+			"decided":     map[string]any{"type": "string", "description": "A choice you made for the user, plus the cost if it is wrong."},
 		},
 	},
 	"annotations": map[string]any{"title": "Update progress", "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},

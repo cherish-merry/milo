@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 // 卡片挂上时登记一个作答位，卸下时撤掉；同时有几张时用最后点过的那张，没点过就用最早的那张。
 
 // ready：不打字也能提交（已经选了选项），输入框的发送键这时可以直接按。
-export type AnswerSlot = { id: string; label: string; ready: boolean; answer: (text: string) => unknown }
+export type AnswerSlot = { id: string; label: string; ready: boolean; answer: (text: string) => unknown; token?: symbol }
 type Registry = {
   register: (id: string, label: string, ready: boolean, answer: { current: (text: string) => unknown }) => () => void
   relabel: (id: string, label: string, ready: boolean) => void
@@ -22,9 +22,12 @@ export function useAnswerSlots() {
   const [dismissed, setDismissed] = useState<string[]>([])
   const registry = useMemo<Registry>(() => ({
     register: (id, label, ready, answer) => {
-      const slot: AnswerSlot = { id, label, ready, answer: text => answer.current(text) }
+      // 换题时 relabel 会换成新对象，收起时不能按对象身份删（会删不掉，输入框一直挂着上一张卡的「回答」）；
+      // 用每次登记各自的记号删，同 id 后来重新登记的不受影响。
+      const token = Symbol(id)
+      const slot: AnswerSlot = { id, label, ready, answer: text => answer.current(text), token }
       setSlots(list => [...list.filter(item => item.id !== id), slot])
-      return () => setSlots(list => list.filter(item => item !== slot))
+      return () => setSlots(list => list.filter(item => item.token !== token))
     },
     relabel: (id, label, ready) => setSlots(list => list.map(item => item.id === id && (item.label !== label || item.ready !== ready) ? { ...item, label, ready } : item)),
     activate: id => { setPreferred(id); setDismissed(list => list.filter(item => item !== id)) },

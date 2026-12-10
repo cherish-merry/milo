@@ -44,6 +44,7 @@ func (s *Service) registerTeam(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/groups", s.createGroup)
 	mux.HandleFunc("PATCH /api/groups/{id}", s.updateGroup)
 	mux.HandleFunc("DELETE /api/groups/{id}", s.deleteGroup)
+	mux.HandleFunc("POST /api/groups/{id}/tasks", s.openGroupTaskDirect)
 	mux.HandleFunc("POST /api/tasks/{id}/relay", s.relayGroupMessage)
 }
 
@@ -96,7 +97,7 @@ func (s *Service) listRoles(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			status := t.Status
-			if s.questionState().attention(t.ID) > 0 || s.permissions != nil && len(s.permissions.list(t.ID)) > 0 {
+			if s.userQuestions(&t) > 0 || s.permissions != nil && len(s.permissions.list(t.ID)) > 0 {
 				status = "waiting_user"
 			}
 			working[t.Parent.Role] = append(working[t.Parent.Role], roleWorking{TaskID: t.ID, ParentID: t.Parent.TaskID, Name: t.Goal, Status: status})
@@ -501,7 +502,7 @@ func (s *Service) teamBlock(t *task.Task, taskDir string) (string, string, strin
 		}
 		// 交付目录给的是完整路径，免得按 ~/.milo 去拼（实机 deepseek 拼错后撞沙盒要授权）。
 		workspace := "（你自己的 task.json 在 `" + taskDir + "` 下；`~/.milo/tasks/` 里其他文件是 Milo 自己的记录，不要读写）"
-		text := prompt.Text(prompts, "member_rules", "group", groupName, "role", roleName, "job", job, "parent", parentName, "node", nodeName, "deliverables", deliverables, "workspace", workspace)
+		text := prompt.Text(prompts, "member_rules", "group", groupName, "role", roleName, "job", job, "parent", parentName, "node", nodeName, "deliverables", deliverables, "workspace", workspace, "skills", s.memberSkillsNote(t))
 		text += s.groupFolderNote(t)
 		return "team", shortHash(text), text, true
 	}
@@ -621,7 +622,7 @@ func (s *Service) editDelegations(taskID string, edit func(items map[string]task
 // childState 从子任务的状态推算派活状态。
 func (s *Service) childState(child *task.Task, record task.TaskDelegation) string {
 	if s.taskActive(child.ID) {
-		if s.questionState().attention(child.ID) > 0 || s.permissions != nil && len(s.permissions.list(child.ID)) > 0 {
+		if s.userQuestions(child) > 0 || s.permissions != nil && len(s.permissions.list(child.ID)) > 0 {
 			return "waiting_user"
 		}
 		if child.Status == "queued" {
@@ -688,7 +689,7 @@ func (s *Service) projectDelegations(t task.Task) task.Task {
 			continue
 		}
 		if record.TaskID != "" {
-			if child, _, err := s.Store.LoadTaskFrom(record.TaskID, 1<<30); err == nil {
+			if child, _, err := s.Store.LoadTaskFrom(record.TaskID, 1<<30); err == nil && (child.Parent == nil || child.Parent.NodeID == plan[i].ID) {
 				record.State = s.childState(child, record)
 				record.Steps = planSteps(child.Plan)
 			}
@@ -831,6 +832,11 @@ func (s *Service) startDelegation(parent *task.Task, g *team.Group, node task.Mi
 	if _, err = s.taskProviders(context.Background()).Resolve(runtimeID); err != nil {
 		return fail("它的运行时现在用不了（" + task.LocalizeError(err, "zh-CN").Error() + "）")
 	}
+	// 同一个成员在这件任务里已经交回过一件、现在空着：新活接着交给它原来那段对话（用户 12-10：
+	// 同一个「开发」每接一件就新开对话，看着像新加的角色，也记不得上一件做过什么）。同时在做的不复用，各开各的。
+	if s.reuseMemberSession(parent, g, node, role, runtimeID, brief, request.Inputs) {
+		return true
+	}
 	child, err := s.Store.CreateTaskSharingWorkspace(nodeTitle(node), runtimeID, s.sharedWorkspace(parent))
 	if err != nil {
 		return fail(err.Error())
@@ -876,6 +882,70 @@ func (s *Service) startDelegation(parent *task.Task, g *team.Group, node task.Mi
 	return true
 }
 
+// reuseMemberSession 把新的一项交给这个成员在同一件任务里已经交回、现在空着的子任务，接着那段对话做。
+// 子任务改挂到新的一项上（成员交代、验收都按新项走）；旧的那项记录不动，界面上仍是「做完了」。
+// 找不到可复用的（没做过、还在做、运行时换了）返回 false，由调用方照常新开。
+func (s *Service) reuseMemberSession(parent *task.Task, g *team.Group, node task.MilestoneUpdate, role *team.Role, runtimeID, brief string, inputs []string) bool {
+	finished := map[string]bool{}
+	for _, item := range parent.Plan {
+		finished[item.ID] = task.NodeFinished(item.Status)
+	}
+	var reuse *task.Task
+	var reuseAt time.Time
+	for nodeID, record := range s.readDelegations(parent.ID) {
+		if nodeID == node.ID || record.Role != role.ID || record.TaskID == "" || record.State != "finished" || !finished[nodeID] || s.taskActive(record.TaskID) {
+			continue
+		}
+		child, err := s.Store.LoadTask(record.TaskID)
+		// 子任务已经改挂到别的项上（被复用过）时，以它现在挂的那一项为准，别抢。
+		if err != nil || child.Parent == nil || child.Parent.NodeID != nodeID || child.EffectiveRuntime() != runtimeID {
+			continue
+		}
+		// 同一个角色有几段空着的对话时，接最近交回的那段（它记得的最新）。
+		at := time.Time{}
+		if record.FinishedAt != nil {
+			at = *record.FinishedAt
+		}
+		if reuse == nil || at.After(reuseAt) {
+			reuse, reuseAt = child, at
+		}
+	}
+	if reuse == nil {
+		return false
+	}
+	unlock, err := storage.LockRecord(s.Store.Root, "tasks", reuse.ID, true)
+	if err != nil {
+		return false
+	}
+	child, err := s.Store.LoadTask(reuse.ID)
+	if err != nil {
+		unlock()
+		return false
+	}
+	child.Parent.NodeID = node.ID
+	child.Name = nodeTitle(node)
+	err = s.Store.SaveTask(child)
+	unlock()
+	if err != nil {
+		return false
+	}
+	now := s.Now().UTC()
+	_ = s.editDelegations(parent.ID, func(items map[string]task.TaskDelegation) bool {
+		items[node.ID] = task.TaskDelegation{TaskID: child.ID, Role: role.ID, Name: role.Name, Glyph: role.Avatar.Glyph, Color: role.Avatar.Color,
+			Runtime: runtimeID, Model: role.Binding.Model, Brief: brief, StartedAt: now, State: "starting"}
+		return true
+	})
+	message := "上一件已经交回了，群主又交给你一件新的：\n\n" + brief
+	if len(inputs) > 0 {
+		message += "\n\n要用到的文件（相对工作目录）：\n- " + strings.Join(inputs, "\n- ")
+	}
+	go s.deliverTeamMessage(child.ID, message, &task.EventOrigin{Kind: "owner", ID: parent.ID, Title: taskTitle(parent)})
+	go s.noteTopic(g.ID, task.AutonomousEvent{Kind: "group_note", Text: "接了「" + nodeTitle(node) + "」", Origin: &task.EventOrigin{Kind: "member", ID: role.ID, Title: role.Name, Topic: parent.ID}})
+	s.noteCoordination(parent.ID, "delegate", role.ID, role.Name, child.ID, "「"+nodeTitle(node)+"」\n"+brief)
+	s.publishTask(parent.ID)
+	return true
+}
+
 // sharedWorkspace 是群下任务和成员子任务要用的目录：和来源任务同一个工作目录；
 // 来源没选目录时就是它自己的默认目录（Milo 管理的，不登记到工作空间列表）。
 func (s *Service) sharedWorkspace(source *task.Task) *task.TaskWorkspace {
@@ -905,7 +975,7 @@ func (s *Service) waitingMembers(taskID string) []string {
 		if record.TaskID == "" || record.State == "finished" && record.Reported {
 			continue
 		}
-		waiting := s.questionState().attention(record.TaskID) > 0 || s.permissions != nil && len(s.permissions.list(record.TaskID)) > 0
+		waiting := s.questionState().attention(record.TaskID) > 0 && !s.ownerHolds(record.TaskID, taskID) || s.permissions != nil && len(s.permissions.list(record.TaskID)) > 0
 		if !waiting && !s.taskActive(record.TaskID) {
 			if child, _, err := s.Store.LoadTaskFrom(record.TaskID, 1<<30); err == nil {
 				waiting = child.PlanState() == task.PlanBlocked
@@ -1218,11 +1288,12 @@ func childReport(child *task.Task, record task.TaskDelegation) string {
 			if len(parts) > 0 {
 				line += "。" + strings.Join(parts, "；")
 			}
-			if evidence := nodeEvidenceCount(node.Result); evidence > 0 {
-				line += fmt.Sprintf("（证据 %d 条）", evidence)
-			}
 		}
 		b.WriteString("- " + line + "\n")
+		// 证据摊开给群主：它验收先看这些，对得上就不用自己再跑一遍。
+		for _, evidence := range nodeEvidenceLines(node.Result) {
+			b.WriteString("  " + evidence + "\n")
+		}
 	}
 	b.WriteString(childSideNotes(child))
 	if record.State == "failed" || record.State == "stopped" {
@@ -1316,17 +1387,6 @@ func (s *Service) adoptMemberOutputs(parent *task.Task, nodeID string, record ta
 	return true
 }
 
-// nodeEvidenceCount 数一项结果里有几条证据（截图、命令、文件），交代里只写个数，不摊开。
-func nodeEvidenceCount(raw json.RawMessage) int {
-	var holder struct {
-		Evidence []json.RawMessage `json:"evidence"`
-	}
-	if json.Unmarshal(raw, &holder) != nil {
-		return 0
-	}
-	return len(holder.Evidence)
-}
-
 // noteCoordination 在父任务的对话里记一笔群主怎么指挥成员（派了、说了、验收了），kind 是 delegate / message / review，
 // Topic 带成员子任务的 id 方便点进去看过程。不是给模型的消息（kind 不是 user），只给用户看（用户 11-21：B“G 指导不同角色的过程”看不懂）。
 func (s *Service) noteCoordination(parentID, kind, roleID, roleName, childID, text string) {
@@ -1335,21 +1395,22 @@ func (s *Service) noteCoordination(parentID, kind, roleID, roleName, childID, te
 }
 
 // deliverTeamMessage 把 Milo 转达的事实送给一个任务的 Agent：正在跑就插话，插不进就排队，没在跑就开一轮。
-func (s *Service) deliverTeamMessage(id, text string, origin *task.EventOrigin) {
+func (s *Service) deliverTeamMessage(id, text string, origin *task.EventOrigin) bool {
 	event := task.AutonomousEvent{Kind: "user", Text: text, Origin: origin}
 	for attempt := 0; attempt < 20; attempt++ {
 		if s.taskActive(id) {
 			if s.steerTask(id, event, nil) == nil || s.queueTaskMessage(id, text, nil, nil, origin) {
-				return
+				return true
 			}
 		} else {
 			err := s.startTaskRun(automationRequest(id, ""), id, &event, nil)
 			if err == nil || !errors.Is(err, storage.ErrBusy) {
-				return
+				return err == nil
 			}
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	return false
 }
 
 // ---- 群聊只商量：盯着群主别在群里干活 ----

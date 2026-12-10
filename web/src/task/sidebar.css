@@ -104,6 +104,7 @@
 .task-list-dot.is-wait { background: var(--milo-warning); box-shadow: 0 0 0 3px var(--milo-warning-soft); }
 .task-list-dot.is-stop { background: var(--milo-danger); }
 .task-list-dot.is-new { background: var(--milo-accent); animation: milo-pop var(--milo-motion-enter) var(--milo-ease-spring); }
+.task-list-title .team-group-unread { display: inline-block; margin: 0 0 0 var(--milo-space-2); vertical-align: 1px; }
 /* 「…」：悬停、键盘焦点（focus-visible，鼠标点过的不算）、菜单打开时出现，右格同时淡出 */
 .task-list-row .recent-actions { position: static; }
 .task-list-row .recent-trigger { position: absolute; top: 4px; right: 4px; opacity: 0; pointer-events: none; }

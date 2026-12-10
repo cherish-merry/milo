@@ -44,6 +44,8 @@ export const taskAPI = {
   deleteVersion: (id: string, artifactID: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'delete_version', artifact_id: artifactID }),
   resume: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'resume' }, undefined, true),
   setCheck: (id: string, checkID: string, status: string, note: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'set_check', check_id: checkID, status, note }),
+  // 关掉一个不想做的清单项，或恢复它；执行中也可以。
+  changeItem: (id: string, itemID: string, action: 'dismiss_item' | 'restore_item', locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action, item_id: itemID }),
   // 群里验收通过；在群里对某个任务或成员说话（话直接送进那个任务，不经群聊的群主）。
   accept: (id: string, locale: string) => request<TaskSnapshot>(`/${encodeURIComponent(id)}/manage`, locale, { action: 'accept' }),
   relay: (chatID: string, target: string, message: string, locale: string) => request<{ delivered: boolean; target: string }>(`/${encodeURIComponent(chatID)}/relay`, locale, { target, message }, undefined, true),

@@ -43,6 +43,8 @@ type TaskRuntime struct {
 	// ShortMemory 非空且返回策略时，这个任务的会话按短记忆处理（见 ShortMemoryPolicy）：群聊的群主像人在群里一样，
 	// 只记最近几轮，更早的记录落在 history.md 里按需翻。
 	ShortMemory func(t *Task) *ShortMemoryPolicy
+	// SkillsOff 返回这个任务不带的技能名（成员所属的角色没勾的）；为空就全带。
+	SkillsOff func(t *Task) []string
 	// Memory 是 Milo 自己的长期记忆（见 internal/memory）：非空时每个会话带上记忆索引，
 	// 并接入 Remember / Recall / Forget 工具；四个运行时共用同一份。
 	Memory *memory.Store
@@ -68,16 +70,22 @@ func init() {
 }
 
 // acceptTaskSession 在任何后续调用前持久化提供方拥有的 ID，包括已启动轮次失败的情况。
-// 恢复时绝不能切换对话。
-func (rt TaskRuntime) acceptTaskSession(t *Task, session string, resume bool) error {
+// 恢复时绝不能切换对话，除非运行时说明新会话是从当前会话分出来的（forkedFrom）。
+func (rt TaskRuntime) acceptTaskSession(t *Task, session, forkedFrom string, resume bool) error {
 	if session == "" {
 		return nil
 	} // 旧版或注入的适配器可以省略回传值。
-	if !runner.RuntimeSessionPattern.MatchString(session) || (resume && session != t.Session) {
+	if !runner.RuntimeSessionPattern.MatchString(session) || (resume && session != t.Session && forkedFrom != t.Session) {
 		return errors.New("runtime returned unexpected task session")
 	}
 	if session == t.Session {
 		return nil
+	}
+	// 分出的会话带着原会话的全部历史，已送达的内容不用重发。
+	if resume && t.ContextDelivery != nil && t.ContextDelivery.Session == t.Session {
+		delivery := *t.ContextDelivery
+		delivery.Session = session
+		t.ContextDelivery = &delivery
 	}
 	t.Session = session
 	t.SessionRuntime = t.EffectiveRuntime()

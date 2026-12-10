@@ -20,6 +20,17 @@ type MilestoneUpdate struct {
 	Origin string        `json:"origin,omitempty"`
 	// Round 是这一项第一次出现在清单里时任务的轮次（Task.Rounds），由 Milo 记，文档里写的不算。
 	Round int `json:"round,omitempty"`
+	// Event 是这一项属于哪件事（名字，同名算同一件），EventNote 是那件事现在怎样的一句话；见 task_item_events.go。
+	Event     string `json:"event,omitempty"`
+	EventNote string `json:"event_note,omitempty"`
+	// Touched 是这一项的状态最近一次变化时的轮次，由 Milo 记：以前的一件事又接着做时，它重新成为当前那件。
+	Touched int `json:"touched,omitempty"`
+	// StartedAt、FinishedAt 是这一项最近一次开始做和停下来（做完、等用户、不做了）的时间，由 Milo 记：
+	// 没写 depends_on 的项，进度图靠它分清先后还是同时；返工会重新计。
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// Dismissed 是用户在界面上关掉这一项之前的状态，恢复时用；没关过为空。
+	Dismissed string `json:"dismissed,omitempty"`
 	// Delegate 是群主写的派活请求；Delegation 只在投影里出现，是 Milo 对这次派活的记录（见 TaskDelegation）。
 	Delegate            *DelegateRequest `json:"delegate,omitempty"`
 	Delegation          *TaskDelegation  `json:"delegation,omitempty"`

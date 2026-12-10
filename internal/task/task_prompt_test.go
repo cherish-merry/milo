@@ -27,12 +27,20 @@ func TestChatFilesNote(t *testing.T) {
 func TestResumeBriefOnlyWhenPlanChanged(t *testing.T) {
 	task := &Task{Session: "s1", Plan: []MilestoneUpdate{{ID: "a", Name: "导出报表", Status: NodeBlocked}}}
 	got := taskResumeBrief(nil, task)
-	if got != "# 本轮任务状态\n\n计划状态：成果「导出报表」在等待用户。\n\n当前计划：\n- `a` 导出报表：blocked" {
+	if got != "# 本轮任务状态\n\n计划状态：成果「导出报表」在等待用户。\n\n当前计划：\n- `a` 导出报表：blocked（没归到事件）" {
 		t.Fatalf("changed plan:\n%s", got)
 	}
 	task.ContextDelivery = &TaskContextDelivery{Session: "s1", Sent: map[string]string{"plan": taskPlanKey(task)}}
 	if got := taskResumeBrief(nil, task); got != "" {
 		t.Fatalf("unchanged plan should send nothing:\n%s", got)
+	}
+	// 没归到事件的项每轮都提醒，归好就不提了。
+	if got := unfiledNote(task); !strings.Contains(got, "`events`") || !strings.Contains(got, "`a` 导出报表") {
+		t.Fatalf("unfiled note:\n%s", got)
+	}
+	task.Plan[0].Event = "出报表"
+	if got := unfiledNote(task); got != "" {
+		t.Fatalf("filed plan should not be reminded:\n%s", got)
 	}
 	if got := taskResumeBrief(nil, &Task{Session: "s1"}); got != "" {
 		t.Fatalf("no plan should send nothing:\n%s", got)

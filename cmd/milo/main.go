@@ -174,6 +174,7 @@ func runServer(opts serverOptions, out io.Writer) error {
 	}
 	defer release()
 	service := server.New(dataDir, projectRoot)
+	service.Version = buildVersion
 	service.BaseDir, service.DataDirWarning = baseDir, dataDirWarning
 	if opts.desktop {
 		service.Desktop = true
@@ -228,6 +229,10 @@ func runServer(opts serverOptions, out io.Writer) error {
 			fmt.Fprintf(os.Stderr, "milo: task event migration failed: %v\n", migrateErr)
 		} else if migrated > 0 {
 			fmt.Fprintf(os.Stderr, "milo: migrated %d task(s) to the event log\n", migrated)
+		}
+		// 群聊里已删任务留下的那段对话清掉（要等事件都在日志里之后做）。
+		if removed := service.PruneDeletedGroupTopics(); removed > 0 {
+			fmt.Fprintf(os.Stderr, "milo: removed %d leftover record(s) of deleted tasks from group chats\n", removed)
 		}
 		// 事件迁移之后再把内嵌在 task.json 里的产出副本搬成文件（原文件备份为 task.json.pre-artifacts）。
 		if migrated, migrateErr := service.Store.MigrateTaskArtifacts(); migrateErr != nil {

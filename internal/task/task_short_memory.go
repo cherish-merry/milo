@@ -21,6 +21,11 @@ func shouldRotateSession(t *Task, policy *ShortMemoryPolicy) bool {
 	if policy == nil {
 		return false
 	}
+	// 成员提问叫醒的这一轮沿用原会话：答它正需要刚才的上下文，换新会话要重读一遍背景（实测占那一轮花费一半以上）。
+	// 上下文已经到平常上限的两倍才换。
+	if last := lastUserEvent(t.Events); last != nil && last.Origin != nil && last.Origin.Trigger == MemberQuestionTrigger {
+		return policy.MaxShare > 0 && t.Context != nil && t.Context.Window > 0 && float64(t.Context.Used) >= 2*policy.MaxShare*float64(t.Context.Window)
+	}
 	turns := 0
 	for i := len(t.Events) - 1; i >= 0; i-- {
 		event := t.Events[i]
@@ -38,6 +43,18 @@ func shouldRotateSession(t *Task, policy *ShortMemoryPolicy) bool {
 		return true
 	}
 	return false
+}
+
+// MemberQuestionTrigger 标记成员提问叫醒群主的那条消息（EventOrigin.Trigger）。
+const MemberQuestionTrigger = "member_question"
+
+func lastUserEvent(events []AutonomousEvent) *AutonomousEvent {
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Kind == "user" {
+			return &events[i]
+		}
+	}
+	return nil
 }
 
 // recentTurnsStart 返回 events[from:] 里最近 keep 轮用户消息开始的位置；不足 keep 轮就从 from 开始。

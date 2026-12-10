@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Bug, ChartColumn, Globe } from 'lucide-react'
+import { ArrowLeft, Bug, ChartColumn, Globe, MessageSquareText } from 'lucide-react'
 import { request } from '../api'
 import { Avatar, useAccount } from '../Account'
 import { PromptSettings } from './PromptSettings'
 import { UsageSettings } from './UsageStats'
 import { DataDirSettings } from './DataDirSettings'
 import { AppUpdateSettings } from './AppUpdateSettings'
+import { FeedbackSettings } from './FeedbackSettings'
 import { BetaSettings } from './features'
 import { MobileAccessSettings } from './MobileAccessSettings'
 import { runtimeStatusText, type RuntimeInfo } from './runtimeStatus'
@@ -51,7 +52,7 @@ export function useTaskRuntimes() {
   return { runtimes, loading, error, gitMissing, searchDirs, preference, draft, choose, prefer, refresh: () => setLoad(current => ({ n: current.n + 1, refresh: true })), poll: () => setLoad(current => ({ n: current.n + 1, refresh: false })) }
 }
 export type RuntimeController = ReturnType<typeof useTaskRuntimes>
-type Section = 'general' | 'usage' | 'prompts'
+type Section = 'general' | 'usage' | 'feedback' | 'prompts'
 export function RuntimeSettings({ controller, onboarding, close, zh, focus }: { controller: RuntimeController; onboarding?: OnboardingController; close: () => void; zh: boolean; focus?: 'runtimes' | 'usage' }) {
   const [section, setSection] = useState<Section>(focus === 'usage' ? 'usage' : 'general')
   const [promptDirty, setPromptDirty] = useState(false), [debug, setDebug] = useState(false)
@@ -75,14 +76,15 @@ export function RuntimeSettings({ controller, onboarding, close, zh, focus }: { 
       <nav aria-label={zh ? '设置分类' : 'Settings sections'}>
         <button aria-current={section === 'general' ? 'page' : undefined} onClick={() => void leave('general')}><Globe size={16}/>{zh ? '通用' : 'General'}</button>
         <button aria-current={section === 'usage' ? 'page' : undefined} onClick={() => void leave('usage')}><ChartColumn size={16}/>{zh ? '订阅与用量' : 'Subscription'}</button>
+        <button aria-current={section === 'feedback' ? 'page' : undefined} onClick={() => void leave('feedback')}><MessageSquareText size={16}/>{zh ? '问题反馈' : 'Feedback'}</button>
         {debug && <button aria-current={section === 'prompts' ? 'page' : undefined} onClick={() => void leave('prompts')}><Bug size={16}/>Prompt · Debug</button>}
       </nav>
       <small className="settings-product">Milo</small>
     </aside>
     <main className="runtime-settings" aria-labelledby="runtime-settings-title">
       <div className="settings-content">
-        <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '订阅与用量' : 'Subscription and usage') : (zh ? '通用' : 'General')}</h1></header>
-        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/>{onboarding && <RuntimeOverviewSettings zh={zh} ob={onboarding}/>}<BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><MobileAccessSettings zh={zh} openBilling={() => setSection('usage')}/><DataDirSettings zh={zh}/><AppUpdateSettings zh={zh}/></>}
+        <header><h1 ref={heading} tabIndex={-1} id="runtime-settings-title">{section === 'prompts' ? 'Prompt · Debug' : section === 'usage' ? (zh ? '订阅与用量' : 'Subscription and usage') : section === 'feedback' ? (zh ? '问题反馈' : 'Feedback') : (zh ? '通用' : 'General')}</h1></header>
+        {section === 'prompts' ? <PromptSettings onDirty={setPromptDirty}/> : section === 'usage' ? <UsageSettings zh={zh} connect={() => setSection('general')}/> : section === 'feedback' ? <FeedbackSettings zh={zh}/> : <><AccountSettings zh={zh}/><section><h2>{zh ? '语言' : 'Language'}</h2><div className="settings-card"><div className="settings-row"><div><strong>{zh ? '语言' : 'Language'}</strong><p>{zh ? '界面与回复语言' : 'Interface and response language'}</p></div><LanguageSelect /></div></div></section><AppearanceSettings zh={zh}/>{onboarding && <RuntimeOverviewSettings zh={zh} ob={onboarding}/>}<BetaSettings zh={zh}/><InferenceSettings zh={zh} runtimes={controller}/><MobileAccessSettings zh={zh} openBilling={() => setSection('usage')}/><DataDirSettings zh={zh}/><AppUpdateSettings zh={zh}/></>}
       </div>
     </main>{confirmation}
   </div>

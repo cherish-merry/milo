@@ -25,8 +25,9 @@
 
 .activity-primary { flex: none; max-width: 70%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--milo-text-2); font-weight: 500; }
 .activity-head.is-running .activity-primary { background: linear-gradient(90deg, var(--milo-text-2) 30%, var(--milo-accent) 50%, var(--milo-text-2) 70%) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: milo-shimmer 2.4s linear infinite; }
-.activity-line > b, .activity-verb { flex: none; color: var(--milo-text-strong); font-weight: 600; }
-.activity-arg { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--milo-text-2); font-size: var(--milo-fs-sm); }
+/* 太长时先省略后面的对象，再省略这句自己，不撑出屏幕。 */
+.activity-line > b, .activity-verb { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--milo-text-strong); font-weight: 600; }
+.activity-arg { flex: 0 999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--milo-text-2); font-size: var(--milo-fs-sm); }
 .activity-arg.is-mono { font-family: var(--milo-font-mono); font-size: var(--milo-fs-xs); color: var(--milo-text-2); }
 .activity-head .activity-arg { color: var(--milo-text-3); }
 .activity-count, .activity-meta { flex: none; color: var(--milo-text-3); font-size: var(--milo-fs-xs); font-variant-numeric: tabular-nums; }

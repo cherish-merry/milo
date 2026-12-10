@@ -90,4 +90,4 @@ func (s *Service) registerFeatureSettings(mux *http.ServeMux) {
 var errChatOnlyTask = errors.New("这是基础对话任务，不支持成果计划；在设置里打开「成果模式（Beta）」后新建任务再使用")
 
 // chatOnlyAction 列出只属于成果模式的任务操作。
-var chatOnlyActions = map[string]bool{"approve_plan": true, "set_check": true, "delete_workflow": true}
+var chatOnlyActions = map[string]bool{"approve_plan": true, "set_check": true, "delete_workflow": true, "dismiss_item": true, "restore_item": true}

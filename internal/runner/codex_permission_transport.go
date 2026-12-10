@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,6 +20,23 @@ type codexRPCMessage struct {
 	Params json.RawMessage `json:"params"`
 	Result json.RawMessage `json:"result"`
 	Error  json.RawMessage `json:"error"`
+}
+
+// Codex 同一会话只允许一个进程写入，锁随进程退出释放。上一轮的进程还没退干净，或用户在 Codex 应用、
+// 终端里打开着同一会话时，thread/resume 会报 already has an active writer。
+const codexBusyRetries = 4
+
+var codexBusyDelay = 750 * time.Millisecond
+
+func codexThreadBusy(detail string) bool {
+	return strings.Contains(detail, "already has an active writer")
+}
+
+// SessionBusyError 表示会话被另一个 Codex 进程占用，且没能分出新会话。错误文字直接给用户看，不带进程日志。
+type SessionBusyError struct{}
+
+func (e *SessionBusyError) Error() string {
+	return "这段对话正被另一个 Codex 占用，暂时接不上。请关掉其他打开着它的 Codex 窗口，再发一次。"
 }
 
 // invokeCodexPermission uses Codex app-server's bidirectional JSON-RPC protocol.
@@ -49,6 +67,11 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 	questionIDs := map[string]bool{}
 	var workers sync.WaitGroup
 	initialized, threadReady, turnStarted := false, false, false
+	// 续聊时会话可能正被另一个 Codex 进程占用（见 codexThreadBusy）：先重试 thread/resume，再改用 thread/fork。
+	var threadParams map[string]any
+	busyRetries, forking := 0, false
+	// 进程包装层会把错误脱敏成纯文字，类型在这里另外留一份。
+	var busyErr error
 	requestID := func(raw json.RawMessage) string { return string(raw) }
 	sendRequest := func(send func(any) error, id int, method string, params any) error {
 		return send(map[string]any{"id": id, "method": method, "params": params})
@@ -164,7 +187,26 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 			}
 		}
 		if len(message.Error) > 0 && string(message.Error) != "null" {
-			return fmt.Errorf("codex app-server: %s", codexError(message.Error))
+			detail := codexError(message.Error)
+			if resume && !threadReady && requestID(message.ID) == "2" && (forking || codexThreadBusy(detail)) {
+				if forking {
+					busyErr = &SessionBusyError{}
+					return busyErr
+				}
+				if busyRetries < codexBusyRetries {
+					busyRetries++
+					select {
+					case <-processCtx.Done():
+						return processCtx.Err()
+					case <-time.After(codexBusyDelay):
+					}
+					return sendRequest(send, 2, "thread/resume", threadParams)
+				}
+				// 一直被占用：从已保存的历史分出一个新会话接着这一轮，不动占用它的进程。
+				forking = true
+				return sendRequest(send, 2, "thread/fork", threadParams)
+			}
+			return fmt.Errorf("codex app-server: %s", detail)
 		}
 		if len(message.ID) > 0 && message.Method == "" {
 			switch requestID(message.ID) {
@@ -185,6 +227,7 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 				}
 				if resume {
 					params["threadId"] = session
+					threadParams = params
 					return sendRequest(send, 2, "thread/resume", params)
 				}
 				return sendRequest(send, 2, "thread/start", params)
@@ -197,8 +240,11 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 				if err := json.Unmarshal(message.Result, &value); err != nil || value.Thread.ID == "" {
 					return errors.New("codex app-server did not identify its thread")
 				}
-				if resume && value.Thread.ID != session {
+				if resume && (value.Thread.ID == session) == forking {
 					return errors.New("codex returned unexpected session")
+				}
+				if forking {
+					response.ForkedFrom = session
 				}
 				response.SessionID, threadReady = value.Thread.ID, true
 				if observe != nil {
@@ -473,7 +519,9 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 		return nil
 	}
 	// Milo 任务用 Milo 自己的共享记忆：Codex 自带的记忆既不读也不生成。
-	args := append(codexNativeMemoryOff(), "app-server", "--stdio")
+	// 角色没勾的技能也在这里关掉（同样要放在 app-server 之前）。
+	skillsOff := codexSkillsOffArgs(skillsOffFrom(ctx))
+	args := append(append(codexNativeMemoryOff(), skillsOff...), "app-server", "--stdio")
 	if ask != nil || update != nil || len(tools) > 0 {
 		// 除了 Codex 自带的 requestUserInput（只在部分协作模式下可用），再接入 Milo 的 AskUser 工具，平时也能提问；
 		// 同一个服务里还有更新进度的 UpdateProgress。
@@ -483,7 +531,7 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 		}
 		defer server.Close()
 		// -c 必须放在 app-server 之前：子命令自己带 -c 时，Codex 会丢掉子命令前的全部 -c（包括 developer_instructions 和自定义连接）。
-		args = append(append(codexNativeMemoryOff(), codexAskToolArgs(server.URL)...), "app-server", "--stdio")
+		args = append(append(append(codexNativeMemoryOff(), skillsOff...), codexAskToolArgs(server.URL)...), "app-server", "--stdio")
 	}
 	stderr, err := runner.RunDuplex(processCtx, binary, args, workspace, receive)
 	mu.Lock()
@@ -496,6 +544,9 @@ func invokeCodexPermission(ctx context.Context, runner DuplexProcessRunner, bina
 	steerOpen = false
 	response.Unconsumed = append([]string(nil), unread...)
 	steerMu.Unlock()
+	if busyErr != nil {
+		return response, stderr, busyErr
+	}
 	if err != nil {
 		return response, stderr, err
 	}

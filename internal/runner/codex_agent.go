@@ -144,6 +144,7 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 		args = append(args, "--add-dir", dir)
 	}
 	ctx = withWritableRoots(ctx, r.TaskDirs)
+	ctx = withSkillsOff(ctx, r.SkillsOff)
 	if r.Resume {
 		args = append(args, "resume", r.SessionID)
 	}
@@ -186,6 +187,7 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 	if r.Effort != "" {
 		args = append([]string{"-c", "model_reasoning_effort=" + tomlString(r.Effort)}, args...)
 	}
+	args = append(codexSkillsOffArgs(r.SkillsOff), args...)
 	for _, path := range imagePaths {
 		args = append(args, "--image", path)
 	}
@@ -210,6 +212,10 @@ func (a CodexAgent) Invoke(ctx context.Context, r AgentRequest) (result AgentRes
 			var paused *MaxTurnsError
 			if errors.As(err, &paused) {
 				return response, &MaxTurnsError{Reason: paused.Reason, Diagnostic: processError(nil, stderr)}
+			}
+			var busy *SessionBusyError
+			if errors.As(err, &busy) {
+				return response, busy
 			}
 			return response, fmt.Errorf("codex app-server: %w: %s", err, processError(nil, stderr))
 		}

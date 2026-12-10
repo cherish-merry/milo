@@ -9,6 +9,17 @@ import { TASK_SNAPSHOT_EVENT } from './useTasks'
 
 export function taskArtifactURL(taskID: string, artifactID: string) { return `${API_URL}/api/tasks/${encodeURIComponent(taskID)}/artifacts/${encodeURIComponent(artifactID)}` }
 // 过程里读过的图片：按工作目录内的路径预览，服务端只认位图。
+// 把文档里引用的图片路径换算成相对文档所在目录的路径（绝对路径原样）；跳出根目录的返回空。服务端还会再限制在任务目录内。
+export function resolveBeside(document: string, src: string) {
+  if (/^([a-z]:)?[\\/]/i.test(src)) return src
+  const windows = /^[a-z]:\\/i.test(document) || (document.includes('\\') && !document.includes('/'))
+  const parts = document.split(/[\\/]/).slice(0, -1)
+  for (const part of src.split(/[\\/]/)) {
+    if (!part || part === '.') continue
+    if (part === '..') { if (!parts.length || parts.length === 1 && /^([a-z]:)?$/i.test(parts[0])) return ''; parts.pop() } else parts.push(part)
+  }
+  return parts.join(windows ? '\\' : '/')
+}
 export function taskFileURL(taskID: string, path: string) { return `${API_URL}/api/tasks/${encodeURIComponent(taskID)}/files?path=${encodeURIComponent(path)}` }
 export function taskArtifactDisplayName(artifact: TaskArtifact, outputs?: TaskOutput[]) {
   const title = outputs?.find(output => output.id === artifact.output_id || output.artifact_id === artifact.id)?.title?.trim()
@@ -68,7 +79,7 @@ function versionTime(value: string, zh: boolean) {
 
 // 预览：同一组文件放进统一预览（左右切换）；交付物有多个版本时顶栏多一个「历史版本」，在白纸上列出各版本：
 // 每版可预览、用默认应用打开，旧版本可删（最新版就是交付物本身，不能删）。versions 从旧到新。
-type ViewerEntry = { artifact: TaskArtifact; name: string; versions?: TaskArtifact[] }
+type ViewerEntry = { artifact: TaskArtifact; name: string; versions?: TaskArtifact[]; path?: string }
 function ArtifactViewer({ taskID, entries, start, startInList, zh, close, opener }: { taskID: string; entries: ViewerEntry[]; start: number; startInList?: boolean; zh: boolean; close: () => void; opener: ReturnType<typeof useArtifactOpener> }) {
   const [index, setIndex] = useState(start)
   const entry = entries[Math.min(index, entries.length - 1)]
@@ -91,7 +102,8 @@ function ArtifactViewer({ taskID, entries, start, startInList, zh, close, opener
   const shown = viewing || entry.artifact
   const files: PreviewFile[] = entries.map((item, at) => {
     const artifact = at === index ? shown : item.artifact
-    return { key: item.artifact.id, name: item.name, size: artifact.size, url: taskArtifactURL(taskID, artifact.id), rev: `${artifact.id}:${artifact.sha256 || ''}` }
+    const beside = item.path ? (src: string) => { const at = resolveBeside(item.path!, src); return at ? taskFileURL(taskID, at) : undefined } : undefined
+    return { key: item.artifact.id, name: item.name, size: artifact.size, url: taskArtifactURL(taskID, artifact.id), rev: `${artifact.id}:${artifact.sha256 || ''}`, imageURL: beside, assetURL: beside }
   })
   const meta = <>{viewing && multiple && (viewing.id === latest ? (zh ? ` · 第 ${number(viewing.id)} 版 · 当前` : ` · v${number(viewing.id)} · current`) : (zh ? ` · 第 ${number(viewing.id)} 版 · 旧版本` : ` · v${number(viewing.id)} · older`))}{!viewing && (zh ? ` · ${list.length} 个版本` : ` · ${list.length} versions`)}{opener.errors[shown.id] && <span className="fp-meta-error" role="alert"> · {opener.errors[shown.id]}</span>}</>
   const actions = <>
@@ -142,7 +154,7 @@ export function TaskOutputList({ task, outputs, zh, empty }: { task: Pick<Task, 
   // 能打开的版本：话题里的消息只带了部分归档文件，没带的版本不列。
   const versionsOf = (output: TaskOutput) => (output.versions || []).map(version => artifacts.get(version.artifact_id)).filter((item): item is TaskArtifact => !!item)
   // 预览里能左右切换的：这一组里所有已归档、不是外链的文件。
-  const entries = outputs.flatMap(output => { const artifact = output.type === 'file' && output.status !== 'invalid' ? artifactOf(output) : undefined; return artifact && !artifact.linked ? [{ output: output.id, artifact, name: taskArtifactDisplayName(artifact, outputs), versions: versionsOf(output) }] : [] })
+  const entries = outputs.flatMap(output => { const artifact = output.type === 'file' && output.status !== 'invalid' ? artifactOf(output) : undefined; return artifact && !artifact.linked ? [{ output: output.id, artifact, name: taskArtifactDisplayName(artifact, outputs), versions: versionsOf(output), path: output.path }] : [] })
   const show = (id: string, list?: boolean) => setPreview({ start: Math.max(0, entries.findIndex(item => item.output === id)), list })
   return <ul className="task-output-list">{outputs.map(output => {
     const title = output.title?.trim() || output.id

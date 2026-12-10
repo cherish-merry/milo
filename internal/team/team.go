@@ -40,12 +40,17 @@ type Binding struct {
 
 // Role 是可以拉进群里一起干活的助手：职责那一句给群主看，绑定给 Milo 用。没有别的配置。
 type Role struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Enabled   bool      `json:"enabled"`
-	Avatar    Avatar    `json:"avatar"`
-	Job       string    `json:"job"`
-	Binding   Binding   `json:"binding"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Enabled bool    `json:"enabled"`
+	Avatar  Avatar  `json:"avatar"`
+	Job     string  `json:"job"`
+	Binding Binding `json:"binding"`
+	// SkillsMode 为空是带全部技能（以后新装的也带）；"some" 是只带 Skills 里选中的。
+	SkillsMode string   `json:"skills_mode,omitempty"`
+	Skills     []string `json:"skills,omitempty"`
+	// SkillsOff 是旧存法（取消勾选的名单），只读：还没按新样子保存过的角色继续照它生效，保存一次就换成上面两项。
+	SkillsOff []string  `json:"skills_off,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -130,6 +135,23 @@ func (s *Store) writeJSON(name string, value any) error {
 }
 
 // NormalizeRole 整理并校验一个角色：名字必填，头像缺字时取名字第一个字，颜色不合法时按 c1。
+// SkillsSome 是 Role.SkillsMode 的取值：只带选中的技能。
+const SkillsSome = "some"
+
+func cleanSkillNames(names []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] || utf8.RuneCountInString(name) > 100 || len(out) >= 300 {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
+
 func NormalizeRole(r *Role) error {
 	r.Name = strings.TrimSpace(r.Name)
 	r.Job = strings.TrimSpace(r.Job)
@@ -145,6 +167,13 @@ func NormalizeRole(r *Role) error {
 	}
 	if r.Binding.Runtime == "" {
 		return errors.New("角色要绑定一个运行时")
+	}
+	// 技能名单：去空、去重，最多记 300 个名字。选了「只带选中的」就不再留旧的取消名单；带全部时选中的名单也清掉。
+	r.Skills, r.SkillsOff = cleanSkillNames(r.Skills), cleanSkillNames(r.SkillsOff)
+	if r.SkillsMode == SkillsSome {
+		r.SkillsOff = nil
+	} else {
+		r.SkillsMode, r.Skills = "", nil
 	}
 	if r.Avatar.Glyph == "" {
 		first, _ := utf8.DecodeRuneInString(r.Name)

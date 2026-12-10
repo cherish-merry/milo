@@ -6,6 +6,7 @@ import { MarkdownView } from './preview/MarkdownView'
 // pdf.js 很大，打开 PDF 时才加载；加载失败也只影响这一个预览。
 const PdfView = lazy(() => import('./preview/PdfView').then(module => ({ default: module.PdfView })))
 import { ImageView } from './preview/ImageView'
+import { inlineAssets } from './preview/html-assets'
 import { detectCsvDelimiter, parseCsv } from './preview/csv'
 import { boundedText } from './ArtifactDocument'
 import './file-preview.css'
@@ -15,7 +16,9 @@ import './file-preview.css'
 // 产物接口一律按纯文本返回原始字节（不在本站执行），这里取回后按扩展名包成对应类型再显示。
 
 export type PreviewKind = 'image' | 'pdf' | 'video' | 'audio' | 'markdown' | 'html' | 'table' | 'structured' | 'code' | 'unsupported'
-export type PreviewFile = { key: string; name: string; size?: number; url: string; rev?: string }
+// imageURL：Markdown 里引用的本地图片（相对文档所在目录）换成可取回的地址；不给就只显示替代文本。
+// assetURL：网页引用的本地样式、脚本、图片、字体（相对网页所在目录）的取回地址。
+export type PreviewFile = { key: string; name: string; size?: number; url: string; rev?: string; imageURL?: (path: string) => string | undefined; assetURL?: (path: string) => string | undefined }
 
 const ext = (name: string) => { const base = name.toLowerCase().split(/[\\/]/).pop() || ''; const dot = base.lastIndexOf('.'); return dot > 0 ? base.slice(dot + 1) : base }
 const IMAGE: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif' }
@@ -111,6 +114,42 @@ function CodeView({ code, language, wrap }: { code: string; language?: string; w
 }
 
 // ---------- Markdown ----------
+// ---------- Markdown 阅读 ----------
+// 标题够多（3 个以上）时左边放目录：点了跳过去，读到哪一节就高亮哪一节。窄屏不放目录。
+type Heading = { id: string; text: string; level: number }
+function MarkdownReader({ text, zh, imageURL }: { text: string; zh: boolean; imageURL?: (path: string) => string | undefined }) {
+  const paper = useRef<HTMLDivElement>(null), [headings, setHeadings] = useState<Heading[]>([]), [current, setCurrent] = useState('')
+  useLayoutEffect(() => {
+    const root = paper.current?.querySelector('.fp-markdown')
+    if (!root) { setHeadings([]); return }
+    const all = [...root.querySelectorAll<HTMLElement>('h1[id], h2[id], h3[id]')].map(element => ({ id: element.id, text: element.textContent?.trim() || '', level: Number(element.tagName[1]) })).filter(item => item.text)
+    // 只有一个一级标题（文档名）时它不进目录，二三级往上提一层。
+    const top = all.filter(item => item.level === 1).length === 1 ? all.filter(item => item.level > 1) : all
+    const base = Math.min(...top.map(item => item.level))
+    setHeadings(top.length >= 3 ? top.map(item => ({ ...item, level: item.level - base })) : [])
+  }, [text])
+  useEffect(() => {
+    const box = paper.current
+    if (!box || !headings.length) return
+    const update = () => {
+      const edge = box.getBoundingClientRect().top + 96
+      let at = headings[0].id
+      for (const item of headings) { const element = document.getElementById(item.id); if (element && element.getBoundingClientRect().top <= edge) at = item.id }
+      if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4) at = headings[headings.length - 1].id
+      setCurrent(at)
+    }
+    update(); box.addEventListener('scroll', update, { passive: true }); return () => box.removeEventListener('scroll', update)
+  }, [headings])
+  const jump = (id: string) => { const element = document.getElementById(id), box = paper.current; if (element && box) box.scrollTo({ top: element.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 24, behavior: 'smooth' }) }
+  return <div ref={paper} className={`fp-paper is-reading${headings.length ? ' has-toc' : ''}`}>
+    {headings.length > 0 && <nav className="fp-toc" aria-label={zh ? '目录' : 'Contents'}>
+      <b>{zh ? '目录' : 'Contents'}</b>
+      <ol>{headings.map(item => <li key={item.id} className={`is-level-${Math.min(item.level, 2)}`}><a href={`#${item.id}`} aria-current={current === item.id ? 'location' : undefined} onClick={event => { event.preventDefault(); jump(item.id) }}>{item.text}</a></li>)}</ol>
+    </nav>}
+    <article className="fp-reading">{headings.length > 0 && <details className="fp-toc-inline"><summary>{zh ? `目录 · ${headings.length} 节` : `Contents · ${headings.length}`}</summary><ol>{headings.map(item => <li key={item.id} className={`is-level-${Math.min(item.level, 2)}`}><a href={`#${item.id}`} onClick={event => { event.preventDefault(); (event.currentTarget.closest('details') as HTMLDetailsElement).open = false; jump(item.id) }}>{item.text}</a></li>)}</ol></details>}<MarkdownView text={text} zh={zh} imageURL={imageURL} /></article>
+  </div>
+}
+
 // ---------- 表格（CSV / TSV） ----------
 const ROW_LIMIT = 5000
 const numeric = (value: string) => value.trim() !== '' && !Number.isNaN(Number(value.replace(/,/g, '')))
@@ -206,6 +245,18 @@ function HtmlFrame({ html, title, viewport }: { html: string; title: string; vie
   </div>
 }
 
+// 先把页面引用的本地文件嵌进去再显示；刷新按钮会重新取一遍。
+function HtmlPage({ html, file, viewport, zh }: { html: string; file: PreviewFile; viewport: Viewport; zh: boolean }) {
+  const [page, setPage] = useState<string>(), assetURL = useRef(file.assetURL)
+  assetURL.current = file.assetURL
+  useEffect(() => {
+    const abort = new AbortController(); setPage(undefined)
+    void inlineAssets(html, path => assetURL.current?.(path), abort.signal).catch(() => html).then(value => { if (!abort.signal.aborted) setPage(value) })
+    return () => abort.abort()
+  }, [html, file.url])
+  return page === undefined ? <div className="fp-message" role="status"><p>{zh ? '正在加载…' : 'Loading…'}</p></div> : <HtmlFrame html={page} title={file.name} viewport={viewport} />
+}
+
 // ---------- 外壳 ----------
 type Tools = { mode: 'tree' | 'source'; wrap: boolean; viewport: Viewport; reload: number }
 // 窄屏（手机）上网页默认按电脑宽度排版再缩小：多数结果是给电脑做的，直接塞进手机宽度会挤坏排版。
@@ -229,11 +280,11 @@ function TextBody({ file, kind, tools, zh }: { file: PreviewFile; kind: PreviewK
   const load = useText(file.url, zh)
   return <Status load={load} zh={zh}>{() => {
     const text = load.value!
-    if (kind === 'markdown') return <div className="fp-paper is-reading"><MarkdownView text={text} zh={zh} /></div>
+    if (kind === 'markdown') return <MarkdownReader text={text} zh={zh} imageURL={file.imageURL} />
     if (kind === 'table') return <div className="fp-paper is-table"><TableView text={text} name={file.name} zh={zh} /></div>
     if (kind === 'html') return tools.mode === 'source'
       ? <div className="fp-paper is-wide"><CodeView code={text} language="xml" wrap={tools.wrap} /></div>
-      : <div className="fp-paper is-wide is-frame"><HtmlFrame key={tools.reload} html={text} title={file.name} viewport={tools.viewport} /></div>
+      : <div className="fp-paper is-wide is-frame"><HtmlPage key={tools.reload} html={text} file={file} viewport={tools.viewport} zh={zh} /></div>
     if (kind === 'structured') {
       const parsed = parseStructured(text, file.name)
       if (tools.mode === 'tree' && parsed.error === undefined) return <div className="fp-paper is-wide"><JsonTree value={parsed.value!} zh={zh} /></div>

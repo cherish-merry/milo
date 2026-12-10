@@ -56,6 +56,14 @@ export function useTaskMarker(task: Task): Marker | undefined {
   return need
 }
 
+// 这个任务有没有没看的新情况（群行用：群聊没有自己的任务行）。
+export function useUnread(id?: string) { return useSyncExternalStore(subscribe, () => !!id && id in unread) }
+
+// 页面标题上的数字要在左栏找得到对应的行：成员的子任务没有自己的行（进展由父任务和群聊交代），归档的不提醒；
+// 又跑起来的任务，上一轮的未读也不再算。
+const isActive = (task: Task) => task.status === 'running' || task.status === 'queued'
+const countable = (task: Task) => !task.parent && !task.archived && !isActive(task)
+
 function needOf(status: string): Need | undefined {
   if (status === 'running' || status === 'queued' || status === 'cancelled') return undefined
   if (status === 'failed' || status === 'interrupted') return 'error'
@@ -90,17 +98,17 @@ export function useTaskAttention(tasks: Task[], selectedId: string) {
     for (const task of tasks) {
       next.set(task.id, task.status)
       const before = previous?.get(task.id)
-      // 已归档的任务（包括自动化判定无更新后自动归档的）不提醒。
-      if (!before || task.archived) continue
+      // 已归档的任务（包括自动化判定无更新后自动归档的）和成员的子任务不提醒。
+      if (!before || !countable(task)) continue
       const watching = task.id === current.current && isWindowActive()
-      const wasActive = before === 'running' || before === 'queued', isActive = task.status === 'running' || task.status === 'queued'
-      const need = wasActive && !isActive ? needOf(task.status) : undefined
+      const wasActive = before === 'running' || before === 'queued'
+      const need = wasActive ? needOf(task.status) : undefined
       if (need && !watching) mark(task.id, need)
     }
     seen.current = next
-    // 已删除或已归档的任务不再占未读
-    const archived = new Set(tasks.filter(task => task.archived).map(task => task.id))
-    clear(Object.keys(unread).filter(id => !next.has(id) || archived.has(id)))
+    // 已删除、归档、又在跑的任务和成员的子任务不占未读（以前记下的也一并清掉）
+    const counted = new Set(tasks.filter(countable).map(task => task.id))
+    clear(Object.keys(unread).filter(id => !counted.has(id)))
   }, [tasks])
 
   // 打开任务且窗口在前台时清掉它的未读；看着它时窗口切走又切回来也清

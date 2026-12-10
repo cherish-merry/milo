@@ -291,6 +291,7 @@ func (f *Store) prepareTaskSave(t *Task) ([]byte, error) {
 func (f *Store) prepareTaskSaveWith(t *Task, refresh bool) ([]byte, error) {
 	previous, loadErr := f.diskMetadata(t.ID)
 	var raw []byte
+	var recorded [][]MilestoneUpdate
 	if loadErr == nil {
 		raw = previous.raw
 		// 轮次只增不减：载入较早的副本保存时不能把它改回去。
@@ -298,6 +299,7 @@ func (f *Store) prepareTaskSaveWith(t *Task, refresh bool) ([]byte, error) {
 			t.Rounds = previous.rounds
 		}
 		if len(previous.document) > 0 && string(previous.document) != string(t.Document) {
+			recorded = [][]MilestoneUpdate{previous.plan, append([]MilestoneUpdate(nil), t.Plan...)}
 			applyTaskDocument(t, previous.document)
 			// 磁盘上的记录与内存不一致（例如观察者刚采纳了工作目录里的新文档）：照旧以工作目录为准重读一次。
 			refresh = true
@@ -318,6 +320,7 @@ func (f *Store) prepareTaskSaveWith(t *Task, refresh bool) ([]byte, error) {
 	if refresh {
 		f.refreshTaskDocument(t)
 	}
+	keepItemRecords(t.Plan, recorded)
 	return raw, nil
 }
 

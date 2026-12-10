@@ -81,6 +81,10 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 		return finish("failed", err)
 	}
 	taskDir := rt.Store.taskDirectory(t)
+	// 「task.json 怎么写」的细则放成任务文件目录里的一个文件，规则里只留一句什么时候去读；写不成不影响这一轮。
+	if !t.ChatOnly() {
+		rt.Store.writeTaskGuide(t, TaskJSONGuide(rt.Prompts, t, taskDir))
+	}
 	var proxied *runner.ProxiedTools
 	if rt.Tools != nil {
 		tools, release, toolsErr := rt.Tools(ctx, t, workspace)
@@ -225,6 +229,9 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if len(notes) > 0 {
 		message = strings.Join(notes, "\n\n") + "\n\n## 当前请求\n\n" + message
 	}
+	if note := unfiledNote(t); note != "" {
+		message += "\n\n" + note
+	}
 	instructions := strings.Join(texts, "\n\n")
 	delivery := taskModelContext{Delivery: TaskContextDelivery{Sent: sent, Session: t.Session, Runtime: t.EffectiveRuntime()}}
 	t.Status = "running"
@@ -318,7 +325,11 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	// 提问记成执行步骤：等待回答时进行中，回答后完成（见 runner.ObserveQuestions）。
 	questionHandler, observe := runner.ObserveQuestions(rt.QuestionHandler, observer.observe, runner.ResolveLocale(rt.Locale) != "en")
 	rt.Store.ensureDeliverables(t)
-	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, TaskDirs: rt.Store.TaskFileRoots(t), PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observe, PermissionHandler: rt.PermissionHandler, QuestionHandler: questionHandler, Progress: rt.Store.taskProgressHandler(t), MiloTools: memoryTools, Tools: proxied, Inbox: turnInbox})
+	var skillsOff []string
+	if rt.SkillsOff != nil {
+		skillsOff = rt.SkillsOff(t)
+	}
+	response, invokeErr := rt.Agent.Invoke(invokeCtx, runner.AgentRequest{Model: t.Model, Effort: t.Effort, Prompts: rt.Prompts, Task: true, Locale: rt.Locale, Instructions: instructions, Prompt: message, Workspace: workspace, TaskDirs: rt.Store.TaskFileRoots(t), PermissionMode: t.EffectivePermissionMode(), SessionID: t.Session, Resume: resume, Images: images, Observe: observe, PermissionHandler: rt.PermissionHandler, QuestionHandler: questionHandler, Progress: rt.Store.taskProgressHandler(t), MiloTools: memoryTools, Tools: proxied, Inbox: turnInbox, SkillsOff: skillsOff})
 	endDelivery()
 	close(done)
 	<-stopped
@@ -330,7 +341,7 @@ func (rt TaskRuntime) Execute(ctx context.Context, id string) error {
 	if observedErr != nil {
 		invokeErr = observedErr
 	}
-	if err = rt.acceptTaskSession(t, response.SessionID, resume); err != nil {
+	if err = rt.acceptTaskSession(t, response.SessionID, response.ForkedFrom, resume); err != nil {
 		return finish("failed", err)
 	}
 	if ctx.Err() != nil {

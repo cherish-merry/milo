@@ -579,6 +579,18 @@ button.team-relay-to:hover { opacity: 1; text-decoration: underline; text-underl
 .team-board-item:hover .team-board-age, .team-board-item:has(.team-board-fold:focus-visible) .team-board-age { visibility: hidden; }
 .team-board-fold:hover, .team-board-fold-all:hover { color: var(--milo-text); background: var(--milo-fill); }
 .team-board-fold-all { margin-left: auto; }
+/* 收起的任务行上并排两个动作（恢复、删除）：整组悬停或聚焦时才出现；删除悬停时用危险色，和不可恢复对应。 */
+.team-board-acts { position: absolute; right: calc(var(--milo-space-3) + 14px + var(--milo-space-3)); display: flex; align-items: center; gap: var(--milo-space-1); opacity: 0; background: var(--milo-raised); border-radius: var(--milo-r-pill); transition: opacity 150ms ease-out; }
+.team-board-item:hover .team-board-acts, .team-board-acts:focus-within { opacity: 1; }
+.team-board-item:has(.team-board-acts:focus-within) .team-board-age { visibility: hidden; }
+.team-board-acts .team-board-fold { position: static; opacity: 1; min-height: 24px; }
+.team-board-fold.is-delete:hover, .team-board-fold-all.is-delete:hover { color: var(--milo-danger); background: var(--milo-danger-soft); }
+.team-board-fold:active, .team-board-fold-all:active { background: var(--milo-fill); }
+.team-board-fold:focus-visible, .team-board-fold-all:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.team-board-fold:disabled, .team-board-fold-all:disabled { opacity: .5; cursor: default; }
+.team-board-fold-all.is-delete { margin-left: 0; }
+.team-board-error { display: flex; align-items: center; gap: var(--milo-space-1); margin: 0; padding: var(--milo-space-2) var(--milo-space-3); font-size: var(--milo-fs-xs); color: var(--milo-danger); }
+@media (prefers-reduced-motion: reduce) { .team-board-acts { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .team-board-fold, .team-board-fold-all { transition: none; } }
 .activity-count.is-repeat { padding: 0 var(--milo-space-1); border-radius: var(--milo-r-xs); background: var(--milo-fill); color: var(--milo-text-3); }
 .team-board-folded .team-board-row.is-idle i { background: var(--milo-text-4); opacity: .5; }
@@ -601,3 +613,123 @@ button.team-relay-to:hover { opacity: 1; text-decoration: underline; text-underl
   .task-header > .team-folders { position: static; }
   .team-folders-menu { right: var(--milo-space-2); width: min(360px, calc(100% - var(--milo-space-4))); }
 }
+
+/* ── 角色设置页（12-09 改版）：单列、不放预览；头像的字、颜色、图片收进点头像弹出的小面板 ── */
+.team-role-page { display: grid; align-content: start; grid-auto-rows: max-content; gap: var(--milo-space-5); width: 100%; max-width: 760px; margin-inline: auto; padding-bottom: var(--milo-space-12); }
+.team-role-page .team-input { width: 100%; }
+.team-role-hero { display: flex; align-items: flex-start; gap: var(--milo-space-6); }
+.team-role-face { position: relative; flex: none; }
+.team-role-avatar { position: relative; display: block; padding: 0; border: 0; border-radius: var(--milo-r-xl); background: transparent; cursor: pointer; transition: transform 80ms ease-out, box-shadow 150ms ease-out; }
+.team-role-avatar:hover, .team-role-avatar[aria-expanded=true] { box-shadow: var(--milo-shadow-hover); }
+.team-role-avatar:active { transform: scale(.97); }
+.team-role-avatar:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.team-role-avatar > svg { position: absolute; right: calc(var(--milo-space-1) * -1); bottom: calc(var(--milo-space-1) * -1); box-sizing: content-box; padding: var(--milo-space-1); border-radius: 50%; background: var(--milo-raised); box-shadow: var(--milo-shadow-raised); color: var(--milo-text-3); }
+.team-role-face-menu { position: absolute; left: 0; top: calc(100% + var(--milo-space-2)); z-index: 20; display: grid; gap: var(--milo-space-4); width: 240px; padding: var(--milo-space-4); border: 1px solid var(--milo-line); border-radius: var(--milo-r-lg); background: var(--milo-overlay); box-shadow: var(--milo-shadow-overlay); animation: milo-float-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.team-role-glyph { display: grid; gap: var(--milo-space-2); font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.team-role-state { flex: none; display: grid; justify-items: end; gap: var(--milo-space-2); padding-top: var(--milo-space-1); }
+.team-role-state small { font-size: var(--milo-fs-xs); color: var(--milo-text-3); white-space: nowrap; }
+.team-role-page .team-binding h2 { margin-bottom: var(--milo-space-1); }
+.team-role-page .team-binding-row { grid-template-columns: 96px minmax(0, 320px); }
+
+/* 技能：默认带全部只占一行；只带选中的时是一排标签 + 添加，点开搜索勾选。 */
+.team-skills h2 { align-items: center; }
+.team-skills-mode { margin-left: auto; font-weight: 400; }
+.team-skills-all { display: flex; align-items: center; gap: var(--milo-space-3); margin: 0; padding: var(--milo-space-4); border-radius: var(--milo-r-md); background: var(--milo-inset); font-size: var(--milo-fs-md); color: var(--milo-text-2); }
+.team-skills-all svg { flex: none; color: var(--milo-success); }
+.team-skills-all b { margin: 0 var(--milo-space-1); font-weight: 600; color: var(--milo-text-strong); }
+.team-skills-note { margin: 0; font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.team-skill-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--milo-space-2); }
+.team-skill-chip { display: inline-flex; align-items: center; gap: var(--milo-space-1); min-height: 32px; padding: 0 var(--milo-space-1) 0 var(--milo-space-3); border: 1px solid var(--milo-line); border-radius: var(--milo-r-pill); background: var(--milo-raised); font-size: var(--milo-fs-sm); color: var(--milo-text); }
+.team-skill-chip button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--milo-text-4); cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out; }
+.team-skill-chip button:hover { background: var(--milo-fill); color: var(--milo-text); }
+.team-skill-chip button:active { background: var(--milo-fill-strong); }
+.team-skill-chip button:focus-visible, .team-skill-add-button:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.team-skill-chip button:disabled, .team-skill-add-button:disabled { opacity: .5; cursor: default; }
+.team-skill-add { position: relative; display: inline-block; }
+.team-skill-add-button { display: inline-flex; align-items: center; gap: var(--milo-space-1); min-height: 32px; padding: 0 var(--milo-space-3); border: 1px dashed var(--milo-line-strong); border-radius: var(--milo-r-pill); background: transparent; font: inherit; font-size: var(--milo-fs-sm); color: var(--milo-accent-text); cursor: pointer; transition: background-color 150ms ease-out, border-color 150ms ease-out; }
+.team-skill-add-button:hover:not(:disabled), .team-skill-add-button[aria-expanded=true] { background: var(--milo-accent-softer); border-color: var(--milo-accent-line); }
+.team-skill-add-button:active:not(:disabled) { background: var(--milo-accent-soft); }
+.team-skill-picker { position: absolute; left: 0; top: calc(100% + var(--milo-space-2)); z-index: 20; width: 380px; max-width: calc(100vw - var(--milo-space-12)); padding: var(--milo-space-2); border: 1px solid var(--milo-line); border-radius: var(--milo-r-lg); background: var(--milo-overlay); box-shadow: var(--milo-shadow-overlay); animation: milo-float-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.team-skill-picker input { width: 100%; min-height: 36px; padding: 0 var(--milo-space-3); border: 0; border-radius: var(--milo-r-sm); outline: 0; background: var(--milo-fill); font: inherit; font-size: var(--milo-fs-sm); color: var(--milo-text); }
+.team-skill-picker input::placeholder { color: var(--milo-text-4); }
+.team-skill-picker input:focus-visible { box-shadow: var(--milo-ring); }
+.team-skill-picker ul { max-height: 232px; margin: var(--milo-space-2) 0 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.team-skill-option { display: flex; align-items: center; gap: var(--milo-space-3); width: 100%; min-height: 44px; padding: var(--milo-space-2) var(--milo-space-3); border: 0; border-radius: var(--milo-r-sm); background: transparent; font: inherit; text-align: left; cursor: pointer; transition: background-color 150ms ease-out; }
+.team-skill-option:hover, .team-skill-option:focus-visible { background: var(--milo-fill); outline: 0; }
+.team-skill-option:active { background: var(--milo-fill-strong); }
+.team-skill-option span { flex: 1; min-width: 0; display: grid; }
+.team-skill-option b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--milo-fs-sm); font-weight: 500; color: var(--milo-text-strong); }
+.team-skill-option small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--milo-fs-xs); color: var(--milo-text-3); }
+.team-skill-option svg { flex: none; color: var(--milo-accent); visibility: hidden; }
+.team-skill-option[aria-selected=true] svg { visibility: visible; }
+.team-skill-empty { margin: 0; padding: var(--milo-space-4) var(--milo-space-3); font-size: var(--milo-fs-sm); color: var(--milo-text-3); }
+.team-skill-chips + .team-skills-note { margin-top: var(--milo-space-1); }
+@media (prefers-reduced-motion: reduce) { .team-role-avatar, .team-skill-chip button, .team-skill-add-button, .team-skill-option { transition: none; } .team-role-face-menu, .team-skill-picker { animation: none; } }
+
+/* 群页（用户 12-09）：主体是任务板，顶上是群的进度条；一句话直接开成任务，点一行在右侧滑出这件任务。 */
+.task-header .team-header-title.is-group { flex: 0 1 auto; }
+.team-page-scroll { display: block; }
+.team-page { display: grid; gap: var(--milo-space-8); align-content: start; width: 100%; max-width: 760px; margin: 0 auto; padding: var(--milo-space-6) 0 var(--milo-space-8); }
+.team-page-empty { margin: var(--milo-space-12) 0 0; text-align: center; font-size: var(--milo-fs-sm); color: var(--milo-text-3); }
+.team-page .team-board-section { gap: var(--milo-space-2); }
+.team-page .team-board-section h3 { padding: 0 var(--milo-space-1); font-size: var(--milo-fs-sm); font-weight: 600; color: var(--milo-text-2); }
+.team-page .team-board-section h3 small { font-size: var(--milo-fs-sm); font-weight: 500; }
+.team-page .team-board-item { position: relative; display: flex; align-items: center; }
+.team-page .team-board-row { min-height: 64px; padding: var(--milo-space-3) var(--milo-space-4); border: 1px solid var(--milo-line); border-radius: var(--milo-r-lg); background: var(--milo-raised); box-shadow: var(--milo-shadow-raised); transition: border-color 150ms ease-out, box-shadow 150ms ease-out, transform 80ms ease-out; }
+.team-page .team-board-row:hover { border-color: var(--milo-line-strong); background: var(--milo-raised); box-shadow: var(--milo-shadow-hover); }
+.team-page .team-board-row:active { transform: scale(.995); }
+.team-page .team-board-row:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.team-page .team-board-row.is-wait, .team-page .team-board-row.is-stop { border-color: var(--milo-warning-line, var(--milo-warning)); background: linear-gradient(var(--milo-warning-soft), var(--milo-warning-soft)), var(--milo-raised); }
+.team-page .team-board-row.is-current { border-color: var(--milo-accent); box-shadow: 0 0 0 1px var(--milo-accent); }
+.team-page .team-board-text b { font-size: var(--milo-fs-md, 14px); font-weight: 600; }
+.team-page .team-board-text small { font-size: var(--milo-fs-sm); }
+.team-page .team-board-more { padding: var(--milo-space-1); font-size: var(--milo-fs-sm); }
+.team-page .team-board-item.is-flash .team-board-row { border-color: var(--milo-accent); }
+
+.task-header > .team-header-title.is-group { flex: 0 0 auto; }
+
+/* 群页任务卡片（12-09 第七版原型）：和任务页分配图同一套卡片 */
+.team-cards-section { display: grid; gap: var(--milo-space-3); }
+.team-cards-section h3 { display: flex; align-items: center; gap: var(--milo-space-2); margin: 0 var(--milo-space-1); font-size: var(--milo-fs-sm); font-weight: 600; color: var(--milo-text-2); }
+.team-cards-section h3 small { min-width: 20px; padding: 0 var(--milo-space-1); border-radius: var(--milo-r-pill); background: var(--milo-fill); text-align: center; font-size: var(--milo-fs-xs); font-weight: 600; color: var(--milo-text-3); }
+.team-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: var(--milo-space-4); }
+.team-page { max-width: 1080px; }
+.team-card { position: relative; display: grid; gap: var(--milo-space-3); padding: var(--milo-space-4) var(--milo-space-5); border: 1px solid var(--milo-line); border-radius: var(--milo-r-lg); background: var(--milo-raised); box-shadow: var(--milo-shadow-raised); animation: dv-pop 380ms var(--milo-ease-in) both; transition: box-shadow var(--milo-motion-fast) ease-out, transform var(--milo-motion-fast) ease-out, border-color var(--milo-motion-fast) ease-out; }
+.team-cards > :nth-child(2) { animation-delay: 60ms; } .team-cards > :nth-child(3) { animation-delay: 120ms; }
+.team-card:hover { border-color: var(--milo-line-strong); box-shadow: var(--milo-shadow-hover); transform: translateY(-2px); }
+.team-card.is-wait { border-color: var(--milo-warning-line); background: linear-gradient(160deg, var(--milo-warning-soft), transparent 65%), var(--milo-raised); box-shadow: 0 0 0 4px var(--milo-warning-soft), var(--milo-shadow-raised); }
+.team-card.is-run, .team-card.is-queued { border-color: var(--milo-accent-line); background: linear-gradient(160deg, var(--milo-accent-softer), transparent 65%), var(--milo-raised); }
+.team-card.is-done { background: linear-gradient(160deg, var(--milo-success-soft), transparent 55%), var(--milo-raised); }
+.team-card-main { display: grid; gap: var(--milo-space-3); min-width: 0; cursor: pointer; border-radius: var(--milo-r-md); }
+.team-card-main:active { transform: scale(.995); }
+.team-card-main:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 4px; }
+.team-card-top { display: flex; align-items: center; gap: var(--milo-space-2); min-width: 0; padding-right: var(--milo-space-8); }
+.team-card-top i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--milo-text-4); }
+.team-card.is-run .team-card-top i, .team-card.is-queued .team-card-top i { background: var(--milo-accent); animation: dv-breathe 1800ms ease-in-out infinite; }
+.team-card.is-wait .team-card-top i { background: var(--milo-warning); }
+.team-card.is-done .team-card-top i { background: var(--milo-success); }
+.team-card-top b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--milo-fs-lg); font-weight: 600; color: var(--milo-text-strong); }
+.team-card-sub { margin: calc(var(--milo-space-2) * -1) 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--milo-fs-sm); color: var(--milo-text-3); }
+.team-card.is-wait .team-card-sub { color: var(--milo-warning); }
+.team-card-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--milo-space-2); min-height: 24px; }
+.team-card-foot .team-result-chip { border: 0; font: inherit; font-size: var(--milo-fs-xs); font-weight: 600; cursor: pointer; transition: background-color var(--milo-motion-fast) ease-out, color var(--milo-motion-fast) ease-out; }
+.team-card-foot .team-result-chip:hover, .team-card-foot .team-result-chip[aria-expanded=true] { background: var(--milo-success); color: #fff; }
+.team-card-foot .team-result-chip:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+.team-card-age { font-size: var(--milo-fs-xs); color: var(--milo-text-4); font-variant-numeric: tabular-nums; }
+.team-card-more { position: absolute; top: var(--milo-space-3); right: var(--milo-space-3); width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--milo-r-sm); background: transparent; color: var(--milo-text-3); cursor: pointer; opacity: 0; transition: opacity var(--milo-motion-fast) ease-out, background-color var(--milo-motion-fast) ease-out; }
+.team-card:hover .team-card-more, .team-card-more:focus-visible, .team-card-more[aria-expanded=true] { opacity: 1; }
+.team-card-more:hover { background: var(--milo-fill); color: var(--milo-text); }
+.team-card-more:active { background: var(--milo-fill-strong, var(--milo-fill)); }
+.team-card-more:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+@media (hover: none) { .team-card-more { opacity: 1; } }
+.team-card-menu, .team-card-results { position: absolute; z-index: 20; padding: var(--milo-space-1); border: 1px solid var(--milo-line); border-radius: var(--milo-r-md); background: var(--milo-overlay, var(--milo-raised)); box-shadow: var(--milo-shadow-overlay); animation: dv-pop 150ms var(--milo-ease-in) both; }
+.team-card-menu { top: calc(var(--milo-space-3) + 36px); right: var(--milo-space-3); min-width: 160px; }
+.team-card-menu button { display: flex; align-items: center; gap: var(--milo-space-2); width: 100%; min-height: 36px; padding: 0 var(--milo-space-3); border: 0; border-radius: var(--milo-r-sm); background: transparent; font: inherit; font-size: var(--milo-fs-sm); color: var(--milo-text); text-align: left; cursor: pointer; transition: background-color var(--milo-motion-fast) ease-out, color var(--milo-motion-fast) ease-out; }
+.team-card-menu button:hover { background: var(--milo-fill); }
+.team-card-menu button:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: -2px; }
+.team-card-menu button.is-delete { color: var(--milo-danger); }
+.team-card-menu button.is-delete:hover { background: var(--milo-danger-soft); }
+.team-card:has(.team-card-results, .team-card-menu) { z-index: 30; }
+.team-card-results { position: fixed; z-index: 60; width: min(360px, calc(100vw - 48px)); max-height: 320px; overflow: auto; padding: var(--milo-space-2); }
+.team-card-results .task-output-list { margin: 0; }
+@media (prefers-reduced-motion: reduce) { .team-card, .team-card-menu, .team-card-results, .team-card-top i { animation: none !important; } .team-card, .team-card-more, .team-card-menu button { transition: none; } }

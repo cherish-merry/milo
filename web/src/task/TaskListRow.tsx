@@ -11,8 +11,8 @@ export function TaskListRow({ task, zh, selected, open, actions, status }: { tas
   const full = task.name || task.goal, title = firstLine(full) || (zh ? '未命名任务' : 'Untitled task')
   const marker = useTaskMarker(task)
   const base = status || taskStatus(task, zh)
-  // 没看的新回复：指示点亮成主色实心。
-  const tone: TaskTone = base.tone === 'idle' && marker === 'finished' ? 'new' : base.tone
+  // 没看的新回复（包括停下来要你处理的）：指示点亮成主色实心。
+  const tone: TaskTone = base.tone === 'idle' && (marker === 'finished' || marker === 'action' || marker === 'error') ? 'new' : base.tone
   const tail = tone === 'wait' ? (zh ? '等你' : 'Needs you') : tone === 'stop' ? (zh ? '停了' : 'Stopped') : relativeTime(task.updated_at, zh)
   return <div className={`task-list-row is-nested${selected ? ' is-selected' : ''}`} role="listitem">
     <button type="button" className="task-list-select" title={full} aria-current={selected ? 'page' : undefined} onClick={open}>

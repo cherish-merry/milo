@@ -1,6 +1,7 @@
 package task
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/milo-dev/milo/internal/prompt"
@@ -21,6 +22,11 @@ func taskPlanDigest(t *Task) string {
 	var b strings.Builder
 	for _, node := range t.Plan {
 		b.WriteString("- `" + node.ID + "` " + milestoneName(node) + "：" + normalizedStatus(node.Status))
+		if node.Event != "" {
+			b.WriteString("（" + singleLine(node.Event) + "）")
+		} else if t.Parent == nil {
+			b.WriteString("（没归到事件）")
+		}
 		b.WriteString("\n")
 	}
 	if len(t.Plan) > 0 {
@@ -46,10 +52,8 @@ func taskPlanStateLabel(t *Task) string {
 		return "待用户确认"
 	case PlanBlocked:
 		var names []string
-		for _, node := range t.Plan {
-			if normalizedStatus(node.Status) == NodeBlocked || normalizedStatus(node.Status) == "failed" {
-				names = append(names, milestoneName(node))
-			}
+		for _, node := range t.WaitingNodes() {
+			names = append(names, milestoneName(node))
 		}
 		return "成果「" + strings.Join(names, "、") + "」在等待用户"
 	case PlanReady:
@@ -70,7 +74,34 @@ func taskResumeBrief(store *prompt.PromptStore, t *Task) string {
 	return prompt.Text(store, "turn_notes", "plan", taskPlanDigest(t), "state", taskPlanStateLabel(t))
 }
 
+// unfiledNote 附在用户的话后面：旧任务的清单没归过事件，进度条要靠它分卡片，没归完每轮都提醒。
+// 还在等确认的清单、成员的子任务不用归。
+func unfiledNote(t *Task) string {
+	if t.Parent != nil || t.ChatOnly() {
+		return ""
+	}
+	var ids []string
+	for _, node := range t.Plan {
+		if node.Event == "" && normalizedStatus(node.Status) != NodeProposed {
+			ids = append(ids, "`"+node.ID+"` "+milestoneName(node))
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("（Milo：这个任务有 %d 项旧清单没归到事件，用户的进度条现在是乱的。除了上面的请求，这一轮必须先调一次 `%sUpdateProgress`，只给 `events`，把它们全部归好，再答用户；这一步不算查资料，回复里不用提。同一个目标下的追问、返工、修问题、出新版归成一件，按先后列，每件带一句 note。要归的项，按先后：%s）", len(ids), miloToolPrefix(t), strings.Join(ids, "、"))
+}
+
 const codexRuntime = "codex"
+
+// miloToolPrefix 是这个任务的运行时里 Milo 自带工具（UpdateProgress、Recall 等）名字的前缀：规则里写全名，
+// 模型不用自己去找。只写短名时 Codex 用小写关键字搜工具没搜到，改成手写 task.json、去磁盘翻记忆（12-07 实测多花约 55 秒）。
+func miloToolPrefix(t *Task) string {
+	if t.EffectiveRuntime() == LegacyTaskRuntime {
+		return "mcp__milo_task__"
+	}
+	return "mcp__milo__"
+}
 
 // instructionBlock 是会话级说明的一部分：name 标识内容种类，key 标识内容版本，变化时补发。
 type instructionBlock struct {
@@ -101,7 +132,12 @@ func taskInstructionBlocks(store *prompt.PromptStore, t *Task, workspace, taskDi
 	if t.GroupID != "" && t.ChatOnly() {
 		solo, group = "", "true"
 	}
-	rules := prompt.Text(store, rulesKey, "workspace", workspace, "task_dir", taskDir, "language", runner.LocaleName(locale), "codex", codex, "marker", marker, "solo", solo, "group", group)
+	// 成员子任务只做群主说明里的一件事：按事件分卡片、成果怎么放这两节不给（成员规则里另有交代），开场更小。
+	lead := "true"
+	if t.Parent != nil {
+		lead = ""
+	}
+	rules := prompt.Text(store, rulesKey, "workspace", workspace, "task_dir", taskDir, "language", runner.LocaleName(locale), "codex", codex, "marker", marker, "solo", solo, "group", group, "tools", miloToolPrefix(t), "lead", lead)
 	blocks := []instructionBlock{{name: "contract", key: contextHash(rules)[:12], text: rules}}
 	if connectors != "" {
 		blocks = append(blocks, instructionBlock{name: "connectors", key: contextHash(connectors)[:12], text: connectors})
@@ -127,4 +163,9 @@ func excerpt(value string, limit int) string {
 		return string(text[:limit]) + "…"
 	}
 	return string(text)
+}
+
+// TaskJSONGuide 是「task.json 怎么写」的细则：不常用，不放进每个会话的规则里，写成任务文件目录里的 task-json.md，要用时再读。
+func TaskJSONGuide(store *prompt.PromptStore, t *Task, taskDir string) string {
+	return prompt.Text(store, "task_json_guide", "task_dir", taskDir, "tools", miloToolPrefix(t)) + "\n"
 }

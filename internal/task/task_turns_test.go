@@ -118,7 +118,7 @@ func TestTurnsCarryRulesOnceAndFactsEveryTurn(t *testing.T) {
 	}
 
 	// Agent 在这一轮提出计划；它自己写的计划下一轮不必再告诉它。
-	h.agent.plan = []map[string]any{{"id": "a", "name": "周报初稿", "status": "proposed"}, {"id": "b", "name": "发到群里", "status": "proposed"}}
+	h.agent.plan = []map[string]any{{"id": "a", "name": "周报初稿", "event": "周报", "status": "proposed"}, {"id": "b", "name": "发到群里", "event": "周报", "status": "proposed"}}
 	h.say("帮我写周报")
 	if third := h.say("计划里第二步是做什么？"); third != "计划里第二步是做什么？" {
 		t.Fatalf("unchanged plan should not be repeated:\n%s", third)
@@ -134,7 +134,7 @@ func TestTurnsCarryRulesOnceAndFactsEveryTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	fourth := h.say("进展如何？")
-	if !strings.HasPrefix(fourth, "# 本轮任务状态\n\n") || !strings.Contains(fourth, "- `a` 周报初稿：blocked") || !strings.HasSuffix(fourth, "## 当前请求\n\n进展如何？") {
+	if !strings.HasPrefix(fourth, "# 本轮任务状态\n\n") || !strings.Contains(fourth, "- `a` 周报初稿：blocked（周报）") || !strings.HasSuffix(fourth, "## 当前请求\n\n进展如何？") {
 		t.Fatalf("fourth turn should carry the changed plan:\n%s", fourth)
 	}
 

@@ -1,17 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, ImageUp, ListChecks, MoreHorizontal, Trash2, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, ImageUp, ListChecks, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react'
 import { RuntimeIcon } from '../ui/BrandIcons'
 import { PlusIcon as Plus, Group as GroupIcon, FolderIcon as Folder } from '../ui/MiloIcons'
 import type { ListTask, MemberState, Task } from './model'
 import type { MentionItem } from '../ChatComposer'
 import { ageText } from './ComposerTabs'
+import { useUnread } from './attention'
 import { ModelSelector, fallbackName, type ModelController } from './ModelSelector'
 import type { RuntimeController } from './RuntimeSettings'
 import { openRuntimeSettings } from './runtimeStatus'
 import { WorkspacePicker } from './WorkspacePicker'
 import { effortLabel } from './effort'
 import { insideArtifactPreview, TaskOutputList } from './TaskArtifacts'
-import { roleColors, teamAPI, teamError, type Group, type Role, type RoleBinding, type RoleDraft, type TeamController } from './team'
+import { MiniFlow } from './DispatchView'
+import { roleColors, teamAPI, teamError, type Group, type Role, type RoleBinding, type RoleDraft, type RoleSkill, type TeamController } from './team'
 import { taskStatus, type TaskStatus, type TaskTone } from './taskStatus'
 import { SidebarFold, SidebarHeading } from './Sidebar'
 import { TaskListRow } from './TaskListRow'
@@ -155,6 +158,10 @@ function groupRows(group: Group, tasks: ListTask[], roles: Role[], zh: boolean):
   const board = groupBoard(group, tasks, roles, zh)
   return { recent: [...board.wait, ...board.run, ...board.done, ...board.accepted], older: board.older }
 }
+// 群聊里有没看的新回复：群名后面亮一个点，和任务行的新回复同一个颜色。
+function GroupUnread({ chat, zh }: { chat?: string; zh: boolean }) {
+  return useUnread(chat) ? <i className="task-list-dot is-new team-group-unread" role="img" aria-label={zh ? '有新回复' : 'New reply'} title={zh ? '有新回复' : 'New reply'} /> : null
+}
 export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, create }: { team: TeamController; tasks: ListTask[]; zh: boolean; selectedId?: string; open: (id: string) => void; openTopic?: (chatId: string, taskId: string) => void; create: () => void }) {
   const [shut, setShut] = useState<Record<string, boolean>>({}), [expanded, setExpanded] = useState<Record<string, boolean>>({})
   // 左栏的任务行点了就打开任务（落到干活的那页），不再跳群聊话题（用户 11-20 夜）；openTopic 留给群行。
@@ -196,7 +203,7 @@ export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, cre
             if (selected || !group.chat_task) setShut(value => ({ ...value, [group.id]: !closed }))
             else { open(group.chat_task); if (closed) setShut(value => ({ ...value, [group.id]: false })) }
           }}>
-            <b className="task-list-title">{group.name}</b>
+            <b className="task-list-title">{group.name}<GroupUnread chat={group.chat_task} zh={zh} /></b>
             <span className={`task-list-status ${line.wait ? 'is-wait' : 'is-idle'}`}><AvatarStack roles={membersOf(group, team.roles)} owner={ownerOf(group, team.roles, zh)} /><span className="task-list-status-text">{line.text}</span></span>
           </button>
           <span className="task-folder-actions"><button type="button" className="task-folder-action is-danger" aria-label={zh ? `删除群「${group.name}」` : `Delete group “${group.name}”`} title={zh ? `删除群「${group.name}」` : `Delete group “${group.name}”`} disabled={!!removing} onClick={() => void removeGroup(group)}><Trash2 size={14} aria-hidden="true" /></button></span>
@@ -212,10 +219,9 @@ export function GroupSection({ team, tasks, zh, selectedId, open, openTopic, cre
 }
 
 // 群聊和群下任务的页头：群名，第二行工作目录和群主；右侧一颗汇总药丸（点开是任务板），最右成员药丸。
-export function GroupHeader({ group, team, tasks, zh, open, openTopic, chat, fold, unfold }: { group: Group; team: TeamController; tasks: ListTask[]; zh: boolean; open: (id: string) => void; openTopic?: (chatId: string, taskId: string) => void; fold?: (taskId: string) => void; unfold?: (taskId: string) => void; chat: boolean }) {
+export function GroupHeader({ group, team, tasks, zh, open, openTopic, chat, fold, unfold, remove }: { group: Group; team: TeamController; tasks: ListTask[]; zh: boolean; open: (id: string) => void; openTopic?: (chatId: string, taskId: string) => void; fold?: (taskId: string) => void; unfold?: (taskId: string) => void; remove?: (taskId: string, name: string) => Promise<void>; chat: boolean }) {
   return <>
-    {chat && <div className="team-header-title"><h1>{group.name}</h1><p>{[group.workspace?.path ? homePath(group.workspace.path) : '', `${zh ? '群主' : 'Owner'} ${ownerOf(group, team.roles, zh).name} · ${bindingText(ownerOf(group, team.roles, zh).binding, zh, false)}`].filter(Boolean).join(' · ')}</p></div>}
-    {chat && <GroupBoard group={group} team={team} tasks={tasks} zh={zh} open={open} openTopic={openTopic && group.chat_task ? id => openTopic(group.chat_task!, id) : undefined} fold={fold} unfold={unfold} />}
+    {chat && <div className="team-header-title is-group"><h1>{group.name}</h1></div>}
     {chat && <GroupFolders group={group} team={team} zh={zh} />}
     <GroupMembers group={group} team={team} tasks={tasks} zh={zh} open={open} />
   </>
@@ -257,7 +263,7 @@ export function GroupFolders({ group, team, zh }: { group: Group; team: TeamCont
 // 汇总药丸和任务板：几个在做、几个等你、几个待验收；点开三段“等你 / 在做 / 做好了”，每行是名字、此刻在做什么或等什么、谁、多久了。
 // 验收通过的从板上消失。
 // 任务板的行落到群聊里那个任务的话题（openTopic），没有时开任务页。
-export function GroupBoard({ group, team, tasks, zh, open: openTask, openTopic, fold, unfold }: { group: Group; team: TeamController; tasks: ListTask[]; zh: boolean; open: (id: string) => void; openTopic?: (taskId: string) => void; fold?: (taskId: string) => void; unfold?: (taskId: string) => void }) {
+export function GroupBoard({ group, team, tasks, zh, open: openTask, openTopic, fold, unfold, remove, inline, current }: { inline?: boolean; current?: string; group: Group; team: TeamController; tasks: ListTask[]; zh: boolean; open: (id: string) => void; openTopic?: (taskId: string) => void; fold?: (taskId: string) => void; unfold?: (taskId: string) => void; remove?: (taskId: string, name: string) => Promise<void> }) {
   const [open, setOpen] = useState(false), [more, setMore] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -271,7 +277,23 @@ export function GroupBoard({ group, team, tasks, zh, open: openTask, openTopic, 
   const board = groupBoard(group, tasks, team.roles, zh)
   const total = board.wait.length + board.run.length + board.done.length
   const [foldedOpen, setFoldedOpen] = useState(false)
-  if (!total && !board.older.length && !board.folded.length) return null
+  // 收起的任务可以彻底删掉（用户 12-08：群里的任务越积越多，直接删、不进回收区）：连同成员做的部分和结果一起删，不可恢复，所以先确认。
+  const { confirm, confirmation } = useConfirmation()
+  const [removing, setRemoving] = useState(false), [removeError, setRemoveError] = useState('')
+  async function removeTasks(list: ListTask[]) {
+    if (!remove || removing || !list.length) return
+    const title = list[0].name || list[0].goal
+    const live = list.length === 1 && ['running', 'queued'].includes(list[0].status)
+    if (!await confirm(zh
+      ? `${list.length > 1 ? `删除收起的 ${list.length} 个任务` : `删除「${title}」`}？${live ? '它还在做，会先停下它和成员，' : ''}对话、成员做的部分和结果会一起永久删除，无法恢复。项目里改过的文件不受影响。`
+      : `${list.length > 1 ? `Delete ${list.length} folded tasks` : `Delete “${title}”`}? The conversation, the members’ work and the results will be permanently deleted. Files changed in your project are not affected.`)) return
+    setRemoving(true); setRemoveError('')
+    let left = 0
+    for (const item of list) { try { await remove(item.id, item.name || item.goal) } catch { left++ } }
+    if (left) setRemoveError(zh ? `有 ${left} 个没删掉，稍后再试一次。` : `${left} could not be deleted. Try again in a moment.`)
+    setRemoving(false)
+  }
+  if (!inline && !total && !board.older.length && !board.folded.length) return confirmation
   const counts = [{ tone: 'run', n: board.run.length, label: zh ? '在做' : 'running' }, { tone: 'wait', n: board.wait.length, label: zh ? '@你' : '@you' }, { tone: 'done', n: board.done.length, label: zh ? '做好了' : 'done' }].filter(item => item.n > 0)
   // 做好了的任务由用户“收起”（归档）：收起后不再出现在药丸、左栏和群主的事实里，代替原来的 7 天时效（用户 11-21：任务越积越多）。
   const foldable = (tone: TaskTone) => !!fold && tone === 'done'
@@ -279,8 +301,8 @@ export function GroupBoard({ group, team, tasks, zh, open: openTask, openTopic, 
     <h3>{title}<small>{rows.length}</small>{foldable(tone) && rows.length > 1 && <button type="button" className="team-board-fold-all" onClick={() => { for (const row of rows) fold!(row.task.id) }}>{zh ? '全部收起' : 'Fold all'}</button>}</h3>
     {rows.map(({ task, status }) => {
       const outputs = (task.outputs || []).filter(output => output.status !== 'missing').length
-      return <div key={task.id} className="team-board-item">
-        <button type="button" className={`team-board-row is-${status.tone}`} onClick={() => { setOpen(false); (openTopic || openTask)(task.id) }}>
+      return <div key={task.id} className="team-board-item" data-topic={task.id}>
+        <button type="button" className={`team-board-row is-${status.tone}${current === task.id ? ' is-current' : ''}`} aria-current={current === task.id ? 'true' : undefined} onClick={() => { setOpen(false); (openTopic || openTask)(task.id) }}>
           <i aria-hidden="true" />
           <span className="team-board-text"><b>{task.name || task.goal}</b><small>{status.text}</small></span>
           {status.tone === 'done' && outputs > 0 ? <span className="team-result-chip">{zh ? `结果 ${outputs}` : `Results ${outputs}`}</span> : status.who ? <span className="team-board-who"><RoleAvatar glyph={status.who.glyph || [...status.who.name][0] || '?'} color={status.who.color} owner={!status.who.color} size="xs" />{status.who.name}</span> : null}
@@ -291,26 +313,79 @@ export function GroupBoard({ group, team, tasks, zh, open: openTask, openTopic, 
       </div>
     })}
   </div>
+  const cards = (title: string, rows: BoardRow[], tone: TaskTone) => rows.length > 0 && <div className={`team-cards-section is-${tone}`}>
+    <h3>{title}<small>{rows.length}</small>{foldable(tone) && rows.length > 1 && <button type="button" className="team-board-fold-all" onClick={() => { for (const row of rows) fold!(row.task.id) }}>{zh ? '全部收起' : 'Fold all'}</button>}</h3>
+    <div className="team-cards">{rows.map(({ task, status }) => <BoardCard key={task.id} task={task} status={status} owner={board.owner} roles={team.roles} zh={zh} open={() => (openTopic || openTask)(task.id)} fold={foldable(status.tone) ? () => fold!(task.id) : undefined} remove={remove ? () => void removeTasks([task]) : undefined} />)}</div>
+  </div>
+  const lists = <>
+      {(inline ? cards : section)(inline ? (zh ? '等你' : 'Needs you') : (zh ? '@你' : '@you'), board.wait, 'wait')}
+      {(inline ? cards : section)(zh ? '在做' : 'Running', board.run, 'run')}
+      {(inline ? cards : section)(zh ? '做好了' : 'Done', board.done, 'done')}
+      {board.older.length > 0 && (more ? section(zh ? '更早的' : 'Older', board.older, 'idle') : <button type="button" className="team-board-more" onClick={() => setMore(true)}>{zh ? `更早的 ${board.older.length} 个 ›` : `${board.older.length} older ›`}</button>)}
+      {board.folded.length > 0 && (foldedOpen
+        ? <div className="team-board-section is-idle team-board-folded">
+          <h3>{zh ? '收起的' : 'Folded'}<small>{board.folded.length}</small><button type="button" className="team-board-fold-all" onClick={() => setFoldedOpen(false)}>{zh ? '藏起来' : 'Hide'}</button>{remove && board.folded.length > 1 && <button type="button" className="team-board-fold-all is-delete" disabled={removing} onClick={() => void removeTasks(board.folded.map(row => row.task))}>{zh ? '全部删除' : 'Delete all'}</button>}</h3>
+          {board.folded.map(({ task }) => <div key={task.id} className="team-board-item">
+            <button type="button" className="team-board-row is-idle" onClick={() => { setOpen(false); openTask(task.id) }}><i aria-hidden="true" /><span className="team-board-text"><b>{task.name || task.goal}</b><small>{zh ? '已收起 · 点开看任务' : 'Folded · open the task'}</small></span><small className="team-board-age">{ageText(task.updated_at, zh)}</small><ChevronRight size={14} aria-hidden="true" /></button>
+            {(unfold || remove) && <span className="team-board-acts">
+              {unfold && <button type="button" className="team-board-fold is-unfold" title={zh ? '恢复：重新出现在任务板和群主的事实里' : 'Restore to the board'} aria-label={zh ? `恢复「${task.name || task.goal}」` : `Restore “${task.name || task.goal}”`} onClick={() => unfold(task.id)}>{zh ? '恢复' : 'Restore'}</button>}
+              {remove && <button type="button" className="team-board-fold is-delete" disabled={removing} title={zh ? '删除：永久删掉，无法恢复' : 'Delete permanently'} aria-label={zh ? `删除「${task.name || task.goal}」` : `Delete “${task.name || task.goal}”`} onClick={() => void removeTasks([task])}>{zh ? '删除' : 'Delete'}</button>}
+            </span>}
+          </div>)}
+        </div>
+        : <button type="button" className="team-board-more" onClick={() => setFoldedOpen(true)}>{zh ? `收起的 ${board.folded.length} 个 ›` : `${board.folded.length} folded ›`}</button>)}
+      {removeError && <p className="team-board-error" role="alert"><AlertTriangle size={14} aria-hidden="true" />{removeError}</p>}
+  </>
+  // 群页的主体就是这块任务板（用户 12-09：群页照原型改成任务板，一句话直接成任务）；点一行在右侧滑出这件任务。
+  if (inline) return <div className="team-page">
+    {!total && !board.folded.length && <p className="team-page-empty">{zh ? '还没有任务。在下面说一句想做的事。' : 'No tasks yet. Say what you need below.'}</p>}
+    {lists}
+    {confirmation}
+  </div>
   return <div className="team-board" ref={root}>
     <button type="button" className={`team-board-pill ${board.wait.length ? 'is-wait' : ''}`} aria-expanded={open} aria-haspopup="dialog" aria-label={zh ? '任务板' : 'Task board'} onClick={() => setOpen(!open)}>
       {counts.map(item => <span key={item.tone} className={`is-${item.tone}`}><i aria-hidden="true" /><b>{item.n}</b>{item.label}</span>)}<ChevronDown size={14} aria-hidden="true" />
     </button>
     {open && <div className="team-board-menu" role="dialog" aria-label={zh ? '任务板' : 'Task board'}>
-      {section(zh ? '@你' : '@you', board.wait, 'wait')}
-      {section(zh ? '在做' : 'Running', board.run, 'run')}
-      {section(zh ? '做好了' : 'Done', board.done, 'done')}
-      {board.older.length > 0 && (more ? section(zh ? '更早的' : 'Older', board.older, 'idle') : <button type="button" className="team-board-more" onClick={() => setMore(true)}>{zh ? `更早的 ${board.older.length} 个 ›` : `${board.older.length} older ›`}</button>)}
-      {board.folded.length > 0 && (foldedOpen
-        ? <div className="team-board-section is-idle team-board-folded">
-          <h3>{zh ? '收起的' : 'Folded'}<small>{board.folded.length}</small><button type="button" className="team-board-fold-all" onClick={() => setFoldedOpen(false)}>{zh ? '藏起来' : 'Hide'}</button></h3>
-          {board.folded.map(({ task }) => <div key={task.id} className="team-board-item">
-            <button type="button" className="team-board-row is-idle" onClick={() => { setOpen(false); openTask(task.id) }}><i aria-hidden="true" /><span className="team-board-text"><b>{task.name || task.goal}</b><small>{zh ? '已收起 · 点开看任务' : 'Folded · open the task'}</small></span><small className="team-board-age">{ageText(task.updated_at, zh)}</small><ChevronRight size={14} aria-hidden="true" /></button>
-            {unfold && <button type="button" className="team-board-fold is-unfold" title={zh ? '恢复：重新出现在任务板和群主的事实里' : 'Restore to the board'} aria-label={zh ? `恢复「${task.name || task.goal}」` : `Restore “${task.name || task.goal}”`} onClick={() => unfold(task.id)}>{zh ? '恢复' : 'Restore'}</button>}
-          </div>)}
-        </div>
-        : <button type="button" className="team-board-more" onClick={() => setFoldedOpen(true)}>{zh ? `收起的 ${board.folded.length} 个 ›` : `${board.folded.length} folded ›`}</button>)}
+      {lists}
       <p className="team-board-foot">{zh ? '点一行到群聊里它的话题。' : 'Each row jumps to its topic in the group chat.'}</p>
     </div>}
+    {confirmation}
+  </div>
+}
+
+
+// 群页的一张任务卡片：和任务页的分配图同一套样式（用户 12-09：群页风格要和任务页一致）。
+// 点卡片进任务页；「结果」弹出文件，点开就预览；右上角「⋯」收起、删除（在做的也能删，先停下再删）。
+function BoardCard({ task, status, owner, roles, zh, open, fold, remove }: { task: ListTask; status: TaskStatus; owner: { name: string; glyph: string; color?: string; image?: string }; roles: Role[]; zh: boolean; open: () => void; fold?: () => void; remove?: () => void }) {
+  const [menu, setMenu] = useState(false), [results, setResults] = useState<{ top?: number; bottom?: number; right: number }>()
+  const root = useRef<HTMLDivElement>(null), pop = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu && !results) return
+    const onDown = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node) && !pop.current?.contains(event.target as Node) && !insideArtifactPreview(event.target)) { setMenu(false); setResults(undefined) } }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('.fp-backdrop')) { setMenu(false); setResults(undefined) } }
+    window.addEventListener('mousedown', onDown); window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
+  }, [menu, results])
+  const outputs = (task.outputs || []).filter(output => output.status !== 'missing')
+  const live = ['running', 'queued'].includes(task.status)
+  const tone = status.tone === 'stop' ? 'wait' : status.tone
+  return <div className={`team-card is-${tone}`} ref={root}>
+    <div className="team-card-main" role="link" tabIndex={0} onClick={open} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open() } }}>
+      <div className="team-card-top"><i aria-hidden="true" /><b>{task.name || task.goal}</b></div>
+      <p className="team-card-sub">{status.text}</p>
+      <MiniFlow task={task} roles={roles} lead={owner} zh={zh} />
+    </div>
+    <div className="team-card-foot">
+      {outputs.length > 0 && <button type="button" className="team-result-chip" aria-expanded={!!results} onClick={event => { setMenu(false); if (results) { setResults(undefined); return } const r = event.currentTarget.getBoundingClientRect(); const below = window.innerHeight - r.bottom > 240; setResults(below ? { top: r.bottom + 8, right: window.innerWidth - r.right } : { bottom: window.innerHeight - r.top + 8, right: window.innerWidth - r.right }) }}>{zh ? `结果 ${outputs.length}` : `Results ${outputs.length}`}</button>}
+      <span className="team-card-age">{ageText(task.updated_at, zh)}</span>
+    </div>
+    {(fold || remove) && <button type="button" className="team-card-more" aria-label={zh ? `「${task.name || task.goal}」的更多操作` : `More for “${task.name || task.goal}”`} aria-haspopup="menu" aria-expanded={menu} onClick={() => { setResults(undefined); setMenu(!menu) }}><MoreHorizontal size={16} aria-hidden="true" /></button>}
+    {menu && <div className="team-card-menu" role="menu">
+      {fold && <button type="button" role="menuitem" onClick={() => { setMenu(false); fold() }}>{zh ? '收起' : 'Fold'}</button>}
+      {remove && <button type="button" role="menuitem" className="is-delete" onClick={() => { setMenu(false); remove() }}><Trash2 size={14} aria-hidden="true" />{live ? (zh ? '停下并删除' : 'Stop and delete') : (zh ? '删除' : 'Delete')}</button>}
+    </div>}
+    {results && createPortal(<div ref={pop} className="team-card-results" style={results} role="dialog" aria-label={zh ? '结果' : 'Results'}><TaskOutputList task={task} outputs={outputs} zh={zh} /></div>, document.body)}
   </div>
 }
 
@@ -497,10 +572,75 @@ export function RolesPage({ team, zh, runtimes, models, toggle, openTask }: { te
 const efforts = ['', 'low', 'medium', 'high']
 
 // 编辑角色：头部大头像和配色、名字、职责一句、启用；中间绑定三个控件；右侧实时预览它在任务列表、对话、进度图里的样子。
+// 角色带哪些技能：默认带全部，只占一行；切到「只带选中的」才出现选中的标签和「添加」，点开搜索勾选（用户 12-09：不要把全部技能列出来勾，而是按需选择）。
+// Claude Code 和 Codex 会把没选的从开场里拿掉；别的运行时做不到，同样能选，如实写一句效果。
+const skillSwitchRuntimes = new Set(['claude-code', 'codex'])
+function RoleSkills({ zh, runtime, mode, picked, legacyOff, change, disabled }: { zh: boolean; runtime: string; mode: '' | 'some'; picked: string[]; legacyOff: string[]; change: (mode: '' | 'some', picked: string[]) => void; disabled?: boolean }) {
+  const [skills, setSkills] = useState<RoleSkill[] | null>(null), [failed, setFailed] = useState('')
+  const [open, setOpen] = useState(false), [query, setQuery] = useState('')
+  const root = useRef<HTMLSpanElement>(null), search = useRef<HTMLInputElement>(null), add = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    let live = true
+    teamAPI.skills().then(list => { if (live) setSkills(list) }).catch(e => { if (live) setFailed(teamError(e)) })
+    return () => { live = false }
+  }, [])
+  const names = useMemo(() => [...new Set((skills || []).filter(skill => (skill.runtimes || []).includes(runtime)).map(skill => skill.name))].sort((a, b) => a.localeCompare(b)), [skills, runtime])
+  const describe = useMemo(() => new Map((skills || []).map(skill => [skill.name, skill.description])), [skills])
+  // 旧存法记的是取消勾选的名单：技能读到后换算成「只带选中的」，保存一次就是新存法。
+  useEffect(() => { if (skills && mode !== 'some' && legacyOff.length) change('some', names.filter(name => !legacyOff.includes(name))) }, [skills, mode, legacyOff, names, change])
+  useEffect(() => {
+    if (!open) return
+    // 面板在页面靠下的位置打开时会被挡住一截：先滚到看得全，再把光标放进搜索框。
+    root.current?.querySelector('.team-skill-picker')?.scrollIntoView({ block: 'nearest' })
+    search.current?.focus({ preventScroll: true })
+    const onDown = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) { setOpen(false); setQuery('') } }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); setQuery(''); add.current?.focus() } }
+    window.addEventListener('mousedown', onDown); window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
+  }, [open])
+  const some = mode === 'some'
+  const shown = names.filter(name => !query.trim() || `${name} ${describe.get(name) || ''}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const toggle = (name: string) => change('some', picked.includes(name) ? picked.filter(item => item !== name) : [...picked, name])
+  return <section className="team-card team-binding team-skills">
+    <h2>{zh ? '技能' : 'Skills'}{skills && names.length > 0 && <small>{some ? (zh ? `${picked.length} / ${names.length} 个` : `${picked.length} of ${names.length}`) : (zh ? `${names.length} 个` : `${names.length}`)}</small>}
+      {skills && names.length > 0 && <span className="team-segmented team-skills-mode" role="radiogroup" aria-label={zh ? '带哪些技能' : 'Which skills'}>
+        <button type="button" role="radio" aria-checked={!some} disabled={disabled} onClick={() => { setOpen(false); change('', picked) }}>{zh ? '全部' : 'All'}</button>
+        <button type="button" role="radio" aria-checked={some} disabled={disabled} onClick={() => change('some', picked)}>{zh ? '只带选中的' : 'Only picked'}</button>
+      </span>}</h2>
+    {failed ? <p className="team-warn" role="alert">{zh ? '技能没读出来：' : 'Could not load skills: '}{failed}</p>
+      : !skills ? <p className="team-skills-note" role="status">{zh ? '正在读取技能…' : 'Loading skills…'}</p>
+      : !names.length ? <p className="team-skills-note">{zh ? '这个运行时还没有装技能。' : 'No skills installed for this runtime.'}</p>
+      : !some ? <p className="team-skills-all"><Check size={16} aria-hidden="true" /><span>{zh ? <>带上<b>全部 {names.length} 个</b>，以后新装的也自动带上</> : <>All <b>{names.length}</b> skills, including ones installed later</>}</span></p>
+      : <>
+        <div className="team-skill-chips">
+          {picked.map(name => <span key={name} className="team-skill-chip" title={describe.get(name) || undefined}>{name}<button type="button" disabled={disabled} aria-label={zh ? `移除 ${name}` : `Remove ${name}`} onClick={() => toggle(name)}><X size={12} aria-hidden="true" /></button></span>)}
+          <span className="team-skill-add" ref={root}>
+            <button type="button" ref={add} className="team-skill-add-button" disabled={disabled} aria-haspopup="listbox" aria-expanded={open} onClick={() => { setOpen(!open); setQuery('') }}><Plus size={14} aria-hidden="true" />{picked.length ? (zh ? '添加' : 'Add') : (zh ? '添加技能' : 'Add skills')}</button>
+            {open && <div className="team-skill-picker" role="dialog" aria-label={zh ? '添加技能' : 'Add skills'}>
+              <input ref={search} type="text" value={query} placeholder={zh ? '搜技能名或用途' : 'Search by name or use'} aria-label={zh ? '搜索技能' : 'Search skills'} onChange={event => setQuery(event.target.value)} />
+              {shown.length ? <ul role="listbox" aria-multiselectable="true">{shown.map(name => <li key={name}><button type="button" className="team-skill-option" role="option" aria-selected={picked.includes(name)} onClick={() => toggle(name)}><span><b>{name}</b><small>{describe.get(name) || ''}</small></span><Check size={16} aria-hidden="true" /></button></li>)}</ul>
+                : <p className="team-skill-empty">{zh ? '没有叫这个的技能' : 'No skill matches'}</p>}
+            </div>}
+          </span>
+        </div>
+        {!skillSwitchRuntimes.has(runtime) && <p className="team-skills-note">{zh ? `${fallbackName(runtime)} 不能隐藏没选的技能：它仍会看到全部技能的名字，Milo 会要求它只用上面这几个。` : `${fallbackName(runtime)} cannot hide the others: it still sees every skill name, and Milo tells it to use only these.`}</p>}
+      </>}
+  </section>
+}
+
 function RoleEditor({ role, team, zh, runtimes, models, toggle, close, copy }: { role?: Role; team: TeamController; zh: boolean; runtimes: RuntimeController; models: ModelController; toggle?: ReactNode; close: () => void; copy: (role: Role) => void }) {
   const fresh = !role?.id
-  const [draft, setDraft] = useState<RoleDraft & { enabled: boolean }>(() => role ? { name: fresh ? `${role.name}${zh ? '（副本）' : ' copy'}` : role.name, avatar: role.avatar, job: role.job, binding: role.binding, enabled: fresh ? true : role.enabled } : { name: '', avatar: { glyph: '', color: roleColors[team.roles.length % roleColors.length] }, job: '', binding: { runtime: runtimes.draft, model: models.value(runtimes.draft), effort: '' }, enabled: true })
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [menu, setMenu] = useState(false), [confirming, setConfirming] = useState(false)
+  const [draft, setDraft] = useState<RoleDraft & { enabled: boolean }>(() => role ? { name: fresh ? `${role.name}${zh ? '（副本）' : ' copy'}` : role.name, avatar: role.avatar, job: role.job, binding: role.binding, skills_mode: role.skills_mode || '', skills: role.skills || [], skills_off: role.skills_off || [], enabled: fresh ? true : role.enabled } : { name: '', avatar: { glyph: '', color: roleColors[team.roles.length % roleColors.length] }, job: '', binding: { runtime: runtimes.draft, model: models.value(runtimes.draft), effort: '' }, enabled: true })
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [menu, setMenu] = useState(false), [confirming, setConfirming] = useState(false), [face, setFace] = useState(false)
+  const faceRoot = useRef<HTMLDivElement>(null)
+  const changeSkills = useCallback((skills_mode: '' | 'some', skills: string[]) => setDraft(value => ({ ...value, skills_mode, skills, skills_off: [] })), [])
+  useEffect(() => {
+    if (!face) return
+    const onDown = (event: MouseEvent) => { if (!faceRoot.current?.contains(event.target as Node)) setFace(false) }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setFace(false) }
+    window.addEventListener('mousedown', onDown); window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
+  }, [face])
   const glyph = draft.avatar.glyph.trim() || [...draft.name.trim()][0] || '?'
   const name = draft.name.trim() || (zh ? '新角色' : 'New role')
   const menuRoot = useRef<HTMLDivElement>(null), nameInput = useRef<HTMLInputElement>(null)
@@ -539,42 +679,30 @@ function RoleEditor({ role, team, zh, runtimes, models, toggle, close, copy }: {
         </div>}
       </div>
     </header>
-    <form className="team-page team-editor" onSubmit={event => { event.preventDefault(); void save() }}>
-      <div className="team-editor-main">
-        <section className="team-card team-editor-hero">
-          <div className="team-editor-face">
-            <label className="team-face-glyph" title={draft.avatar.image ? undefined : (zh ? '点头像换字' : 'Change the glyph')}><RoleAvatar glyph={glyph} color={draft.avatar.color} image={draft.avatar.image} size="xl" /><input value={draft.avatar.glyph} maxLength={2} aria-label={zh ? '头像上的字' : 'Avatar glyph'} onChange={event => setDraft(value => ({ ...value, avatar: { ...value.avatar, glyph: event.target.value } }))} /></label>
-            <AvatarUpload zh={zh} image={draft.avatar.image} disabled={busy} change={image => setDraft(value => ({ ...value, avatar: { ...value.avatar, image } }))} />
+    <form className="team-page team-role-page" onSubmit={event => { event.preventDefault(); void save() }}>
+      <section className="team-card team-role-hero">
+        <div className="team-role-face" ref={faceRoot}>
+          <button type="button" className="team-role-avatar" aria-label={zh ? '换头像' : 'Change avatar'} aria-haspopup="dialog" aria-expanded={face} onClick={() => setFace(!face)}><RoleAvatar glyph={glyph} color={draft.avatar.color} image={draft.avatar.image} size="xl" /><Pencil size={14} aria-hidden="true" /></button>
+          {face && <div className="team-role-face-menu" role="dialog" aria-label={zh ? '头像' : 'Avatar'}>
+            <label className="team-role-glyph"><span>{zh ? '头像上的字' : 'Glyph'}</span><input className="team-input" value={draft.avatar.glyph} maxLength={2} placeholder={glyph} onChange={event => setDraft(value => ({ ...value, avatar: { ...value.avatar, glyph: event.target.value } }))} /></label>
             <div className="team-swatches" role="radiogroup" aria-label={zh ? '头像颜色' : 'Avatar color'}>{roleColors.map(color => <button type="button" key={color} role="radio" aria-checked={draft.avatar.color === color} aria-label={color} className={`team-swatch ${color}`} onClick={() => setDraft(value => ({ ...value, avatar: { ...value.avatar, color } }))} />)}</div>
-          </div>
-          <div className="team-editor-words">
-            <input ref={nameInput} className="team-name-input" value={draft.name} maxLength={40} placeholder={zh ? '角色的名字' : 'Role name'} aria-label={zh ? '名字' : 'Name'} aria-invalid={!!error && !draft.name.trim()} aria-describedby={error ? 'team-editor-error' : undefined} onChange={event => { setError(''); setDraft(value => ({ ...value, name: event.target.value })) }} />
-            {error && <small className="team-error" id="team-editor-error" role="alert">{error}</small>}
-            <label className="team-job"><input className="team-input" value={draft.job} maxLength={300} placeholder={zh ? '职责一句话，比如：实现和修改代码：接口、页面、脚本' : 'One-line job, e.g. Build and change code: APIs, pages, scripts'} aria-label={zh ? '职责' : 'Job'} onChange={event => setDraft(value => ({ ...value, job: event.target.value }))} /><small>{zh ? '群主据此决定派不派' : 'The owner decides by this'}</small></label>
-          </div>
-          <div className="team-editor-state"><Switch checked={draft.enabled} label={zh ? '启用' : 'Enabled'} onChange={enabled => setDraft(value => ({ ...value, enabled }))} /><small>{draft.enabled ? (zh ? '启用' : 'On') : (zh ? '停用' : 'Off')}{working ? (zh ? ` · 在 ${working} 个任务里` : ` · in ${working} tasks`) : ''}</small></div>
-        </section>
-        <section className="team-card team-binding">
-          <h2>{zh ? '绑定' : 'Binding'}<small>{zh ? '模型随时可以换，换了角色不变；正在跑的任务下一轮生效' : 'Swap the model anytime; running tasks pick it up next turn'}</small></h2>
-          <div className="team-binding-row"><span className="team-binding-label">{zh ? '运行时 · 模型' : 'Runtime · model'}</span><span className="team-control is-boxed"><ModelSelector zh={zh} runtimes={runtimes} models={models} value={{ runtime: draft.binding.runtime, model: draft.binding.model || '' }} choose={choice => setDraft(value => ({ ...value, binding: { runtime: choice.runtime, model: choice.model, effort: value.binding.effort } }))} disabled={busy} /></span><small>{zh ? '和任务里的模型菜单一样，含自定义连接' : 'Same menu as in tasks, including custom connections'}</small></div>
-          <div className="team-binding-row"><span className="team-binding-label" id="team-effort">{zh ? '推理强度' : 'Effort'}</span><span className="team-segmented" role="radiogroup" aria-labelledby="team-effort">{efforts.map(effort => <button type="button" role="radio" key={effort || 'default'} aria-checked={(draft.binding.effort || '') === effort} onClick={() => setDraft(value => ({ ...value, binding: { ...value.binding, effort } }))}>{effort ? effortLabel(effort, zh) : (zh ? '默认' : 'Default')}</button>)}</span></div>
-          {role?.unavailable && <p className="team-warn" role="note">{zh ? '暂时派不了：' : 'Unavailable: '}{role.unavailable}</p>}
-        </section>
-      </div>
-      <aside className="team-card team-preview" aria-label={zh ? '预览' : 'Preview'}>
-        <h2>{zh ? '在任务里的样子' : 'How it shows up'}</h2>
-        <h3>{zh ? '任务列表' : 'Task list'}</h3>
-        <div className="team-preview-box team-preview-list"><b>{zh ? '周会小网页' : 'Meeting site'}</b><span><span className="team-stack is-xs"><RoleAvatar glyph="主" color="c1" size="xs" /><RoleAvatar glyph={glyph} color={draft.avatar.color} size="xs" /></span>{zh ? `2 个任务 · ${name}在等你` : `2 tasks · ${name} needs you`}</span></div>
-        <h3>{zh ? '对话里' : 'In the conversation'}</h3>
-        <div className="team-preview-box"><p className="team-speaker"><RoleAvatar glyph={glyph} color={draft.avatar.color} size="xs" /><b>{name}</b><em className="is-wait">{zh ? '等你' : 'Needs you'}</em></p><p>{zh ? '登录失败后回到哪一页？' : 'Where should a failed login go?'}</p></div>
-        <h3>{zh ? '进度图里' : 'In the progress graph'}</h3>
-        <div className="team-preview-box team-preview-graph">
-          <svg viewBox="0 0 240 44" aria-hidden="true"><line x1="60" y1="22" x2="180" y2="22" className="team-preview-edge" /><circle cx="60" cy="22" r="16" className="team-preview-track" /><circle cx="60" cy="22" r="16" className={`team-preview-arc ${draft.avatar.color}`} strokeDasharray="60 101" transform="rotate(-90 60 22)" /><circle cx="60" cy="22" r="11" className="team-preview-node" /><text x="60" y="25.5" textAnchor="middle" className="team-preview-sub">3/5</text><circle cx="180" cy="22" r="11" className="team-preview-node is-next" /></svg>
-          <span className="team-preview-labels"><span><b>{zh ? '飞书登录' : 'Login'}</b><small className={`team-tint ${draft.avatar.color}`}>{name} · {fallbackName(draft.binding.runtime)}</small></span><span><small>{zh ? '只看自己的记录' : 'Own records'}</small></span></span>
+            <AvatarUpload zh={zh} image={draft.avatar.image} disabled={busy} change={image => setDraft(value => ({ ...value, avatar: { ...value.avatar, image } }))} />
+          </div>}
         </div>
-        <h3>{zh ? '群主看到的' : 'What the owner sees'}</h3>
-        <p className="team-preview-owner">{name}：{draft.job.trim() || (zh ? '（还没写职责）' : '(no job yet)')}</p>
-      </aside>
+        <div className="team-editor-words">
+          <input ref={nameInput} className="team-name-input" value={draft.name} maxLength={40} placeholder={zh ? '角色的名字' : 'Role name'} aria-label={zh ? '名字' : 'Name'} aria-invalid={!!error && !draft.name.trim()} aria-describedby={error ? 'team-editor-error' : undefined} onChange={event => { setError(''); setDraft(value => ({ ...value, name: event.target.value })) }} />
+          {error && <small className="team-error" id="team-editor-error" role="alert">{error}</small>}
+          <input className="team-input" value={draft.job} maxLength={300} placeholder={zh ? '职责一句话，群主据此决定派不派' : 'One-line job; the owner dispatches by this'} aria-label={zh ? '职责' : 'Job'} onChange={event => setDraft(value => ({ ...value, job: event.target.value }))} />
+        </div>
+        <div className="team-role-state"><Switch checked={draft.enabled} label={zh ? '启用' : 'Enabled'} onChange={enabled => setDraft(value => ({ ...value, enabled }))} />{working > 0 && <small>{zh ? `在 ${working} 个任务里` : `in ${working} tasks`}</small>}</div>
+      </section>
+      <section className="team-card team-binding">
+        <h2>{zh ? '模型' : 'Model'}</h2>
+        <div className="team-binding-row"><span className="team-binding-label">{zh ? '运行时 · 模型' : 'Runtime · model'}</span><span className="team-control is-boxed"><ModelSelector zh={zh} runtimes={runtimes} models={models} value={{ runtime: draft.binding.runtime, model: draft.binding.model || '' }} choose={choice => setDraft(value => ({ ...value, binding: { runtime: choice.runtime, model: choice.model, effort: value.binding.effort } }))} disabled={busy} /></span></div>
+        <div className="team-binding-row"><span className="team-binding-label" id="team-effort">{zh ? '推理强度' : 'Effort'}</span><span className="team-segmented" role="radiogroup" aria-labelledby="team-effort">{efforts.map(effort => <button type="button" role="radio" key={effort || 'default'} aria-checked={(draft.binding.effort || '') === effort} onClick={() => setDraft(value => ({ ...value, binding: { ...value.binding, effort } }))}>{effort ? effortLabel(effort, zh) : (zh ? '默认' : 'Default')}</button>)}</span></div>
+        {role?.unavailable && <p className="team-warn" role="note">{zh ? '暂时派不了：' : 'Unavailable: '}{role.unavailable}</p>}
+      </section>
+      <RoleSkills zh={zh} runtime={draft.binding.runtime} mode={draft.skills_mode || ''} picked={draft.skills || []} legacyOff={draft.skills_off || []} change={changeSkills} disabled={busy} />
     </form>
   </div>
 }

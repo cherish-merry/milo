@@ -85,3 +85,6 @@
 .ph-top > .progress-graph .progress-graph-body { position: fixed; top: auto; left: var(--milo-space-3); right: var(--milo-space-3); transform: none; width: auto; margin-top: var(--milo-space-1); }
 .ph-top > .progress-graph .progress-graph-body > *, .ph-top > .progress-graph .progress-graph-body .is-rounds { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
 .ph-top > .progress-graph .progress-graph-card { max-height: min(460px, calc(100vh - 200px)); }
+/* 图最多缩到八成（再小字会看不清、按钮点不准），还放不下就左右滑。 */
+.ph-top > .progress-graph .progress-graph-card { overflow-x: auto; }
+.ph-top > .progress-graph .progress-graph-card svg { width: min(var(--graph-w) * 1px, max(100%, var(--graph-w) * .8px)); max-width: none; }

@@ -23,6 +23,8 @@ type teamAgent struct {
 	mu      sync.Mutex
 	role    string
 	prompts []string
+	// memberSkillsOff 记下成员那一轮收到的「不带的技能」。
+	memberSkillsOff []string
 }
 
 func (a *teamAgent) Invoke(_ context.Context, req runner.AgentRequest) (runner.AgentResponse, error) {
@@ -40,6 +42,12 @@ func (a *teamAgent) Invoke(_ context.Context, req runner.AgentRequest) (runner.A
 	evidence := []map[string]string{{"kind": "command", "ref": "test", "summary": "ok"}}
 	switch {
 	case strings.Contains(text, "群主交给你的说明"):
+		// 群主后面几轮转述的对话里也会带着这句说明，所以只记带了名单的那一次（成员那一轮）。
+		if len(req.SkillsOff) > 0 {
+			a.mu.Lock()
+			a.memberSkillsOff = append([]string{}, req.SkillsOff...)
+			a.mu.Unlock()
+		}
 		write(map[string]any{"plan": []any{map[string]any{"id": "s1", "name": "写页面", "status": "completed", "depends_on": []string{}, "result": map[string]any{"delivered": "页面写好了", "evidence": evidence}}}})
 		return runner.AgentResponse{Result: "页面写好了，改了 index.html"}, nil
 	case strings.Contains(text, "【成员交代】"):

@@ -21,7 +21,7 @@ import (
 var mobileManageActions = map[string]bool{
 	"rename": true, "pin": true, "archive": true, "restore": true,
 	"approve_plan": true, "resume": true, "set_check": true, "accept": true,
-	"dismiss_new_task": true, "start_new_task": true,
+	"dismiss_item": true, "restore_item": true, "dismiss_new_task": true, "start_new_task": true,
 	"set_model": true, "set_effort": true, "set_permission_mode": true,
 }
 
@@ -56,6 +56,7 @@ func (s *Service) mobileParityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/groups", s.createGroup)
 	mux.HandleFunc("PATCH /api/groups/{id}", s.updateGroup)
 	mux.HandleFunc("DELETE /api/groups/{id}", s.deleteGroup)
+	mux.HandleFunc("POST /api/groups/{id}/tasks", s.openGroupTaskDirect)
 	mux.HandleFunc("POST /api/tasks/{id}/relay", s.relayGroupMessage)
 	mux.HandleFunc("POST /api/automations", s.createAutomation)
 	mux.HandleFunc("POST /api/automations/preview", s.previewAutomationSchedule)

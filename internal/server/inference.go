@@ -24,6 +24,7 @@ func (s *Service) registerInference(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/inference/billing", s.inferenceBilling)
 	mux.HandleFunc("POST /api/inference/billing/subscribe", s.inferenceSubscribe)
 	mux.HandleFunc("GET /api/inference/sync", s.skillSyncStatus)
+	mux.HandleFunc("POST /api/feedback", s.sendFeedback)
 	mux.HandleFunc("POST /api/inference/sync", s.syncSkillsNow)
 	mux.HandleFunc("PUT /api/inference/sync/included", s.includeSkill)
 	mux.HandleFunc("POST /api/inference/sync/privacy", s.acceptSyncPrivacy)

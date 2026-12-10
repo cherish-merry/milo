@@ -123,7 +123,7 @@ func (p *mobilePusher) observe(ctx context.Context, id string) {
 	if err != nil {
 		return
 	}
-	now := taskPushState{active: s.taskActive(id), waiting: s.questionState().attention(id)}
+	now := taskPushState{active: s.taskActive(id), waiting: s.userQuestions(t)}
 	if s.permissions != nil {
 		now.waiting += len(s.permissions.list(id))
 	}

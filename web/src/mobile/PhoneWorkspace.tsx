@@ -7,7 +7,7 @@ import { useTheme } from '../theme'
 import { useChatDraftStore } from '../ChatDrafts'
 import { RecentMenu } from '../RecentMenu'
 import { useTasks } from '../task/useTasks'
-import { useTeam } from '../task/team'
+import { teamAPI, useTeam } from '../task/team'
 import { useTaskRuntimes } from '../task/RuntimeSettings'
 import { ModelSelector, useTaskModels } from '../task/ModelSelector'
 import { WorkspacePicker, useWorkspaceDraft } from '../task/WorkspacePicker'
@@ -18,7 +18,8 @@ import { ConnectedConnectors } from '../task/ConnectorLibrary'
 import { TaskConversation } from '../task/TaskConversation'
 import { buildTopics, useInbox } from '../task/Topics'
 import { OnboardingCard, OnboardingNotice, WelcomeOrbit, useOnboarding } from '../task/Onboarding'
-import { GroupTaskCard, RolesPage, groupMentions, ownerOf, speakerOf } from '../task/TeamViews'
+import { dispatchTeam } from '../task/DispatchView'
+import { GroupBoard, GroupTaskCard, RolesPage, groupMentions, ownerOf, speakerOf } from '../task/TeamViews'
 import { AutomationPage } from '../task/Automations'
 import { PluginLibrary, PluginTabs, usePluginTab } from '../task/PluginLibrary'
 import { PanelBoundary } from '../task/PanelBoundary'
@@ -51,7 +52,7 @@ export function PhoneWorkspace({ name, leave }: { name: string; leave: () => voi
 
   function open(id: string) { setPage('chat'); controller.select(id); setDrawer(false) }
   function go(next: Page) { setPage(next); setDrawer(false) }
-  function openTopic(chatId: string, id: string) { if (controller.id !== chatId) open(chatId); setTopic({ chat: chatId, id, nonce: Date.now() }) }
+  function openTopic(_chatId: string, id: string) { setTopic(undefined); open(id) }
   // 点系统通知进来：打开通知说的那个任务。
   useEffect(() => {
     const onOpen = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id === 'string') open(id) }
@@ -71,7 +72,7 @@ export function PhoneWorkspace({ name, leave }: { name: string; leave: () => voi
   const title = page === 'plugins' ? (zh ? '插件' : 'Plugins')
     : group && task?.mode === 'chat' ? group.name : task?.name || task?.goal || (controller.id ? (zh ? '正在加载…' : 'Loading…') : 'Milo')
   // 任务有清单或在跑时，顶栏中间就是电脑端那套进度条（取代标题）：点开看进度图和结果，上下滑换轮次。
-  const showProgress = page === 'chat' && !!task && task.mode !== 'chat' && (!!task.plan?.length || !!controller.snapshot?.active || task.status === 'running' || task.status === 'queued' || !!task.parent)
+  const showProgress = page === 'chat' && !!task && task.mode !== 'chat' && !(task.group_id && !task.parent) && (!!task.plan?.length || !!controller.snapshot?.active || task.status === 'running' || task.status === 'queued' || !!task.parent)
   useRoundSwipe()
   useKeyboardFollow()
 
@@ -82,7 +83,7 @@ export function PhoneWorkspace({ name, leave }: { name: string; leave: () => voi
     <div className="ph-main">
       {(page === 'chat' || page === 'plugins') && <header className="ph-top">
         {page === 'chat' ? menu : back}
-        {showProgress && task ? <TaskProgressGraph task={task} active={!!controller.snapshot?.active} zh={zh} openTask={open} /> : <h1 className="ph-title">{title}</h1>}
+        {showProgress && task ? <TaskProgressGraph task={task} active={!!controller.snapshot?.active} zh={zh} openTask={open} changeItem={(id, action) => void controller.changeItem(id, action)} /> : <h1 className="ph-title">{title}</h1>}
         {page === 'chat' ? <button type="button" className="ph-pill-button" aria-label={zh ? '新建任务' : 'New task'} onClick={() => open('')}><PenSquare size={20} /></button>
           : <PluginTabs tab={pluginTab} choose={choosePluginTab} zh={zh} />}
       </header>}
@@ -94,7 +95,7 @@ export function PhoneWorkspace({ name, leave }: { name: string; leave: () => voi
           {controller.id && !task ? <section className="task-loading"><p role={controller.error ? 'alert' : 'status'}>{controller.error || (zh ? '正在加载任务…' : 'Loading task…')}</p></section>
             : <PanelBoundary key={`chat:${controller.id || 'new'}`} zh={zh}><TaskConversation key={controller.id || 'new'} task={task} zh={zh} runtime={task ? task.runtime || 'claude-code' : runtimes.draft}
               openAutomation={() => go('automations')} openTask={open}
-              team={group && task ? { owner: speakerOf(group, task, team.roles, zh), groupOwner: ownerOf(group, team.roles, zh), card: (id, cardTitle, topicCard) => <GroupTaskCard id={id} title={cardTitle} tasks={controller.tasks} team={team} zh={zh} open={open} inTopic={topicCard?.inTopic} onMain={topicCard?.onMain} expanded={topicCard?.expanded} />, roles: team.roles, mentions: task.mode === 'chat' ? groupMentions(group, controller.tasks, team.roles, zh) : undefined } : undefined}
+              team={group && task ? { owner: speakerOf(group, task, team.roles, zh), groupOwner: ownerOf(group, team.roles, zh), card: (id, cardTitle, topicCard) => <GroupTaskCard id={id} title={cardTitle} tasks={controller.tasks} team={team} zh={zh} open={open} inTopic={topicCard?.inTopic} onMain={topicCard?.onMain} expanded={topicCard?.expanded} />, gone: id => controller.tasks.some(item => item.id === task.id) && !controller.tasks.some(item => item.id === id), roles: team.roles, mentions: task.mode === 'chat' ? groupMentions(group, controller.tasks, team.roles, zh) : undefined, ...(task.mode === 'chat' ? { placeholder: zh ? `有什么想做的，跟${group.name}说…` : `Tell ${group.name} what you need…`, openTask: (text: string, images: unknown[], files: unknown[]) => teamAPI.openTask(group.id, text, images, files), board: (ctl: { open: (id: string) => void; current?: string }) => <GroupBoard inline current={ctl.current} group={group} team={team} tasks={controller.tasks} zh={zh} open={open} fold={id => void controller.manage(id, 'archive').catch(() => undefined)} unfold={id => void controller.manage(id, 'restore').catch(() => undefined)} remove={async (id, name) => { await controller.manage(id, 'delete', name) }} /> } : !task.parent ? dispatchTeam({ task, tasks: controller.tasks, roles: team.roles, lead: speakerOf(group, task, team.roles, zh), group, active: !!controller.snapshot?.active, zh, openTask: open }) : {}) } : undefined}
               queued={controller.snapshot?.queued} inbox={inbox} topics={chatTopics} focusTopic={topic && task && topic.chat === task.id ? { id: topic.id, nonce: topic.nonce } : undefined}
               onboarding={task || group ? undefined : { blocked: onboarding.blocked, card: onboarding.showCard ? <OnboardingCard ob={onboarding} zh={zh} /> : undefined, hero: onboarding.showCard ? undefined : <WelcomeOrbit zh={zh} runtimes={runtimes.runtimes} />, notice: onboarding.stale ? <OnboardingNotice ob={onboarding} zh={zh} /> : undefined }}
               actions={{ applySnapshot: controller.applySnapshot, approve: () => void controller.approvePlan(), resume: () => void controller.resume(), setCheck: (id, status) => void controller.setCheck(id, status), startNewTask: () => void controller.startNewTask(), dismissNewTask: () => void controller.dismissNewTask() }}
@@ -222,8 +223,8 @@ function useDrawerDrag(open: boolean, setOpen: (open: boolean) => void) {
   return drawer
 }
 
-// 进度条展开后上下滑换轮次（和电脑端的上一轮 / 下一轮一样；手机上不摆按钮和编号）：
-// 往下滑看上一轮、往上滑看下一轮。卡片自己能滚动时先滚完再换。
+// 在进度条或展开的卡片上下滑换事件（和电脑端的上下按钮一样；手机上不摆按钮）：
+// 往下滑看上一件、往上滑看下一件。卡片自己能滚动时先滚完再换。
 function useRoundSwipe() {
   useEffect(() => {
     const root = document
@@ -244,8 +245,7 @@ function useRoundSwipe() {
         const atTop = scroller.scrollTop <= 0, atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
         if ((dy > 0 && !atTop) || (dy < 0 && !atBottom)) return
       }
-      const label = dy > 0 ? ['上一轮', 'Previous round'] : ['下一轮', 'Next round']
-      const button = root.querySelector<HTMLButtonElement>(`.progress-graph-switch button[aria-label="${label[0]}"], .progress-graph-switch button[aria-label="${label[1]}"]`)
+      const button = root.querySelector<HTMLButtonElement>(`.progress-graph-switch button[data-step="${dy > 0 ? -1 : 1}"]`)
       if (button && !button.disabled) button.click()
     }
     root.addEventListener('touchstart', down, { passive: true })

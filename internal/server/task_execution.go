@@ -186,7 +186,7 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 	s.publishTask(id)
 	locale := runner.ResolveLocale(r.Header.Get("Accept-Language"))
 	go func() {
-		runtime := task.TaskRuntime{Prompts: s.runtimePrompts(), Store: s.Store, Providers: providers, Locale: locale, PermissionHandler: s.permissionHandler(id), QuestionHandler: s.turnQuestionHandler(id, event), ConnectorBrief: s.connectorBrief, Tools: s.taskTools, Inbox: inbox, Live: s.publishLive, TeamBlock: s.teamBlock, TeamNote: s.teamNote, ToolUsed: s.teamToolUsed, ShortMemory: s.teamShortMemory, Memory: s.Memory}
+		runtime := task.TaskRuntime{Prompts: s.runtimePrompts(), Store: s.Store, Providers: providers, Locale: locale, PermissionHandler: s.permissionHandler(id), QuestionHandler: s.turnQuestionHandler(id, event), ConnectorBrief: s.connectorBrief, Tools: s.taskTools, Inbox: inbox, Live: s.publishLive, TeamBlock: s.teamBlock, TeamNote: s.teamNote, ToolUsed: s.teamToolUsed, ShortMemory: s.teamShortMemory, SkillsOff: s.memberSkillsOff, Memory: s.Memory}
 		var executeErr error
 		release, slotErr := s.runSlotsState().acquire(ctx, workspaceKey, func(reason slotBusy) {
 			s.setTaskRunQueued(id, true)
@@ -255,6 +255,7 @@ func (s *Service) startTaskRun(r *http.Request, id string, event *task.Autonomou
 		// 执行状态只在内存里：结束时单独通知一次，界面不必等兜底轮询才看到“已结束”。
 		s.publishTask(id)
 		s.afterTaskRun(id)
+		s.settleOwnerAsks(id)
 		if teamFollowUp != nil {
 			teamFollowUp()
 		}

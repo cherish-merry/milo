@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"time"
 
 	"github.com/milo-dev/milo/internal/clientpath"
 	"github.com/milo-dev/milo/internal/executor"
@@ -49,14 +50,24 @@ func applyTaskDocument(t *Task, data []byte) bool {
 	if value, ok := fields["plan"]; ok {
 		if plan, err := taskDocumentPlan(value); err == nil {
 			// 轮次归 Milo 记：已有的项沿用原来的，新出现的项记当前这一轮。
-			rounds := map[string]int{}
+			before := map[string]MilestoneUpdate{}
 			for _, m := range t.Plan {
-				rounds[m.ID] = m.Round
+				before[m.ID] = m
 			}
+			now := time.Now().UTC()
 			for i := range plan {
-				if round, ok := rounds[plan[i].ID]; ok {
-					plan[i].Round = round
+				plan[i].recordTimes(before[plan[i].ID], now)
+				if old, ok := before[plan[i].ID]; ok {
+					plan[i].Round, plan[i].Touched = old.Round, old.Touched
+					// 用户在界面上关掉或恢复一项不算这件事又有了进展。
+					moved := normalizedStatus(old.Status) != normalizedStatus(plan[i].Status) && old.Dismissed == plan[i].Dismissed
+					// 没动状态、只更新了这件事的现状也算接着做；给旧项归事件时带的现状不算。
+					noted := old.Event != "" && old.Event == plan[i].Event && plan[i].EventNote != "" && old.EventNote != plan[i].EventNote
+					if moved || noted {
+						plan[i].Touched = max(1, t.Rounds)
+					}
 				} else {
+					plan[i].Touched = 0
 					// 第一条消息之前就定好的项（开任务时带的清单）算第一轮。
 					plan[i].Round = max(1, t.Rounds)
 				}
@@ -324,4 +335,25 @@ func (f *Store) saveTaskDocument(id string, data []byte, revision string) (*Task
 	}
 	f.changed(id)
 	return t, nil
+}
+
+// taskGuideFile 是任务文件目录里「task.json 怎么写」的细则文件名，和会话规则里写的一致。
+const taskGuideFile = "task-json.md"
+
+// writeTaskGuide 把细则写到 task.json 旁边；内容没变就不写。
+func (f *Store) writeTaskGuide(t *Task, text string) {
+	doc, err := f.openTaskDocument(t)
+	if err != nil {
+		return
+	}
+	ctx, cancel := workspaceContext()
+	defer cancel()
+	target := clientpath.Join(clientpath.Dir(doc.path), taskGuideFile)
+	if current, readErr := doc.ex.ReadFile(ctx, target, 0); readErr == nil && string(current) == text {
+		return
+	}
+	if err = doc.ex.MkdirAll(ctx, clientpath.Dir(target), 0700); err != nil {
+		return
+	}
+	_ = doc.ex.WriteFile(ctx, target, []byte(text), 0600)
 }

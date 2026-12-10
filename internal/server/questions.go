@@ -386,7 +386,7 @@ func (s *Service) turnQuestionHandler(taskID string, event *task.AutonomousEvent
 		return nil
 	}
 	return func(ctx context.Context, request runner.ProviderQuestion) (runner.QuestionAnswer, error) {
-		// 群里成员的问题先到群主（见 team_direct.go）；群主没答完时界面才交给用户。
+		// 群里成员的问题先到群主，由群主判断自己答还是问用户（见 team_owner_asks.go）。
 		s.askOwner(taskID, request)
 		return registry.wait(ctx, taskID, request)
 	}
@@ -445,6 +445,7 @@ func (s *Service) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	summary := answerRecord(original, in.Answers, in.Skipped)
 	if offline == nil {
 		s.noteGroupAnswer(t, summary)
+		s.memberAnswered(t, summary)
 		writeJSON(w, http.StatusOK, map[string]any{"accepted": true, "skipped": in.Skipped})
 		return
 	}
@@ -456,6 +457,7 @@ func (s *Service) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		registry.restore(id, *offline, original)
 	} else {
 		s.noteGroupAnswer(t, summary)
+		s.memberAnswered(t, summary)
 	}
 }
 

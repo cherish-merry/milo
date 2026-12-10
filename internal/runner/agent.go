@@ -61,7 +61,9 @@ type AgentRequest struct {
 	Prompt       string
 	Workspace    string
 	// TaskDirs 是工作目录之外 Agent 要读写的任务文件目录（task.json、交付物），运行器按各自的方式放行。
-	TaskDirs       []string
+	TaskDirs []string
+	// SkillsOff 是这一轮不带的技能名（角色没勾的）：支持的运行时会把它们从技能列表里去掉，见 skills_off.go。
+	SkillsOff      []string
 	PermissionMode string
 	SessionID      string
 	Resume         bool
@@ -189,7 +191,9 @@ type AgentResponse struct {
 	// SessionUnconfirmed 仅由适配器明确报告；兼容不回传会话的注入运行器。
 	SessionUnconfirmed bool `json:"-"`
 	// SessionMissing 表示提供方明确报告要恢复的会话不存在（从未创建或已被清理）。
-	SessionMissing   bool            `json:"-"`
+	SessionMissing bool `json:"-"`
+	// ForkedFrom 是续聊时被占用的原会话：这一轮在从它分出的新会话（SessionID）里进行，历史完整。
+	ForkedFrom       string          `json:"-"`
 	StructuredOutput json.RawMessage `json:"structured_output,omitempty"`
 	SessionID        string          `json:"session_id"`
 	Result           string          `json:"result"`
@@ -937,6 +941,7 @@ func (a ClaudeCodeAgent) Invoke(ctx context.Context, r AgentRequest) (result Age
 		return AgentResponse{}, err
 	}
 	args := append([]string{"-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-mode", "auto", "--permission-prompts", "none", "--strict-mcp-config"}, toolArgs...)
+	args = append(args, claudeSkillsOffArgs(r.SkillsOff)...)
 	// Claude Code 在会话第一次请求时记录系统提示，续聊沿用这份记录；对话压缩后按这次传入的内容重建，
 	// 所以每次都传当前完整的说明。会话中途变化的部分由调用方用消息补发。
 	guidance := taskGuidance(r)

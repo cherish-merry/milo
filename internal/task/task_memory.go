@@ -36,7 +36,7 @@ func memoryVisible(t *Task) memory.Visible {
 // memoryInstructionBlock 是会话级的记忆说明：工具用法加这个任务能看到的三级索引；索引一变 key 就变，续聊时随下一条消息补发。
 func memoryInstructionBlock(store *prompt.PromptStore, mem *memory.Store, t *Task) (instructionBlock, bool) {
 	visible := memoryVisible(t)
-	values := []string{}
+	values := []string{"tools", miloToolPrefix(t)}
 	add := func(prefix string, scope memory.Scope) bool {
 		index, err := mem.Index(scope)
 		if err != nil {
@@ -52,8 +52,14 @@ func memoryInstructionBlock(store *prompt.PromptStore, mem *memory.Store, t *Tas
 		return instructionBlock{}, false
 	}
 	if visible.Dir != nil {
-		values = append(values, "dir_on", "true", "dir_path", visible.Dir.Key)
-		add("dir", *visible.Dir)
+		// 成员只做说明里的那一件事：项目记忆的整份索引不给（这个目录有 80 条、约 6500 字，每个成员会话都要背），
+		// 由派活的人把相关的名字写进说明，成员按名字读。全局和群的记忆照给。
+		if t.Parent != nil {
+			values = append(values, "dir_hidden", "true")
+		} else {
+			values = append(values, "dir_on", "true", "dir_path", visible.Dir.Key)
+			add("dir", *visible.Dir)
+		}
 	}
 	if visible.Group != nil {
 		values = append(values, "group_on", "true")

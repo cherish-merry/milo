@@ -2,18 +2,18 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
+	"time"
 
 	"github.com/milo-dev/milo/internal/runner"
 	"github.com/milo-dev/milo/internal/task"
 )
 
 // 群主指挥成员（用户 2026-11-20 深夜定：主 Agent 功能强，应该由它指挥子 Agent、汇总信息给用户）：
-// 成员的问题先到群主，群主知道就替它答，不知道再问用户；群主随时能给正在做的成员下一句指令；
+// 成员的问题先到群主，能定的群主定，必须用户定的由群主换成看得懂的话问；群主随时能给正在做的成员下一句指令；
 // 用户中途对成员说的话会写进成员的交代里，群主验收时看得到。
 
-// askOwner 成员提了问题：把问题作为事实发给派它的群主。群主答不了时会问用户；群主一轮结束还没答，界面才把问题交给用户。
+// askOwner 成员提了问题：把问题作为事实发给派它的群主，记在群主手上（见 team_owner_asks.go），由群主判断自己答还是问用户。
 func (s *Service) askOwner(childID string, request runner.ProviderQuestion) {
 	child, err := s.Store.LoadTaskSummary(childID)
 	if err != nil || child.Parent == nil || groupOf(child) == "" {
@@ -24,24 +24,16 @@ func (s *Service) askOwner(childID string, request runner.ProviderQuestion) {
 	if name == "" {
 		name = child.Parent.Role
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "【成员提问】%s（做「%s」）问：\n", name, child.Name)
+	ask := &ownerAsk{parentID: child.Parent.TaskID, nodeID: child.Parent.NodeID, name: name, text: memberQuestionText(name, child.Name, child.Parent.NodeID, request.Questions), since: time.Now().UTC(), tries: 1}
+	// 密码这类敏感输入不经群主，直接由用户答给成员。
 	for _, item := range request.Questions {
-		b.WriteString("- " + strings.TrimSpace(item.Question))
-		if len(item.Options) > 0 {
-			labels := make([]string, 0, len(item.Options))
-			for _, option := range item.Options {
-				labels = append(labels, option.Label)
-			}
-			b.WriteString("（选项：" + strings.Join(labels, " / ") + "）")
-		}
-		if item.AllowOther {
-			b.WriteString("，也可以自填")
-		}
-		b.WriteString("\n")
+		ask.released = ask.released || item.Secret
 	}
-	fmt.Fprintf(&b, "你知道答案就替它答：在 task.json 顶层写 `\"messages\": [{\"node\": %q, \"text\": \"答案，选项题写选项原文\"}]`，Milo 送到后会清掉这条。不知道就用提问工具问用户，用户答了再这样转给它。它在等答案，先处理这件，不要替它猜。", child.Parent.NodeID)
-	go s.deliverTeamMessage(child.Parent.TaskID, b.String(), &task.EventOrigin{Kind: "member", ID: child.Parent.Role, Title: name})
+	s.holdOwnerAsk(childID, ask)
+	if ask.released {
+		return
+	}
+	go s.sendOwnerAsk(childID, ask, child.Parent.Role, ask.text)
 }
 
 // ownerMessage 是群主在 task.json 顶层 messages 里写给成员的一句：node 是派出去的那一项。
@@ -209,10 +201,12 @@ func (s *Service) answerMemberQuestion(childID, text string, parent *task.Task) 
 				if offline != nil {
 					go s.deliverTeamMessage(childID, offlineAnswerMessage(offline.Questions, true), origin)
 				}
+				s.dropOwnerAsk(childID)
 				return true
 			}
 		}
 		if _, err := registry.answer(childID, question.ID, nil, true); err == nil {
+			s.dropOwnerAsk(childID)
 			go s.deliverTeamMessage(childID, text, origin)
 			return true
 		}

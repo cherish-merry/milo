@@ -42,7 +42,7 @@ type inboxItem struct {
 	Revision   string             `json:"revision,omitempty"`
 	Question   *pendingQuestion   `json:"question,omitempty"`
 	Permission *pendingPermission `json:"permission,omitempty"`
-	// Via 是 "owner" 时这个问题正在群主手上（群主知道就替成员答，不知道会问用户），界面只当灰字；群主一轮结束还没答才交给用户。
+	// Via 是 "owner" 时这个问题正在群主手上（见 team_owner_asks.go），界面不显示成员原话；群主漏答两次才交给用户。
 	Via string `json:"via,omitempty"`
 	// Reason 是停下的原因（stopped）。
 	// 做好了（review）：Limits 是各项“没覆盖什么”、Decided 是“替你定了什么”（群聊卡片展开时挂在对应那一项下面，让用户当场确认），
@@ -133,7 +133,7 @@ func (s *Service) taskInbox(parent *task.Task, owner speaker, forChat bool) []in
 			item := base
 			copied := question
 			item.Kind, item.Question, item.Since = "question", &copied, question.CreatedAt
-			if member && s.taskActive(parent.ID) {
+			if member && s.ownerHolds(taskID, parent.ID) {
 				item.Via = "owner"
 			}
 			items = append(items, item)
@@ -174,7 +174,7 @@ func (s *Service) taskInbox(parent *task.Task, owner speaker, forChat bool) []in
 		// 群主停在要用户决定的一项上（gate）：群聊里也要能看到；回答在任务页，这里给入口。
 		item := base
 		item.Kind, item.Role, item.Name, item.Glyph, item.Color = "stopped", owner.Role, owner.Name, owner.Glyph, owner.Color
-		for _, node := range parent.Plan {
+		for _, node := range parent.WaitingNodes() {
 			if node.Status == task.NodeBlocked {
 				item.Node = nodeTitle(node)
 				item.Reason = needsYou(node)
@@ -295,7 +295,8 @@ func (s *Service) memberStates(parent *task.Task, byID map[string]*task.Task) []
 	var states []memberState
 	for nodeID, record := range s.readDelegations(parent.ID) {
 		state := memberState{Role: record.Role, Name: record.Name, Glyph: record.Glyph, Color: record.Color, TaskID: record.TaskID, Node: nodes[nodeID], State: record.State, Reason: record.Reason}
-		if child := byID[record.TaskID]; child != nil {
+		// 子任务被同一成员的下一件活复用后，旧项不再跟着它的状态走。
+		if child := byID[record.TaskID]; child != nil && (child.Parent == nil || child.Parent.NodeID == nodeID) {
 			state.State = s.childState(child, record)
 			state.Steps = planSteps(child.Plan)
 			for _, node := range child.Plan {
@@ -305,8 +306,9 @@ func (s *Service) memberStates(parent *task.Task, byID map[string]*task.Task) []
 				}
 			}
 		}
+		moved := byID[record.TaskID] != nil && byID[record.TaskID].Parent != nil && byID[record.TaskID].Parent.NodeID != nodeID
 		for _, node := range parent.Plan {
-			if node.ID == nodeID && task.NodeFinished(node.Status) && !s.taskActive(record.TaskID) {
+			if node.ID == nodeID && task.NodeFinished(node.Status) && (moved || !s.taskActive(record.TaskID)) {
 				state.State = "finished"
 			}
 		}
@@ -375,7 +377,7 @@ func (s *Service) noteGroupTask(t *task.Task) func() {
 		}
 	case t.PlanState() == task.PlanBlocked:
 		key = fmt.Sprintf("blocked:%d", len(t.Events))
-		for _, node := range t.Plan {
+		for _, node := range t.WaitingNodes() {
 			if node.Status == task.NodeBlocked {
 				text = "停在「" + nodeTitle(node) + "」"
 				if ask := needsYou(node); ask != "" {
@@ -701,7 +703,7 @@ func (s *Service) groupTaskNote(t *task.Task, owner speaker) string {
 		switch {
 		case item.Question != nil && len(item.Question.Questions) > 0:
 			if item.Via == "owner" {
-				return item.Name + "问群主：" + clipRunes(item.Question.Questions[0].Question, 80)
+				return item.Name + "在等群主答复"
 			}
 			return item.Name + "问：" + clipRunes(item.Question.Questions[0].Question, 80)
 		case item.Permission != nil:

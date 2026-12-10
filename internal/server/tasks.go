@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/milo-dev/milo/internal/runner"
@@ -127,7 +128,7 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 		if s.permissions != nil {
 			items[i].PendingPermissions = len(s.permissions.list(tasks[i].ID))
 		}
-		items[i].PendingQuestions = s.questionState().attention(tasks[i].ID)
+		items[i].PendingQuestions = s.userQuestions(&tasks[i])
 	}
 	writeJSON(w, 200, items)
 }
@@ -147,7 +148,9 @@ func taskSummary(t task.Task) task.Task {
 		}
 		summary.Phase = t.PlanState()
 		// 产出要投影过才有状态（文件在不在、链接有没有），任务卡上的“结果 N”按投影后的数。
-		summary.Outputs = task.TaskProjection(&t).Outputs
+		// 群页卡片上的「结果」直接打开文件，要带上归档记录才能预览。
+		projected := task.TaskProjection(&t)
+		summary.Outputs, summary.Artifacts = projected.Outputs, projected.Artifacts
 	}
 	for i := len(t.Events) - 1; i >= 0; i-- {
 		if event := t.Events[i]; event.Text != "" {
@@ -177,6 +180,14 @@ func (s *Service) getTask(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeLoadError(w, err)
 		return
+	}
+	// 界面手里的记录比日志还多：日志被改短过（群下任务删除时清掉了群聊里它的那段），这次整份重发。
+	if skip > total {
+		if t, total, err = s.Store.LoadTaskFrom(t.ID, 0); err != nil {
+			writeLoadError(w, err)
+			return
+		}
+		skip = 0
 	}
 	active := s.taskActive(t.ID)
 	revision := task.TaskPlanRevision(t)
@@ -576,16 +587,29 @@ func imageContentType(name string) string {
 	return ""
 }
 
+// webAssetFile 判断是不是网页会引用的样式、脚本、矢量图、图标和字体：网页预览要把它们嵌进隔离框。
+func webAssetFile(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".css", ".js", ".mjs", ".svg", ".avif", ".ico", ".woff", ".woff2", ".ttf", ".otf":
+		return true
+	}
+	return false
+}
+
 // taskFilePreviewLimit 是过程里图片预览的大小上限；更大的图让用户用本机应用打开。
 const taskFilePreviewLimit = 16 << 20
 
-// taskFile 把 Agent 在过程里读过的图片交给界面预览：只认任务工作目录内的位图，路径相对工作目录或是
-// 工作目录内的绝对路径（?path=）。不是位图、跳出工作目录、太大或不存在都不返回内容。
+// taskFile 把任务工作目录内的图片（过程里读过的、文档引用的）和网页引用的样式、脚本、字体交给界面预览。
+// 路径相对工作目录或是工作目录内的绝对路径（?path=）；其他类型、跳出工作目录、太大或不存在都不返回内容。
+// 位图按真实类型返回；其余一律当纯文本，不在本站执行，由界面嵌进隔离的预览框。
 func (s *Service) taskFile(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("path")
 	contentType := imageContentType(name)
+	if contentType == "" && webAssetFile(name) {
+		contentType = "text/plain; charset=utf-8"
+	}
 	if contentType == "" {
-		writeError(w, http.StatusUnsupportedMediaType, errors.New("only PNG, JPEG, GIF and WebP files can be previewed"))
+		writeError(w, http.StatusUnsupportedMediaType, errors.New("only images and web page assets can be previewed"))
 		return
 	}
 	content, size, err := s.Store.OpenTaskFile(r.PathValue("id"), name, taskFilePreviewLimit)
@@ -638,8 +662,10 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		// Effort 随 set_effort 设置思考强度，也可以随 set_model 一起改（新模型不支持原来的强度时清空）。
 		Effort  *string `json:"effort,omitempty"`
 		CheckID string  `json:"check_id,omitempty"`
-		Status  string  `json:"status,omitempty"`
-		Note    string  `json:"note,omitempty"`
+		// ItemID 随 dismiss_item / restore_item：要关掉或恢复的清单项。
+		ItemID string `json:"item_id,omitempty"`
+		Status string `json:"status,omitempty"`
+		Note   string `json:"note,omitempty"`
 		// ArtifactID 随 delete_version：要删的交付物旧版本。
 		ArtifactID string `json:"artifact_id,omitempty"`
 	}
@@ -678,7 +704,35 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"task": task.TaskProjection(t), "active": s.taskActive(id)})
 		return
 	}
+	// 群下的任务正在跑也能删：先停下它和派给成员的子任务，再往下取锁。
+	stopped := false
+	if input.Action == "delete" {
+		if t, loadErr := s.Store.LoadTask(id); loadErr == nil && t.GroupID != "" && !t.ChatOnly() && t.Parent == nil {
+			s.stopTaskTree(id)
+			stopped = true
+		}
+	}
 	unlock, err := storage.LockRecord(s.Store.Root, "tasks", id, true)
+	// 刚停下的那一轮还在收尾（交代、灰字）时锁还没放：等它几秒，不把「正在更新」抛给用户。
+	for attempt := 0; stopped && errors.Is(err, storage.ErrBusy) && attempt < 25; attempt++ {
+		time.Sleep(200 * time.Millisecond)
+		s.stopTaskTree(id)
+		unlock, err = storage.LockRecord(s.Store.Root, "tasks", id, true)
+	}
+	if errors.Is(err, storage.ErrBusy) && (input.Action == "dismiss_item" || input.Action == "restore_item") && s.taskActive(id) {
+		// 执行中也能关：只改工作区里的 task.json，由运行中的轮询采纳，和 Agent 自己更新进度走同一条路。
+		t, loadErr := s.Store.LoadTask(id)
+		if loadErr != nil {
+			writeLoadError(w, loadErr)
+			return
+		}
+		if loadErr = s.changeItem(t, input.Action, input.ItemID); loadErr != nil {
+			writeItemError(w, loadErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"task": task.TaskProjection(t), "active": true})
+		return
+	}
 	if err != nil {
 		code, status := "task_unavailable", http.StatusInternalServerError
 		message := "Task is unavailable. Refresh and try again."
@@ -730,6 +784,11 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 				status = http.StatusNotFound
 			}
 			writeError(w, status, err)
+			return
+		}
+	case "dismiss_item", "restore_item":
+		if err = s.changeItem(t, input.Action, input.ItemID); err != nil {
+			writeItemError(w, err)
 			return
 		}
 	case "accept":
@@ -830,11 +889,19 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, errors.New("confirmation name does not match task"))
 			return
 		}
-		if err = storage.RemoveOwnedRecord(s.Store.Root, "tasks", id); err != nil {
+		// 派给成员的子任务一起删，不留没有归属的任务。
+		children := s.childTaskIDs(id)
+		if err = s.removeTaskRecords(children); err != nil {
 			writeError(w, 500, err)
 			return
 		}
-		writeJSON(w, 200, map[string]bool{"deleted": true})
+		// 刚收尾的那一轮可能还在往目录里写，和子任务一样隔一会儿重试。
+		if err = s.removeTaskRecords([]string{id}); err != nil {
+			writeError(w, 500, err)
+			return
+		}
+		s.pruneGroupTopic(t)
+		writeJSON(w, 200, map[string]any{"deleted": true, "children": len(children)})
 		return
 	case "delete_version":
 		removed, err := t.DeleteOutputVersion(input.ArtifactID)
@@ -883,6 +950,24 @@ func (s *Service) manageTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"task": task.TaskProjection(t), "active": false})
+}
+
+// changeItem 关掉或恢复一个清单项。
+func (s *Service) changeItem(t *task.Task, action, itemID string) error {
+	if action == "restore_item" {
+		return s.Store.RestoreItem(t, itemID)
+	}
+	return s.Store.DismissItem(t, itemID)
+}
+
+func writeItemError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, task.ErrUnknownItem) {
+		status = http.StatusNotFound
+	} else if errors.Is(err, task.ErrItemNotPending) {
+		status = http.StatusConflict
+	}
+	writeError(w, status, err)
 }
 
 // uploadChatFile 暂存对话附件（multipart 字段 file），返回供下一条消息引用的 ID。

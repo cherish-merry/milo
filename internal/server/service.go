@@ -35,6 +35,8 @@ type Service struct {
 	DiscoverRuntimes func(context.Context) task.TaskProviders
 	modelSettings    *runner.ModelSettingsStore
 	DataDir          string
+	// Version 是这个构建的版本号，问题反馈里带上它；空表示没有标版本。
+	Version string
 	// Memory 是 Milo 自己的长期记忆（数据目录下 memory/），本机运行的四个运行时共用。
 	Memory *memory.Store
 	// features 是功能开关（见 feature_settings.go）。
@@ -93,6 +95,8 @@ type Service struct {
 	topicCache sync.Map
 	// ownerSent 记群主已经送出的 messages（任务/项/内容），文档再被观察到时不重发。
 	ownerSent map[string]bool
+	// ownerAsks 记正在群主手上的成员提问，键是成员子任务（见 team_owner_asks.go）。
+	ownerAsks map[string]*ownerAsk
 	feishu    *feishuConnector
 	// skillSync 把技能同步到推理服务，只在设置了推理服务后工作。
 	skillSync *skillsync.Engine

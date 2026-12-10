@@ -146,3 +146,21 @@ for (const width of [1440, 390]) test(`提问显示在执行步骤里 ${width}`,
   await expect(step).not.toContainText('sk-')
   await page.locator('.task-chat, main').first().screenshot({ animations: 'disabled', path: info.outputPath(`question-step-${width}.png`) })
 })
+
+test('带图回答被拦下的提示：去掉图片就消失；问题没了也消失', async ({ page }) => {
+  const task: Task = { id: 't', goal: '小游戏', session: 's', status: 'running', created_at: '', updated_at: '', plan: [], events: [] }
+  const questions: TaskQuestion[] = [{ id: 'q', created_at: '', questions: [{ id: 'q1', header: '名字', question: '叫什么名字？', allow_other: true, options: [] }] }]
+  await mock(page, task, true, questions, () => ({ accepted: true, skipped: false }))
+  await page.goto('/')
+  const composer = page.locator('.composer textarea'), alert = page.getByText('回答只能是文字')
+  await expect(composer).toHaveAttribute('placeholder', '写你的回答，发送即提交…')
+  const image = { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') }
+  const attach = async () => { await page.locator('.composer input[type=file]').first().setInputFiles(image); await composer.fill('看图'); await composer.press('Enter'); await expect(alert).toBeVisible() }
+  await attach()
+  await page.locator('.composer').getByRole('button', { name: /移除|删除/ }).first().click()
+  await expect(alert).toHaveCount(0)
+  await attach()
+  questions.length = 0
+  await expect(composer).not.toHaveAttribute('placeholder', '写你的回答，发送即提交…', { timeout: 15000 })
+  await expect(alert).toHaveCount(0)
+})

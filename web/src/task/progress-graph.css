@@ -27,7 +27,7 @@
 /* 浮层紧贴在岛下面：和岛之间的缝隙是浮层自己的透明内边距，鼠标从岛移到节点不会中途“移出”。 */
 .progress-graph-body { display: none; position: absolute; left: 50%; top: 100%; z-index: 6; padding-top: 8px; transform: translateX(-50%); }
 .progress-graph.is-open .progress-graph-body { display: block; }
-.progress-graph-body > div { min-width: 300px; padding: 10px 18px 6px; border: 1px solid var(--milo-line); border-radius: var(--milo-r-lg); background: var(--milo-raised); box-shadow: var(--milo-shadow-overlay); animation: milo-rise-in var(--milo-motion-base) var(--milo-ease-out); }
+.progress-graph-body > div { max-height: calc(100vh - 96px); overflow-y: auto; overscroll-behavior: contain; min-width: 380px; padding: var(--milo-space-1) var(--milo-space-5) var(--milo-space-4); border: 1px solid var(--milo-line); border-radius: var(--milo-r-lg); background: var(--milo-raised); box-shadow: var(--milo-shadow-overlay); animation: milo-rise-in var(--milo-motion-base) var(--milo-ease-out); }
 .progress-graph svg { display: block; width: calc(var(--graph-w) * 1px); max-width: min(960px, 76vw); height: auto; margin: 0 auto; overflow: visible; }
 /* 配色照 Radix：灰阶只做底和线，一种主色表示进行与完成，绿色只给最终结果，琥珀只给等人。 */
 .progress-graph .edge { fill: none; stroke: var(--milo-ink-200); stroke-width: 1.5; }
@@ -50,7 +50,7 @@
 .progress-graph .pnode.is-active .lbl, .progress-graph .pnode.is-wait .lbl { fill: var(--milo-text-strong); font-weight: 600; }
 .progress-graph .pnode.is-queued .lbl, .progress-graph .pnode.is-result .lbl { fill: var(--milo-text-4); }
 .progress-graph .pnode.is-result.is-done .lbl { fill: var(--milo-success); font-weight: 600; }
-.progress-graph .pnode.is-dropped .lbl { fill: var(--milo-text-4); text-decoration: line-through; }
+.progress-graph .pnode.is-dropped .lbl { fill: var(--milo-text-3); stroke: none; text-decoration: line-through; }
 /* 派给成员的项：名字下面一行小字写谁在做；在做的用主色，排队的更淡。点节点打开它的过程。 */
 .progress-graph .role { font: 500 10.5px var(--milo-font); fill: var(--milo-text-3); }
 .progress-graph .pnode.is-active .role, .progress-graph .pnode.is-wait .role { fill: var(--milo-accent-text); }
@@ -69,8 +69,8 @@
 .progress-graph .pnode.is-review .halo { display: none; }
 @keyframes progress-graph-pulse { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(1.6); opacity: 0; } }
 
-/* 图下面一行说明：没悬停写当前那一项，悬停哪个节点换成哪个；固定占一行，不会盖住图。 */
-.progress-graph-caption { width: 0; min-width: 100%; margin: 2px 0 0; min-height: 18px; text-align: center; font-size: var(--milo-fs-xs); line-height: 18px; color: var(--milo-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 清单还没写出来时的一句说明。 */
+.progress-graph-caption { width: 0; min-width: 100%; margin: var(--milo-space-2) 0; min-height: 20px; text-align: center; font-size: var(--milo-fs-md); line-height: 20px; color: var(--milo-text-strong); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: balance; }
 
 /* 清单还没写出来时，浮层里列 Agent 自己的待办：勾掉的变淡，正在做的加粗。 */
 .progress-graph-todos { min-width: 260px; max-width: min(440px, 80vw); margin: 2px 0 4px; padding: 0; list-style: none; font-size: var(--milo-fs-sm); line-height: 1.5; }
@@ -86,11 +86,11 @@
 .progress-graph-body > div.is-results .task-output { padding: 8px 10px; border-radius: var(--milo-r-sm); }
 .progress-graph-body > div.is-results .task-output:hover { background: var(--milo-fill-hover); }
 .progress-graph-body > div.is-results .task-expected-deliverables { display: none; }
-/* 某一轮没有结果：一行灰字，和结果列表同样的留白。 */
+/* 某件事没有结果：一行灰字，和结果列表同样的留白。 */
 .progress-graph-empty { margin: 0; padding: 12px 10px; text-align: center; font-size: var(--milo-fs-sm); line-height: 1.6; color: var(--milo-text-3); }
 .progress-graph .pnode.is-clickable { cursor: pointer; }
 
-/* 聊了好几轮的任务：岛上结果右边的上下按钮切换轮次，岛和浮层都换成那一轮的；每张卡片按自己的图定大小（不再按最大那张撑开，否则一张很高的图会把别的卡片撑成一大块空白）；
+/* 做过几件事的任务：岛上结果右边的上下按钮切换事件，岛和浮层都换成那一件的；每张卡片按自己的图定大小（不再按最大那张撑开，否则一张很高的图会把别的卡片撑成一大块空白）；
    一张图项很多、特别高时，限高并在卡片里滚动，浮层不会盖满整个页面。 */
 .progress-graph-switch { display: inline-flex; align-items: center; gap: 0; margin-right: -4px; }
 .progress-graph-switch button { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--milo-r-sm); background: none; color: var(--milo-text-2); cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out; }
@@ -98,11 +98,30 @@
 .progress-graph-switch button:active:not(:disabled) { background: var(--milo-ink-100); }
 .progress-graph-switch button:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 1px; }
 .progress-graph-switch button:disabled { opacity: 0.32; cursor: default; }
-.progress-graph-switch-count { min-width: 28px; text-align: center; font-size: 11px; color: var(--milo-text-3); font-variant-numeric: tabular-nums; }
+/* 能切换事件时岛宽固定：连着点上下按钮，按钮不会跟着文字长短移位。 */
+.progress-graph.is-many { width: 520px; }
+.progress-graph.is-many .progress-graph-right { margin-left: auto; }
+/* 图下面：在等用户什么，可以不做了。 */
+.progress-graph-need { display: flex; align-items: center; justify-content: space-between; gap: var(--milo-space-3); width: 0; min-width: 100%; margin: var(--milo-space-2) 0; padding: var(--milo-space-2) var(--milo-space-3); border-radius: var(--milo-r-md); background: var(--milo-warning-soft); color: var(--milo-warning); font-size: var(--milo-fs-sm); line-height: 1.6; }
+.progress-graph-need span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.progress-graph-need b { margin-right: var(--milo-space-2); font-weight: 600; }
+.progress-graph-need button { flex: none; min-height: 32px; padding: 0 var(--milo-space-3); border: 1px solid currentColor; border-radius: var(--milo-r-sm); background: var(--milo-raised); color: inherit; font: inherit; cursor: pointer; transition: background-color 150ms ease-out; }
+.progress-graph-need button:hover { background: var(--milo-ink-50); }
+.progress-graph-need button:active { background: var(--milo-ink-100); }
+.progress-graph-need button:focus-visible { outline: 2px solid var(--milo-accent); outline-offset: 2px; }
+/* 节点右上角的关掉 / 恢复：停到节点上才显示；触屏没有悬停，一直显示。 */
+.progress-graph .corner { cursor: pointer; outline: none; }
+.progress-graph .corner-hit { fill: transparent; }
+.progress-graph .corner-face { fill: var(--milo-raised); stroke: var(--milo-ink-300); stroke-width: 1; }
+.progress-graph .corner-mark { fill: none; stroke: var(--milo-text-3); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.progress-graph .corner:hover .corner-face, .progress-graph .corner:focus-visible .corner-face { fill: var(--milo-ink-100); stroke: var(--milo-ink-400); }
+.progress-graph .corner:hover .corner-mark, .progress-graph .corner:focus-visible .corner-mark { stroke: var(--milo-text-strong); }
+.progress-graph .corner:focus-visible .corner-face { stroke: var(--milo-accent); stroke-width: 2; }
+@media (hover: hover) { .progress-graph .pnode:is(.is-queued, .is-dropped):not(:hover) .corner:not(:focus-visible) { opacity: 0; } }
 .progress-graph-results.is-empty { background: var(--milo-ink-50); color: var(--milo-text-3); }
 .progress-graph-results.is-empty:hover, .progress-graph-results.is-empty.is-done:hover, .progress-graph-results.is-empty[aria-expanded=true], .progress-graph-results.is-empty.is-done[aria-expanded=true] { background: var(--milo-ink-100); color: var(--milo-text-2); }
 .progress-graph-card { max-height: min(480px, calc(100vh - 180px)); overflow-y: auto; overscroll-behavior: contain; animation: progress-graph-card-in 220ms cubic-bezier(0.16, 1, 0.3, 1); }
-@keyframes progress-graph-card-in { from { opacity: 0; transform: translateX(calc(var(--dir, 1) * 12px)); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .progress-graph-switch button, .progress-graph-card, .progress-graph, .progress-graph-body, .progress-graph .halo, .progress-graph-dot { animation: none; transition: none; } }
+@keyframes progress-graph-card-in { from { opacity: 0; transform: translateY(calc(var(--dir, 1) * 12px)); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .progress-graph-switch button, .progress-graph-need button, .progress-graph-card, .progress-graph, .progress-graph-body, .progress-graph .halo, .progress-graph-dot { animation: none; transition: none; } }
 /* 窄屏：标题太长时自己省略，不能把右边的「结果」挤出屏幕。 */
-@media (max-width: 800px) { .progress-graph { min-width: 0; max-width: 60%; margin: 0 8px; } .progress-graph-meta, .progress-graph-right > span:not(.progress-graph-switch) { display: none; } .progress-graph-head { min-width: 0; } .progress-graph-title { flex: 0 1 auto; min-width: 0; } .progress-graph-right { flex: none; } }
+@media (max-width: 800px) { .progress-graph, .progress-graph.is-many { width: fit-content; min-width: 0; max-width: 60%; margin: 0 8px; } .progress-graph-meta, .progress-graph-right > span:not(.progress-graph-switch) { display: none; } .progress-graph-head { min-width: 0; } .progress-graph-title { flex: 0 1 auto; min-width: 0; } .progress-graph-right { flex: none; } }
